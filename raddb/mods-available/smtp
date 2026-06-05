@@ -290,7 +290,7 @@ smtp {
 	#
 	#  to:: Set the body `TO` header.
 	#
-	#  If `recepients` is not set, then messages will be sent to the `TO`
+	#  If `recipients` is not set, then messages will be sent to the `TO`
 	#  address.
 	#
 #	to = SMTP-TO[*]
@@ -298,7 +298,7 @@ smtp {
 	#
 	#  cc:: Set the body `CC` header.
 	#
-	#  If `recepients` is not set, then messages will also be sent to the
+	#  If `recipients` is not set, then messages will also be sent to the
 	#  `CC` addresses.
 	#
 #	cc = SMTP-CC[*]
@@ -311,7 +311,7 @@ smtp {
 	#  Therefore, the first comma after the @ represents a new address,
 	#  and is not listed in the header of the email.
 	#
-	#  If `recepients` is not set, then messages will also be sent to the
+	#  If `recipients` is not set, then messages will also be sent to the
 	#  `CCC` addresses.
 	#
 #	bcc = SMTP-BCC[*]

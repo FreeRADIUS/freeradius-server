@@ -12,7 +12,7 @@ should at least take the following actions to protect it:
 
 * use RadSec (RADIUS over TLS) where possible
 * add OS firewall rules to allow traffic only from known source IP
-  addres
+  address
 * if RADIUS clients are using TLS and dynamic discovery, you can't
   take this step.
 

@@ -42,8 +42,8 @@ serves three primary functions:
 === How does FreeRADIUS differ from other radius servers?
 
 FreeRADIUS is an open-source product with all the benefits of
-open-source software that includes flexibility, scalibility, and
-cost-effectivness. FreeRADIUS has many features not found in other
+open-source software that includes flexibility, scalability, and
+cost-effectiveness. FreeRADIUS has many features not found in other
 free and commercial versions. Some of these features are:
 
 * Access based on huntgroups.

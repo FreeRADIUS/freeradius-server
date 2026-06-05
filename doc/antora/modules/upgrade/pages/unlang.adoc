@@ -35,7 +35,7 @@ mods-available/ and mods-enabled/ directories.
 
 === Unlang Policy Language
 
-The configuration language (Unlang) is now more consise and robust.
+The configuration language (Unlang) is now more concise and robust.
 You now edit attributes with specific statements in processing
 sections. The old-style `update` sections are deprecated.
 

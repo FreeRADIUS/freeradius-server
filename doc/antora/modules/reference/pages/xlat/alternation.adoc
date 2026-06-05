@@ -24,7 +24,7 @@ necessary:
 .Old Style - no longer supported
 [source,unlang]
 ----
-Reply-Message := "Hello %{%{NAS-Identifer}:-%{%{User-Name}:-none}}"
+Reply-Message := "Hello %{%{NAS-Identifier}:-%{%{User-Name}:-none}}"
 ----
 
 .New Alternation

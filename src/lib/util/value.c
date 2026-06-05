@@ -880,7 +880,7 @@ fr_cmp_ret_t fr_value_box_cmp(fr_value_box_t const *a, fr_value_box_t const *b)
 	 */
 	}
 
-	(void)fr_cond_assert(0);	/* invalud type for leaf comparison */
+	(void)fr_cond_assert(0);	/* invalid type for leaf comparison */
 	fr_strerror_printf("Invalid type %s for leaf comparison", fr_type_to_str(a->type));
 	return CMP_ERR;
 }
@@ -2462,7 +2462,7 @@ ssize_t fr_value_box_ipaddr_from_network(fr_value_box_t *dst, fr_type_t type, fr
  *			decode complete values.
  * @return
  *	- >= 0 The number of bytes consumed.
- *	- <0 an error occured
+ *	- <0 an error occurred
  */
 ssize_t	fr_value_box_from_memory(TALLOC_CTX *ctx,
 				 fr_value_box_t *dst, fr_type_t type, fr_dict_attr_t const *enumv,

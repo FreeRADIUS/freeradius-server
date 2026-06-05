@@ -39,7 +39,7 @@ access, minimizing disruptions.
 
 Optimizing resource usage (CPU, memory, disk I/O) allows you to run
 FreeRADIUS effectively even on limited hardware. If FreeRADIUS is
-integrated with a datastore, implementing well-structured querires
+integrated with a datastore, implementing well-structured queries
 prevents bottlenecks.
 
 == Sections in this guide
@@ -52,7 +52,7 @@ robust network security and management processes.
 
 === xref:optimization/monitoring/index.adoc[Monitoring]
 
-Monitoring the FreeRADUS server and network components includes
+Monitoring the FreeRADIUS server and network components includes
 observing the AAA processes and how the overall system is operating.
 Several logging options help the administrator generate statistics to
 determine where issues are occurring such as slow connectivity or

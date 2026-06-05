@@ -44,7 +44,7 @@ src/stats/${1}/${2}_da_def.c: share/dictionary/${1}/dictionary.stats $(DICT_STAT
 	${Q}$(RADICT) -F da_def -M ${4} -p ${1} ${3} > $$@.cache && mv $$@.cache $$@
 
 #
-#  define the autoload structures which point to the "attr_foo" defintions
+#  define the autoload structures which point to the "attr_foo" definitions
 #
 src/stats/${1}/${2}_da_autoload.c: share/dictionary/${1}/dictionary.stats $(DICT_STATS_LIB_DEPS) $(BUILD_DIR)/bin/local/radict$(E)
 	@echo STATS ${1} ${2} - autoload

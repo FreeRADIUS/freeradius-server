@@ -57,7 +57,7 @@ The RADIUS server processes a NAS request based on the following
 criteria:
 
 * Contents of the NAS request.
-* Information available locally to the RADUS server (flat files, SQL,
+* Information available locally to the RADIUS server (flat files, SQL,
   LDAP).
 
 This processing criteria limits the server ability to perform more

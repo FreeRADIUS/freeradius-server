@@ -651,7 +651,7 @@ int fr_exec_fork_wait(pid_t *pid_p,
 	}
 
 	/*
-	 *	Tell the caller the childs PID, and the FD to read from.
+	 *	Tell the caller the child's PID, and the FD to read from.
 	 */
 	*pid_p = pid;
 

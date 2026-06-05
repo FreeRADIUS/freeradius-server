@@ -2929,7 +2929,7 @@ static ssize_t mod_write(fr_listen_instance_t *li, void *packet_ctx, fr_time_t r
 		if (fr_time_neq(track->timestamp, request_time) || track->discard) {
 			fr_assert(track->packets > 0);
 			track->packets--;
-			DEBUG3("Suppressing reply as we have a newer / conflicing packet from the same source");
+			DEBUG3("Suppressing reply as we have a newer / conflicting packet from the same source");
 			track->discard = true;
 			goto setup_timer;
 		}
