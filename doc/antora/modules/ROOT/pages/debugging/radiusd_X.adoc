@@ -33,7 +33,7 @@ test packets.
 This next section explains how to read the output of `radiusd -X`.
 
 The first part of the debug output is the *startup* text.  Once the
-server is started, it prints `Ready to receive requests`.  The next
+server is started, it prints `Ready to process requests`.  The next
 part of the debug output is the *packet processing* text.  Both parts
 need to be read (and posted to the list!) in order to solve issues.
 
@@ -79,12 +79,11 @@ The next section xref:debugging/processing.adoc[*Packet Processing*]
 is where the server accepts, inspects, and manages the received RADIUS
 packets in this order:
 
-. Server receives a RADIUS packet.
-. Authorize module is called.
-. Inspection of packet contents and multiple modules may be called to complete processing. A decision is made to call one of the following actions:
-    . POST-AUTH-REJECT
-    . POST-AUTH-ACCEPT
-. Server completes the post-authorisation processes for the current packet.
+. Server receives a RADIUS packet and prints all its attributes.
+. The `recv Access-Request` section runs. Modules look up the user and set `Auth-Type` to determine how to authenticate.
+. The matching `authenticate <type>` section runs (for example `authenticate pap`). The module verifies the password.
+. Based on the authentication result, the server runs either the `send Access-Accept` or `send Access-Reject` section to set up the reply.
+. The reply packet is sent. For rejected requests, `rlm_delay` holds the reply for one second first.
 
 // Copyright (C) 2026 Network RADIUS SAS.  Licenced under CC-by-NC 4.0.
 // This documentation was developed by Network RADIUS SAS.

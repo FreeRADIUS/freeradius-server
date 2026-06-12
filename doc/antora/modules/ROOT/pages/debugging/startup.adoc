@@ -1,10 +1,18 @@
-= Startup text
+= Startup Text
+
+This page walks through the *startup* text of FreeRADIUS version 4,
+the output `radiusd -X` prints while it reads its configuration and
+gets ready to accept packets. It is the first half of a `radiusd -X`
+session; the second half is described in
+xref:debugging/processing.adoc[Processing Packets].
 
 We start the server with *`-X`*.  This option gives us the best
-combination of useful output, and readable output.  Adding more `-x`
-gives *more complex output*,  not *more useful output*.
+combination of useful output and readable output. Adding more `-x`
+gives more *complex* output, not more *useful* output.
 
- $ radiusd -X 2>&1 | tee debugfile
+----
+$ radiusd -X 2>&1 | tee debugfile
+----
 
 The server prints out the version number, copyright, and license
 information:
@@ -16,13 +24,20 @@ PARTICULAR PURPOSE
 You may redistribute copies of FreeRADIUS under the terms of the
 GNU General Public License
 For more information about these matters, see the file named COPYRIGHT
+
+FreeRADIUS is developed, maintained, and supported by InkBridge Networks
+with contributions from the open source community.
+For commercial support, please email sales@inkbridgenetworks.com
+https://inkbridgenetworks.com/
 ----
 
-Next, it prints out messages relating to debuggers (e.g. gdb).  These
+Next, it prints out messages relating to debuggers (e.g. gdb). These
 messages are intended for developers, and can generally be ignored by
 everyone else.
 
- Getting debug state failed: ptrace capability not set.  If debugger detection is required run as root or: setcap cap_sys_ptrace+ep <path_to_binary>
+----
+Getting debug state failed: ptrace capability not set.  If debugger detection is required run as root or: setcap cap_sys_ptrace+ep <path_to_binary>
+----
 
 == Read the configuration files
 
@@ -35,10 +50,19 @@ multiple versions of the server, and then edit one file while the
 server is loading a different one.  Reading the debug output will let
 you verify that you're editing the right file.
 
- Starting - reading configuration files ...
+----
+Starting - reading configuration files ...
+----
 
 It first loads the main `radiusd.conf` file, and some associated ones
 like `clients.conf`.
+
+[NOTE]
+====
+There is no `proxy.conf` in v4: proxying is now done by the `radius`
+module, so there are no `realm`, `home_server` or `home_server_pool`
+configuration options.
+====
 
 ----
 including configuration file /etc/freeradius/radiusd.conf
@@ -50,7 +74,7 @@ including configuration file /etc/freeradius/global.d/ldap
 including configuration file /etc/freeradius/global.d/python
 ----
 
-It now loads the configuration for all of the modules. These is
+It now loads the configuration for all of the modules. These are
 usually stored in `mods-enabled/`, with one module configuration per
 file in that directory.
 
@@ -139,7 +163,13 @@ case, especially if it looks like the server is not using the setting
 you edited.  If the configuration item does not appear in the debug
 output, *then the server is not using it.*
 
-To begin with, logging and security configuration is read:
+To begin with, the logging and security configuration options are
+read, as they are needed by very early on in the startup process.
+
+In v4 the `log` section has a `suppress_secrets` option, which is
+`yes` by default. This is why secret values such as `User-Password`
+are printed as `<<< secret >>>` in the packet processing output, so
+that debug logs can be shared safely.
 
 ----
 Parsing initial logging configuration.
@@ -149,10 +179,6 @@ main {
     destination = file
     syslog_facility = daemon
     local_state_dir = "/usr/var"
-----
-.More
-[%collapsible]
-====
      logdir = "/usr/var/log"
      file = /var/log/freeradius/radius.log
      suppress_secrets = yes
@@ -165,6 +191,10 @@ main {
    security {
      user = freerad
      group = freerad
+----
+.More
+[%collapsible]
+====
      allow_core_dumps = yes
      openssl_fips_mode = no
      limit {
@@ -446,7 +476,7 @@ other generic configuration settings that don't belong anywhere else.
 
 == Clients
 
-The individual RADIUS client definitions are now loaded.
+It now configures the individual clients defined in `clients.conf`:
 
 ----
 freeradius: #### Loading Clients ####
@@ -506,10 +536,10 @@ Creating Auth-Type = mschap
 
 == Modules
 
-The server now reads the module configuration files from
-`mods-enabled`. This causes it to load the dynamic library which reads
-that configuration, which in turn parses the configuration to
-determine what to do with it.
+The server now goes through the module configuration files from
+`mods-enabled/`, one by one. This causes it to load the dynamic
+library which reads that configuration, which in turn parses the
+configuration to determine what to do with it.
 
 Each module will print out it's configuration, along with any errors
 or warnings it sees when it is loading itself.
@@ -522,22 +552,24 @@ or warnings it sees when it is loading itself.
     static {
 ----
 
-Here it loads the `pap` module. There are multiple lines being printed
-at each stage of the process.
+In this example, it loads the `pap` module. There are multiple lines
+being printed at each stage of the process.
 
 First, it discovers it has to load the `pap` module, and decides to do
 that. The configuration file location is shown at the top of the
 output, seen above.
 
- Loaded module rlm_pap
+----
+Loaded module rlm_pap
+----
 
 Second, it tells you the configuration that is used by the `pap`
 module.
 
 ----
- pap {
-   normalise = yes
- }
+pap {
+    normalise = yes
+}
 ----
 
 When you are editing a module configuration, it is good to check the
@@ -551,9 +583,11 @@ debug output for that module, to see:
 Some modules like `digest` do not have any configuration items, and
 therefore don't print out any configuration when they are loaded.
 
- Loaded module rlm_digest
+----
+Loaded module rlm_digest
+----
 
-The `rlm_files` module loads the `users` file (which these days is a
+The `files` module loads the `users` file (which these days is a
 symlink to `mods-config/files/authorize`).
 
 ----
@@ -612,8 +646,21 @@ are nevertheless still loaded.
 
  Including dictionary file "/etc/freeradius/dictionary"
 
+== Compiling virtual server unlang policies
+
 At this point, the server is well on it's way to running. The server
-will now compile the unlang policies ready for use.
+will now compile the unlang policies in every virtual server, ready to
+use.
+
+In v4, every virtual server starts with a `namespace` that selects the
+protocol dictionary (for example `radius`), and the processing
+sections are named after the packet types they handle (`recv
+Access-Request`, `send Access-Accept`, and so on).
+
+It prints out the server name, then compiles each processing section.
+The `authenticate` sections are named after the `Auth-Type` they
+handle, so compiling them is what creates the `Auth-Type` values used
+later during packet processing.
 
 ----
 #### Instantiating listeners ####
@@ -678,6 +725,13 @@ Instantiating proto_radius_udp ".accounting.udp.udp"
  Instantiating proto_radius ".innertunnel.udp"
  Instantiating proto_radius_udp ".innertunnel.udp.udp"
 ====
+
+In some situations, it tells you where the configuration can be
+simplified.
+
+----
+Skipping contents of 'if' as it is always 'false' -- /etc/freeradius/sites-enabled/inner-tunnel:335
+----
 
 == Module instantiation
 
@@ -751,8 +805,9 @@ Instantiating rlm_eap_peap "eap.peap"
 
 == Listen sections
 
-After loading all of the configuration, it then opens the various
-network sockets used to read and write packets.
+After reading all of the configuration, it opens the interfaces, and
+prints out a list of IP addresses and ports which it is using. Note
+that each socket is reported as bound to a *virtual server*.
 
 [%collapsible]
 ----
@@ -766,10 +821,13 @@ post-suid-down capabilities: =
 
 And we finally get to this line.
 
- Ready to process requests
+----
+Ready to process requests
+----
 
 Once this has been printed, the debug output changes to packet
-processing.
+processing, which is described in
+xref:debugging/processing.adoc[Processing Packets].
 
 Note that if *nothing* is ever printed after this line, then the
 server is not receiving any packets. No amount of changing the server
