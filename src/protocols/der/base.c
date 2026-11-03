@@ -107,7 +107,7 @@ bool fr_der_tags_compatible(fr_der_tag_t tag1, fr_der_tag_t tag2)
 /*
  *	Create a mapping between FR_TYPE_* and valid FR_DER_TAG_*'s
  */
-static const bool *fr_type_to_der_tags[FR_DER_TAG_MAX] = {
+static const bool *fr_type_to_der_tags[FR_TYPE_MAX + 1] = {
 	[FR_TYPE_IPV4_ADDR] = (bool [FR_DER_TAG_MAX]) {
 		[FR_DER_TAG_BITSTRING] = true,
 	},
