@@ -471,6 +471,10 @@ int clock_gettime(int clk_id, struct timespec *t);
 #    define HAVE_128BIT_INTEGERS
 #    define uint128_t __uint128_t
 #    define int128_t __int128_t
+#  elif defined(HAVE_BITINT_128)
+#    define HAVE_128BIT_INTEGERS
+typedef unsigned _BitInt(128) uint128_t;
+typedef signed _BitInt(128) int128_t;
 #  else
 typedef struct {
 	union {
@@ -504,6 +508,29 @@ typedef struct {
 #else
 #  define HAVE_128BIT_INTEGERS
 #endif
+
+/*
+ *	256bit integers are native where the compiler supports _BitInt(256), and otherwise 32 bytes
+ *	in host byte order, so the in-memory layout matches the native type.  The struct only lets
+ *	the bytes be assigned and passed by value; operations on them should check for HAVE_256BIT_INTEGERS.
+ */
+#ifdef HAVE_BITINT_256
+#  define HAVE_256BIT_INTEGERS
+typedef unsigned _BitInt(256) uint256_t;
+typedef signed _BitInt(256) int256_t;
+#else
+typedef struct {
+	uint8_t v[32];
+} uint256_t;
+typedef struct {
+	uint8_t v[32];
+} int256_t;
+#endif
+
+static_assert(sizeof(uint128_t) == 16, "uint128_t must be 16 bytes");
+static_assert(sizeof(int128_t) == 16, "int128_t must be 16 bytes");
+static_assert(sizeof(uint256_t) == 32, "uint256_t must be 32 bytes");
+static_assert(sizeof(int256_t) == 32, "int256_t must be 32 bytes");
 
 /* abcd efgh -> dcba hgfe -> hgfe dcba */
 #ifndef HAVE_HTONLL

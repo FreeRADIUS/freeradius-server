@@ -1729,6 +1729,43 @@ AC_CHECK_TYPE(uint128_t, AC_DEFINE(HAVE_UINT128_T, 1, [128 bit unsigned integer]
   ]
 )
 
+dnl #
+dnl #  Check for C23 bit-precise integers of 128 and 256 bits.  The widest
+dnl #  _BitInt depends on the compiler and the target.  The checks link, as
+dnl #  the compiler may call runtime helpers for multiplication and division.
+dnl #
+AC_CACHE_CHECK([for _BitInt(128)], [ac_cv_bitint_128], [
+  AC_LINK_IFELSE([AC_LANG_PROGRAM([[]], [[
+      volatile unsigned _BitInt(128) a = 1, b = 3;
+      volatile signed _BitInt(128) c = -7, d = 2;
+
+      a = (a << 126) * b;
+      c = (c * d) / d % d;
+      return (int)((a / b) % 2) + (int)c;
+    ]])],
+    [ac_cv_bitint_128=yes],
+    [ac_cv_bitint_128=no])
+])
+if test "x$ac_cv_bitint_128" = "xyes"; then
+  AC_DEFINE(HAVE_BITINT_128, 1, [Compiler supports _BitInt(128)])
+fi
+
+AC_CACHE_CHECK([for _BitInt(256)], [ac_cv_bitint_256], [
+  AC_LINK_IFELSE([AC_LANG_PROGRAM([[]], [[
+      volatile unsigned _BitInt(256) a = 1, b = 3;
+      volatile signed _BitInt(256) c = -7, d = 2;
+
+      a = (a << 254) * b;
+      c = (c * d) / d % d;
+      return (int)((a / b) % 2) + (int)c;
+    ]])],
+    [ac_cv_bitint_256=yes],
+    [ac_cv_bitint_256=no])
+])
+if test "x$ac_cv_bitint_256" = "xyes"; then
+  AC_DEFINE(HAVE_BITINT_256, 1, [Compiler supports _BitInt(256)])
+fi
+
 AX_COMPILE_CHECK_SIZEOF(time_t)
 
 AC_CHECK_TYPE(struct in6_addr, AC_DEFINE(HAVE_STRUCT_IN6_ADDR, 1, [IPv6 address structure]), [],
