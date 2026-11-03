@@ -1357,6 +1357,98 @@ static void test_round_trip_int64(void)
 	TEST_CHECK(dst.vb_int64 == -9999999);
 }
 
+static void test_box_integers(void)
+{
+	fr_value_box_t const *vb;
+
+	vb = fr_box((bool) true);
+	TEST_CHECK(vb->type == FR_TYPE_BOOL);
+	TEST_CHECK(vb->vb_bool == true);
+
+	vb = fr_box((uint8_t) UINT8_MAX);
+	TEST_CHECK(vb->type == FR_TYPE_UINT8);
+	TEST_CHECK(vb->vb_uint8 == UINT8_MAX);
+
+	vb = fr_box((uint16_t) UINT16_MAX);
+	TEST_CHECK(vb->type == FR_TYPE_UINT16);
+	TEST_CHECK(vb->vb_uint16 == UINT16_MAX);
+
+	vb = fr_box((uint32_t) UINT32_MAX);
+	TEST_CHECK(vb->type == FR_TYPE_UINT32);
+	TEST_CHECK(vb->vb_uint32 == UINT32_MAX);
+
+	vb = fr_box((uint64_t) UINT64_MAX);
+	TEST_CHECK(vb->type == FR_TYPE_UINT64);
+	TEST_CHECK(vb->vb_uint64 == UINT64_MAX);
+
+	vb = fr_box((int8_t) INT8_MIN);
+	TEST_CHECK(vb->type == FR_TYPE_INT8);
+	TEST_CHECK(vb->vb_int8 == INT8_MIN);
+
+	vb = fr_box((int16_t) INT16_MIN);
+	TEST_CHECK(vb->type == FR_TYPE_INT16);
+	TEST_CHECK(vb->vb_int16 == INT16_MIN);
+
+	vb = fr_box((int32_t) INT32_MIN);
+	TEST_CHECK(vb->type == FR_TYPE_INT32);
+	TEST_CHECK(vb->vb_int32 == INT32_MIN);
+
+	vb = fr_box((int64_t) INT64_MAX);
+	TEST_CHECK(vb->type == FR_TYPE_INT64);
+	TEST_CHECK(vb->vb_int64 == INT64_MAX);
+}
+
+static void test_box_floats(void)
+{
+	fr_value_box_t const *vb;
+
+	vb = fr_box((float) 1.5f);
+	TEST_CHECK(vb->type == FR_TYPE_FLOAT32);
+	TEST_CHECK((vb->vb_float32 > 1.49f) && (vb->vb_float32 < 1.51f));
+
+	vb = fr_box((double) -2.25);
+	TEST_CHECK(vb->type == FR_TYPE_FLOAT64);
+	TEST_CHECK((vb->vb_float64 > -2.26) && (vb->vb_float64 < -2.24));
+}
+
+static void test_box_addresses(void)
+{
+	fr_ipaddr_t		ip = {
+					.af = AF_INET,
+					.prefix = 32,
+					.addr.v4.s_addr = htonl(INADDR_LOOPBACK)
+				};
+	fr_ethernet_t		ether = {
+					.addr = { 0x00, 0x11, 0x22, 0x33, 0x44, 0x55 }
+				};
+	fr_value_box_t const	*vb;
+
+	vb = fr_box(&ip);
+	TEST_CHECK(vb->type == FR_TYPE_IPV4_ADDR);
+	TEST_CHECK(vb->vb_ipv4addr == htonl(INADDR_LOOPBACK));
+
+	vb = fr_box(&ether);
+	TEST_CHECK(vb->type == FR_TYPE_ETHERNET);
+	TEST_CHECK(memcmp(vb->vb_ether, ether.addr, sizeof(ether.addr)) == 0);
+}
+
+static void test_box_len(void)
+{
+	char const		*str = "hello world";
+	uint8_t const		octets[] = { 0x00, 0x01, 0xff };
+	fr_value_box_t const	*vb;
+
+	vb = fr_box_len(str, 5);
+	TEST_CHECK(vb->type == FR_TYPE_STRING);
+	TEST_CHECK(vb->vb_length == 5);
+	TEST_CHECK(memcmp(vb->vb_strvalue, "hello", 5) == 0);
+
+	vb = fr_box_len(octets, sizeof(octets));
+	TEST_CHECK(vb->type == FR_TYPE_OCTETS);
+	TEST_CHECK(vb->vb_length == sizeof(octets));
+	TEST_CHECK(vb->vb_octets == octets);
+}
+
 static void test_round_trip_bool(void)
 {
 	fr_value_box_t src, dst;
@@ -1617,6 +1709,12 @@ TEST_LIST = {
 	/* Round-trip tests */
 	{ "round_trip_uint32",			test_round_trip_uint32 },
 	{ "round_trip_int64",			test_round_trip_int64 },
+
+	/* Ephemeral boxing */
+	{ "box_integers",			test_box_integers },
+	{ "box_floats",				test_box_floats },
+	{ "box_addresses",			test_box_addresses },
+	{ "box_len",				test_box_len },
 	{ "round_trip_bool",			test_round_trip_bool },
 	{ "round_trip_network_uint32",		test_round_trip_network_uint32 },
 	{ "network_ipv6addr_scope_id",		test_network_ipv6addr_scope_id },
