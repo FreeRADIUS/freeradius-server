@@ -13009,6 +13009,96 @@ printf '%s\n' "#define HAVE_UINT128_T 1" >>confdefs.h
 fi
 
 
+{ printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking for _BitInt(128)" >&5
+printf %s "checking for _BitInt(128)... " >&6; }
+if test ${ac_cv_bitint_128+y}
+then :
+  printf %s "(cached) " >&6
+else case e in #(
+  e)
+  cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+/* end confdefs.h.  */
+
+int
+main (void)
+{
+
+      volatile unsigned _BitInt(128) a = 1, b = 3;
+      volatile signed _BitInt(128) c = -7, d = 2;
+
+      a = (a << 126) * b;
+      c = (c * d) / d % d;
+      return (int)((a / b) % 2) + (int)c;
+
+  ;
+  return 0;
+}
+_ACEOF
+if ac_fn_c_try_link "$LINENO"
+then :
+  ac_cv_bitint_128=yes
+else case e in #(
+  e) ac_cv_bitint_128=no ;;
+esac
+fi
+rm -f core conftest.err conftest.$ac_objext conftest.beam \
+    conftest$ac_exeext conftest.$ac_ext
+ ;;
+esac
+fi
+{ printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: $ac_cv_bitint_128" >&5
+printf '%s\n' "$ac_cv_bitint_128" >&6; }
+if test "x$ac_cv_bitint_128" = "xyes"; then
+
+printf '%s\n' "#define HAVE_BITINT_128 1" >>confdefs.h
+
+fi
+
+{ printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking for _BitInt(256)" >&5
+printf %s "checking for _BitInt(256)... " >&6; }
+if test ${ac_cv_bitint_256+y}
+then :
+  printf %s "(cached) " >&6
+else case e in #(
+  e)
+  cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+/* end confdefs.h.  */
+
+int
+main (void)
+{
+
+      volatile unsigned _BitInt(256) a = 1, b = 3;
+      volatile signed _BitInt(256) c = -7, d = 2;
+
+      a = (a << 254) * b;
+      c = (c * d) / d % d;
+      return (int)((a / b) % 2) + (int)c;
+
+  ;
+  return 0;
+}
+_ACEOF
+if ac_fn_c_try_link "$LINENO"
+then :
+  ac_cv_bitint_256=yes
+else case e in #(
+  e) ac_cv_bitint_256=no ;;
+esac
+fi
+rm -f core conftest.err conftest.$ac_objext conftest.beam \
+    conftest$ac_exeext conftest.$ac_ext
+ ;;
+esac
+fi
+{ printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: $ac_cv_bitint_256" >&5
+printf '%s\n' "$ac_cv_bitint_256" >&6; }
+if test "x$ac_cv_bitint_256" = "xyes"; then
+
+printf '%s\n' "#define HAVE_BITINT_256 1" >>confdefs.h
+
+fi
+
 { printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking size of time_t" >&5
 printf %s "checking size of time_t... " >&6; }
 if test ${ac_cv_sizeof_time_t+y}

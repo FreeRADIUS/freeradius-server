@@ -47,6 +47,12 @@
 /* Define if we have a binary safe regular expression library */
 #undef HAVE_BINSAFE_REGEX
 
+/* Compiler supports _BitInt(128) */
+#undef HAVE_BITINT_128
+
+/* Compiler supports _BitInt(256) */
+#undef HAVE_BITINT_256
+
 /* Define if the compiler supports __builtin_bswap64 */
 #undef HAVE_BUILTIN_BSWAP64
 
