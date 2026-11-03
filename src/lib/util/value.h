@@ -412,23 +412,22 @@ typedef enum : uint8_t {
  * @param[in] _val	to box.
  */
 #define fr_box(_val) _Generic((_val), \
-	fr_ipaddr_t *		: fr_box_ipaddr, \
-	fr_ipaddr_t const *	: fr_box_ipaddr, \
-	fr_ethernet_t *		: fr_box_ether, \
-	fr_ethernet_t const *	: fr_box_ether, \
-	bool     		: fr_box_bool, \
-	int8_t   		: fr_box_int8, \
-	int16_t			: fr_box_int16, \
-	int32_t			: fr_box_int32, \
-	int64_t			: fr_box_int16, \
-	uint8_t  		: fr_box_uint8, \
-	uint16_t		: fr_box_uint16, \
-	uint32_t		: fr_box_uint32, \
-	uint64_t		: fr_box_uint64, \
-	size_t			: fr_box_size, \
-	float			: fr_box_float32, \
-	double 			: fr_box_float64 \
-)(_val)
+	fr_ipaddr_t *		: _fr_box_ipaddr, \
+	fr_ipaddr_t const *	: _fr_box_ipaddr, \
+	fr_ethernet_t *		: _fr_box_ether, \
+	fr_ethernet_t const *	: _fr_box_ether, \
+	bool     		: _fr_box_bool, \
+	int8_t   		: _fr_box_int8, \
+	int16_t			: _fr_box_int16, \
+	int32_t			: _fr_box_int32, \
+	int64_t			: _fr_box_int64, \
+	uint8_t  		: _fr_box_uint8, \
+	uint16_t		: _fr_box_uint16, \
+	uint32_t		: _fr_box_uint32, \
+	uint64_t		: _fr_box_uint64, \
+	float			: _fr_box_float32, \
+	double 			: _fr_box_float64 \
+)(&(fr_value_box_t){ .type = FR_TYPE_NULL, VALUE_BOX_NDEBUG_INITIALISER }, _val)
 
 /** Create an ephemeral boxed value with a variable length
  *
@@ -437,11 +436,11 @@ typedef enum : uint8_t {
  */
 #define fr_box_len( _val, _len) \
 _Generic((_val), \
-	char *			: fr_box_strvalue_len, \
-	char const *		: fr_box_strvalue_len, \
-	uint8_t *		: fr_box_octets, \
-	uint8_t const *		: fr_box_octets \
-)(_val, _len)
+	char *			: _fr_box_strvalue_len, \
+	char const *		: _fr_box_strvalue_len, \
+	uint8_t *		: _fr_box_octets, \
+	uint8_t const *		: _fr_box_octets \
+)(&(fr_value_box_t){ .type = FR_TYPE_NULL, VALUE_BOX_NDEBUG_INITIALISER }, _val, _len)
 
 /** @} */
 
@@ -1281,6 +1280,64 @@ void		fr_value_box_memdup_buffer_shallow(TALLOC_CTX *ctx, fr_value_box_t *dst, f
 						   uint8_t const *src, bool tainted)
 		CC_HINT(nonnull(2,4));
 
+/** @} */
+
+/** @name Ephemeral boxing functions for #fr_box and #fr_box_len
+ *
+ * Each fills in the box it is passed, and returns it, so the box can be a compound literal in the caller's scope.
+ *
+ * @{
+ */
+#define DEF_BOX_FUNC(_ctype, _field) \
+static inline CC_HINT(nonnull(1), always_inline) \
+fr_value_box_t *_fr_box_##_field(fr_value_box_t *dst, _ctype const value) \
+{ \
+	(void)fr_value_box_##_field(dst, NULL, value, false); \
+	return dst; \
+}
+
+DEF_BOX_FUNC(bool, bool)
+
+DEF_BOX_FUNC(uint8_t, uint8)
+DEF_BOX_FUNC(uint16_t, uint16)
+DEF_BOX_FUNC(uint32_t, uint32)
+DEF_BOX_FUNC(uint64_t, uint64)
+
+DEF_BOX_FUNC(int8_t, int8)
+DEF_BOX_FUNC(int16_t, int16)
+DEF_BOX_FUNC(int32_t, int32)
+DEF_BOX_FUNC(int64_t, int64)
+
+DEF_BOX_FUNC(float, float32)
+DEF_BOX_FUNC(double, float64)
+
+static inline CC_HINT(nonnull, always_inline)
+fr_value_box_t *_fr_box_ipaddr(fr_value_box_t *dst, fr_ipaddr_t const *ipaddr)
+{
+	(void)fr_value_box_ipaddr(dst, NULL, ipaddr, false);
+	return dst;
+}
+
+static inline CC_HINT(nonnull, always_inline)
+fr_value_box_t *_fr_box_ether(fr_value_box_t *dst, fr_ethernet_t const *ether)
+{
+	(void)fr_value_box_ethernet_addr(dst, NULL, ether, false);
+	return dst;
+}
+
+static inline CC_HINT(nonnull, always_inline)
+fr_value_box_t *_fr_box_strvalue_len(fr_value_box_t *dst, char const *src, size_t len)
+{
+	fr_value_box_bstrndup_shallow(dst, NULL, src, len, false);
+	return dst;
+}
+
+static inline CC_HINT(nonnull, always_inline)
+fr_value_box_t *_fr_box_octets(fr_value_box_t *dst, uint8_t const *src, size_t len)
+{
+	fr_value_box_memdup_shallow(dst, NULL, src, len, false);
+	return dst;
+}
 /** @} */
 
 void		fr_value_box_increment(fr_value_box_t *vb)
