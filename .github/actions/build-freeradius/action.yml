@@ -130,11 +130,20 @@ runs:
             export PATH=/opt/openssl/bin:$PATH
             build_paths="--with-openssl-lib-dir=/opt/openssl/lib64 --with-openssl-include-dir=/opt/openssl/include"
         fi
+        #
+        #  The build with alternative libraries also uses the fallback
+        #  128 and 256 bit integer code, which no other job builds.
+        #
+        wide_integers=""
+        if [ "$LIBS_ALT" = "yes" ]; then
+            wide_integers="--disable-native-wide-integers"
+        fi
         CFLAGS="${BUILD_CFLAGS}" ./configure -C \
             --enable-developer \
             --enable-werror \
             $enable_sanitizers \
             $build_paths \
+            $wide_integers \
             --prefix=$HOME/freeradius \
             --with-threads=$LIBS_OPTIONAL \
             --with-udpfromto=$LIBS_OPTIONAL \

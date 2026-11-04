@@ -1711,6 +1711,30 @@ AX_CHECK_TYPE_INCLUDE(
 )
 
 dnl #
+dnl #  --disable-native-wide-integers skips every check for compiler support
+dnl #  of 128 and 256 bit integers.  The build then uses the fallback
+dnl #  implementations in missing.h and uint128.h, which compilers on most
+dnl #  64 bit targets would otherwise never build.
+dnl #
+native_wide_integers=yes
+AC_ARG_ENABLE(native-wide-integers,
+[  --disable-native-wide-integers
+                          use the fallback 128 and 256 bit integer code, even
+                          if the compiler supports native types.],
+[ case "$enableval" in
+    no)
+      native_wide_integers=no
+    ;;
+    *)
+      native_wide_integers=yes
+  esac ]
+)
+
+if test "x$native_wide_integers" = "xno"; then
+  AC_MSG_NOTICE([native 128 and 256 bit integers disabled, using the fallback implementations])
+else
+
+dnl #
 dnl #  Check for __uint128_t (compiler builtin)
 dnl #
 AC_CHECK_TYPE(__uint128_t, AC_DEFINE(HAVE___UINT128_T, 1, [compiler specific 128 bit unsigned integer]), [], [])
@@ -1765,6 +1789,8 @@ AC_CACHE_CHECK([for _BitInt(256)], [ac_cv_bitint_256], [
 ])
 if test "x$ac_cv_bitint_256" = "xyes"; then
   AC_DEFINE(HAVE_BITINT_256, 1, [Compiler supports _BitInt(256)])
+fi
+
 fi
 
 AX_COMPILE_CHECK_SIZEOF(time_t)

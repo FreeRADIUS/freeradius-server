@@ -819,6 +819,7 @@ with_talloc_include_dir
 with_regex
 with_libbacktrace
 with_libcap
+enable_native_wide_integers
 enable_year2038
 '
       ac_precious_vars='build_alias
@@ -1473,6 +1474,9 @@ Optional Features:
 
   --enable-reproducible-builds
                           ensure the build does not change each time
+  --disable-native-wide-integers
+                          use the fallback 128 and 256 bit integer code, even
+                          if the compiler supports native types.
   --enable-year2038       support timestamps after 2038
 
 Optional Packages:
@@ -12981,6 +12985,26 @@ printf '%s\n' "#define uint64_t unsigned long long" >>confdefs.h
 fi
 
 
+native_wide_integers=yes
+# Check whether --enable-native-wide-integers was given.
+if test ${enable_native_wide_integers+y}
+then :
+  enableval=$enable_native_wide_integers;  case "$enableval" in
+    no)
+      native_wide_integers=no
+    ;;
+    *)
+      native_wide_integers=yes
+  esac
+
+fi
+
+
+if test "x$native_wide_integers" = "xno"; then
+  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: native 128 and 256 bit integers disabled, using the fallback implementations" >&5
+printf '%s\n' "$as_me: native 128 and 256 bit integers disabled, using the fallback implementations" >&6;}
+else
+
 ac_fn_c_check_type "$LINENO" "__uint128_t" "ac_cv_type___uint128_t" "$ac_includes_default"
 if test "x$ac_cv_type___uint128_t" = xyes
 then :
@@ -13096,6 +13120,8 @@ printf '%s\n' "$ac_cv_bitint_256" >&6; }
 if test "x$ac_cv_bitint_256" = "xyes"; then
 
 printf '%s\n' "#define HAVE_BITINT_256 1" >>confdefs.h
+
+fi
 
 fi
 
