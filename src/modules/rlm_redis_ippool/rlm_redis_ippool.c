@@ -55,6 +55,14 @@ RCSID("$Id$")
 
 #include "redis_ippool.h"
 
+/*
+ *	One call to an address management xlat builds one Redis command string per
+ *	address before sending any of them, so the number of addresses in one call
+ *	is capped.  2^20 addresses is an IPv4 /12.
+ */
+#define IPPOOL_MAX_ADDRESSES_BITS	20
+#define IPPOOL_MAX_ADDRESSES		(1U << IPPOOL_MAX_ADDRESSES_BITS)
+
 static fr_dict_t const *dict_redis;
 static fr_dict_t const *dict_freeradius;
 
@@ -2315,13 +2323,17 @@ static unlang_action_t CC_HINT(nonnull) mod_stats(unlang_result_t *p_result, mod
 	return unlang_module_yield(request, mod_show_resume, mod_info_cancel, FR_SIGNAL_ALLOW(FR_SIGNAL_CANCEL), rctx);
 }
 
-/** Increment an IP address by a given number of addresses
+/** Advance an IP address to the start of the next block of a given prefix length
+ *
+ * @param[in,out] addr	Address to advance.
+ * @param[in] prefix	Prefix length of each block.  Must be 1 to 32 for IPv4,
+ *			or 1 to 128 for IPv6.
  */
-static void ipaddr_inc(fr_ipaddr_t *addr, size_t inc)
+static void ipaddr_inc(fr_ipaddr_t *addr, uint8_t prefix)
 {
 	switch (addr->af) {
 	case AF_INET:
-		addr->addr.v4.s_addr = htonl(ntohl(addr->addr.v4.s_addr) + inc);
+		addr->addr.v4.s_addr = htonl(ntohl(addr->addr.v4.s_addr) + ((uint32_t)1 << (32 - prefix)));
 		break;
 	case AF_INET6:
 	{
@@ -2329,30 +2341,28 @@ static void ipaddr_inc(fr_ipaddr_t *addr, size_t inc)
 
 		/* Don't be tempted to cast */
 		memcpy(&ip_curr, addr->addr.v6.s6_addr, sizeof(ip_curr));
-			ip_curr = ntohlll(ip_curr);
+		ip_curr = ntohlll(ip_curr);
 
-			/* Increment the prefix */
-			ip_curr = uint128_add(ip_curr, inc);
-			ip_curr = htonlll(ip_curr);
-			memcpy(&addr->addr.v6.s6_addr, &ip_curr, sizeof(addr->addr.v6.s6_addr));
-			break;
+		/* Increment the prefix */
+		ip_curr = uint128_add(ip_curr, uint128_lshift(uint128_new(0, 1), 128 - prefix));
+		ip_curr = htonlll(ip_curr);
+		memcpy(&addr->addr.v6.s6_addr, &ip_curr, sizeof(addr->addr.v6.s6_addr));
+		break;
 	}
 	}
 }
 
 /** Parse argments provided to IP pool manipulation xlats which work on subnets
  *
- * @param[in] request		The current request, for debugging.
  * @param[out] start		Where to write the start address.
  * @param[out] end		Where to write the end address.
  * @param[out] prefix_out	Where to write the parsed value of prefix.
- * @param[out] step		Where to write the step size for multiple addresses.
  * @param[out] num_addr		Where to write the number of addresses
  * @param[in] subnet		to parse.
  * @param[in] prefix_in		optinal prefix argument.
  */
-static int redis_ippool_subnet_arg_parse(request_t *request, fr_value_box_t *start, fr_value_box_t *end,
-					 uint8_t *prefix_out, size_t *step, size_t *num_addr,
+static int redis_ippool_subnet_arg_parse(fr_value_box_t *start, fr_value_box_t *end,
+					 uint8_t *prefix_out, size_t *num_addr,
 					 fr_value_box_t *subnet, fr_value_box_t *prefix_in)
 {
 	uint8_t	prefix, subnetlen = subnet->vb_ip.prefix;
@@ -2361,19 +2371,17 @@ static int redis_ippool_subnet_arg_parse(request_t *request, fr_value_box_t *sta
 	case AF_INET:
 		prefix = (prefix_in && prefix_in->type == FR_TYPE_UINT8) ? prefix_in->vb_uint8 : 32;
 		if ((prefix < 1) || (prefix > 32)) {
-			RERROR("Prefix %d out of range (1-32)", prefix);
+			fr_strerror_printf("Prefix %u out of range (1-32)", prefix);
 			return -1;
 		}
-		*step = 1 << (32 - prefix);
 		break;
 
 	case AF_INET6:
 		prefix = (prefix_in && prefix_in->type == FR_TYPE_UINT8) ? prefix_in->vb_uint8 : 128;
 		if ((prefix < 1) || (prefix > 128)) {
-			RERROR("Prefix %d out of range (1-128)", prefix);
+			fr_strerror_printf("Prefix %u out of range (1-128)", prefix);
 			return -1;
 		}
-		*step = 1 << (128 - prefix);
 		break;
 
 	default:
@@ -2384,7 +2392,7 @@ static int redis_ippool_subnet_arg_parse(request_t *request, fr_value_box_t *sta
 	*prefix_out = prefix;
 
 	if (prefix < subnetlen) {
-		ERROR("Prefix len must be greater than or equal to subnet length (%u)", subnetlen);
+		fr_strerror_printf("Prefix length /%u is shorter than the subnet length /%u", prefix, subnetlen);
 		return -1;
 	}
 
@@ -2452,29 +2460,34 @@ static int redis_ippool_subnet_arg_parse(request_t *request, fr_value_box_t *sta
 		fr_assert(0);
 	}
 
-	if (unlikely(!fr_cond_assert((prefix - subnetlen) < 128))) return -1;
+	if ((prefix - subnetlen) > IPPOOL_MAX_ADDRESSES_BITS) {
+		fr_strerror_printf("Splitting %pV/%u into /%u blocks gives 2^%u blocks, more than the limit of %u "
+				   "for one call.  Use a shorter block prefix, or split the subnet across several calls",
+		       start, subnetlen, prefix, prefix - subnetlen, IPPOOL_MAX_ADDRESSES);
+		return -1;
+	}
 	*num_addr = (size_t)1 << (prefix - subnetlen);
 	return 0;
 }
 
 /** Parse argments provided to IP pool manipulation xlats which work on start and end addresses
  *
- * @param[in] request		The current request, for debugging.
  * @param[out] prefix_out	Where to write the parsed value of prefix.
- * @param[out] step		Where to write the step size for multiple addresses.
  * @param[out] num_addr		Where to write the number of addresses
  * @param[in] start		The provided start address.
  * @param[in] end		The provided end address.
  * @param[in] prefix_in		optinal prefix argument.
  */
-static int redis_ippool_addresses_arg_parse(request_t *request, uint8_t *prefix_out, size_t *step, size_t *num_addr,
+static int redis_ippool_addresses_arg_parse(uint8_t *prefix_out, size_t *num_addr,
 					    fr_value_box_t *start, fr_value_box_t *end, fr_value_box_t *prefix_in)
 {
-	uint8_t	prefix;
+	uint8_t		prefix;
+	uint32_t	count;
+	uint128_t	count_128;
 
 	if (start->vb_ip.af != end->vb_ip.af) {
-		RERROR("Mis-matched start and end IP address types");
-		return XLAT_ACTION_FAIL;
+		fr_strerror_printf("Start address %pV and end address %pV are different address families", start, end);
+		return -1;
 	}
 
 	switch (start->vb_ip.af) {
@@ -2486,11 +2499,23 @@ static int redis_ippool_addresses_arg_parse(request_t *request, uint8_t *prefix_
 
 		prefix = (prefix_in && prefix_in->type == FR_TYPE_UINT8) ? prefix_in->vb_uint8 : 32;
 		if ((prefix < 1) || (prefix > 32)) {
-			RERROR("Prefix %d out of range (1-32)", prefix);
+			fr_strerror_printf("Prefix %u out of range (1-32)", prefix);
 			return -1;
 		}
-		*step = 1 << (32 - prefix);
-		*num_addr = (end_ip - start_ip + 1) / *step;
+		if (end_ip < start_ip) {
+			fr_strerror_printf("End address %pV is less than start address %pV", end, start);
+			return -1;
+		}
+		count = (end_ip - start_ip) >> (32 - prefix);
+		if (count >= IPPOOL_MAX_ADDRESSES) {
+		too_many:
+			fr_strerror_printf("Splitting %pV to %pV into /%u blocks gives more than the limit of %u blocks "
+					   "for one call.  Use a shorter block prefix, or split the range across several "
+					   "calls",
+			       start, end, prefix, IPPOOL_MAX_ADDRESSES);
+			return -1;
+		}
+		*num_addr = (size_t)count + 1;
 	}
 		break;
 
@@ -2506,11 +2531,16 @@ static int redis_ippool_addresses_arg_parse(request_t *request, uint8_t *prefix_
 
 		prefix = (prefix_in && prefix_in->type == FR_TYPE_UINT8) ? prefix_in->vb_uint8 : 128;
 		if ((prefix < 1) || (prefix > 128)) {
-			RERROR("Prefix %d out of range (1-127)", prefix);
+			fr_strerror_printf("Prefix %u out of range (1-128)", prefix);
 			return -1;
 		}
-		*step = 1 << (128 - prefix);
-		*num_addr = uint128_sub(end_ip, start_ip) + 1 / *step;
+		if (uint128_gt(start_ip, end_ip)) {
+			fr_strerror_printf("End address %pV is less than start address %pV", end, start);
+			return -1;
+		}
+		count_128 = uint128_rshift(uint128_sub(end_ip, start_ip), 128 - prefix);
+		if (!uint128_gt(uint128_new(0, IPPOOL_MAX_ADDRESSES), count_128)) goto too_many;
+		*num_addr = (size_t)uint128_to_64(count_128) + 1;
 	}
 
 		break;
@@ -2631,7 +2661,7 @@ static void redis_xlat_array_results(request_t *request, UNUSED fr_redis_command
  */
 static xlat_action_t redis_ippool_add_common(request_t *request, rlm_redis_ippool_t *inst, rlm_redis_ippool_thread_t *t,
 					     fr_value_box_t *pool, fr_value_box_t *start, fr_value_box_t *end,
-					     fr_value_box_t *range, uint8_t prefix, size_t num_addr, size_t step)
+					     fr_value_box_t *range, uint8_t prefix, size_t num_addr)
 {
 	redis_ippool_tool_rctx_t	*rctx;
 	uint8_t				key[IPPOOL_MAX_POOL_KEY_SIZE];
@@ -2641,6 +2671,7 @@ static xlat_action_t redis_ippool_add_common(request_t *request, rlm_redis_ippoo
 	fr_redis_async_rcode_t		rcode;
 	bool				use_range = false;
 	size_t				cmd_no = 0;
+	size_t				i = 0;
 	fr_value_box_t			curr_addr;
 	char				ipaddr[INET6_ADDRSTRLEN + 1];
 
@@ -2700,8 +2731,8 @@ static xlat_action_t redis_ippool_add_common(request_t *request, rlm_redis_ippoo
 		}
 		rctx->changes++;
 
-		ipaddr_inc(&curr_addr.vb_ip, step);
-	} while (fr_ipaddr_cmp(&curr_addr.vb_ip, &end->vb_ip) != 1);
+		ipaddr_inc(&curr_addr.vb_ip, prefix);
+	} while ((++i < num_addr) && (fr_ipaddr_cmp(&curr_addr.vb_ip, &end->vb_ip) != 1));
 
 	rctx->cmd = fr_redis_async_cmd_start(rctx, request, &rcode, t->rtcluster, (uint8_t const *)pool->vb_strvalue,
 					     pool->vb_length, rctx->cmds, false, NULL);
@@ -2728,14 +2759,17 @@ static xlat_action_t redis_ippool_subnet_add_xlat(UNUSED TALLOC_CTX *ctx, UNUSED
 	rlm_redis_ippool_thread_t	*t = talloc_get_type_abort(xctx->mctx->thread, rlm_redis_ippool_thread_t);
 	fr_value_box_t			*pool, *subnet, start, end, *prefix_in, *range;
 	uint8_t				prefix;
-	size_t				num_addr, step;
+	size_t				num_addr;
 
 	XLAT_ARGS(in, &pool, &subnet, &prefix_in, &range);
 
-	if (redis_ippool_subnet_arg_parse(request, &start, &end, &prefix, &step, &num_addr,
-					  subnet, prefix_in) < 0) return XLAT_ACTION_FAIL;
+	if (redis_ippool_subnet_arg_parse(&start, &end, &prefix, &num_addr,
+					  subnet, prefix_in) < 0) {
+		RPERROR("Failed adding addresses to pool \"%pV\"", pool);
+		return XLAT_ACTION_FAIL;
+	}
 
-	return redis_ippool_add_common(request, inst, t, pool, &start, &end, range, prefix, num_addr, step);
+	return redis_ippool_add_common(request, inst, t, pool, &start, &end, range, prefix, num_addr);
 }
 
 static xlat_arg_parser_t const redis_ippool_addresses_add_args[] = {
@@ -2754,26 +2788,30 @@ static xlat_action_t redis_ippool_addresses_add_xlat(UNUSED TALLOC_CTX *ctx, UNU
 	rlm_redis_ippool_thread_t	*t = talloc_get_type_abort(xctx->mctx->thread, rlm_redis_ippool_thread_t);
 	fr_value_box_t			*pool, *start, *end, *prefix_in, *range;
 	uint8_t				prefix = 0;
-	size_t				num_addr = 1, step = 1;
+	size_t				num_addr = 1;
 
 	XLAT_ARGS(in, &pool, &start, &end, &prefix_in, &range);
 
-	if (redis_ippool_addresses_arg_parse(request, &prefix, &step, &num_addr,
-					     start, end, prefix_in) < 0) return XLAT_ACTION_FAIL;
+	if (redis_ippool_addresses_arg_parse(&prefix, &num_addr,
+					     start, end, prefix_in) < 0) {
+		RPERROR("Failed adding addresses to pool \"%pV\"", pool);
+		return XLAT_ACTION_FAIL;
+	}
 
-	return redis_ippool_add_common(request, inst, t, pool, start, end, range, prefix, num_addr, step);
+	return redis_ippool_add_common(request, inst, t, pool, start, end, range, prefix, num_addr);
 }
 
 /** Common code for removing addresses from a pool.
  */
 static xlat_action_t redis_ippool_remove_common(request_t *request, rlm_redis_ippool_t *inst, rlm_redis_ippool_thread_t *t,
 						fr_value_box_t *pool, fr_value_box_t *start, fr_value_box_t *end,
-						uint8_t prefix, size_t num_addr, size_t step)
+						uint8_t prefix, size_t num_addr)
 {
 	redis_ippool_tool_rctx_t	*rctx;
 	int				cmd_len;
 	fr_redis_async_rcode_t		rcode;
 	size_t				cmd_no = 0;
+	size_t				i = 0;
 	fr_value_box_t			curr_addr;
 	char				ipaddr[INET6_ADDRSTRLEN + 1];
 
@@ -2806,8 +2844,8 @@ static xlat_action_t redis_ippool_remove_common(request_t *request, rlm_redis_ip
 		}
 		rctx->changes++;
 
-		ipaddr_inc(&curr_addr.vb_ip, step);
-	} while (fr_ipaddr_cmp(&curr_addr.vb_ip, &end->vb_ip) != 1);
+		ipaddr_inc(&curr_addr.vb_ip, prefix);
+	} while ((++i < num_addr) && (fr_ipaddr_cmp(&curr_addr.vb_ip, &end->vb_ip) != 1));
 
 	rctx->cmd = fr_redis_async_cmd_start(rctx, request, &rcode, t->rtcluster, (uint8_t const *)pool->vb_strvalue,
 					     pool->vb_length, rctx->cmds, false, NULL);
@@ -2833,14 +2871,17 @@ static xlat_action_t redis_ippool_subnet_remove_xlat(UNUSED TALLOC_CTX *ctx, UNU
 	rlm_redis_ippool_thread_t	*t = talloc_get_type_abort(xctx->mctx->thread, rlm_redis_ippool_thread_t);
 	fr_value_box_t			*pool, *subnet, start, end, *prefix_in;
 	uint8_t				prefix;
-	size_t				num_addr, step;
+	size_t				num_addr;
 
 	XLAT_ARGS(in, &pool, &subnet, &prefix_in);
 
-	if (redis_ippool_subnet_arg_parse(request, &start, &end, &prefix, &step, &num_addr,
-					  subnet, prefix_in) < 0) return XLAT_ACTION_FAIL;
+	if (redis_ippool_subnet_arg_parse(&start, &end, &prefix, &num_addr,
+					  subnet, prefix_in) < 0) {
+		RPERROR("Failed removing addresses from pool \"%pV\"", pool);
+		return XLAT_ACTION_FAIL;
+	}
 
-	return redis_ippool_remove_common(request, inst, t, pool, &start, &end, prefix, num_addr, step);
+	return redis_ippool_remove_common(request, inst, t, pool, &start, &end, prefix, num_addr);
 }
 
 static xlat_arg_parser_t const redis_ippool_addresses_remove_args[] = {
@@ -2858,26 +2899,30 @@ static xlat_action_t redis_ippool_addresses_remove_xlat(UNUSED TALLOC_CTX *ctx, 
 	rlm_redis_ippool_thread_t	*t = talloc_get_type_abort(xctx->mctx->thread, rlm_redis_ippool_thread_t);
 	fr_value_box_t			*pool, *start, *end, *prefix_in;
 	uint8_t				prefix = 0;
-	size_t				num_addr = 1, step = 1;
+	size_t				num_addr = 1;
 
 	XLAT_ARGS(in, &pool, &start, &end, &prefix_in);
 
-	if (redis_ippool_addresses_arg_parse(request, &prefix, &step, &num_addr,
-					     start, end, prefix_in) < 0) return XLAT_ACTION_FAIL;
+	if (redis_ippool_addresses_arg_parse(&prefix, &num_addr,
+					     start, end, prefix_in) < 0) {
+		RPERROR("Failed removing addresses from pool \"%pV\"", pool);
+		return XLAT_ACTION_FAIL;
+	}
 
-	return redis_ippool_remove_common(request, inst, t, pool, start, end, prefix, num_addr, step);
+	return redis_ippool_remove_common(request, inst, t, pool, start, end, prefix, num_addr);
 }
 
 /** Common code for releasing address assignments.
  */
 static xlat_action_t redis_ippool_release_common(request_t *request, rlm_redis_ippool_t *inst, rlm_redis_ippool_thread_t *t,
 						 fr_value_box_t *pool, fr_value_box_t *start, fr_value_box_t *end,
-						 uint8_t prefix, size_t num_addr, size_t step)
+						 uint8_t prefix, size_t num_addr)
 {
 	redis_ippool_tool_rctx_t	*rctx;
 	int				cmd_len;
 	fr_redis_async_rcode_t		rcode;
 	size_t				cmd_no = 0;
+	size_t				i = 0;
 	fr_value_box_t			curr_addr;
 	char				ipaddr[INET6_ADDRSTRLEN + 1];
 
@@ -2910,8 +2955,8 @@ static xlat_action_t redis_ippool_release_common(request_t *request, rlm_redis_i
 		}
 		rctx->changes++;
 
-		ipaddr_inc(&curr_addr.vb_ip, step);
-	} while (fr_ipaddr_cmp(&curr_addr.vb_ip, &end->vb_ip) != 1);
+		ipaddr_inc(&curr_addr.vb_ip, prefix);
+	} while ((++i < num_addr) && (fr_ipaddr_cmp(&curr_addr.vb_ip, &end->vb_ip) != 1));
 
 	rctx->cmd = fr_redis_async_cmd_start(rctx, request, &rcode, t->rtcluster, (uint8_t const *)pool->vb_strvalue,
 					     pool->vb_length, rctx->cmds, false, NULL);
@@ -2937,14 +2982,17 @@ static xlat_action_t redis_ippool_subnet_release_xlat(UNUSED TALLOC_CTX *ctx, UN
 	rlm_redis_ippool_thread_t	*t = talloc_get_type_abort(xctx->mctx->thread, rlm_redis_ippool_thread_t);
 	fr_value_box_t			*pool, *subnet, start, end, *prefix_in;
 	uint8_t				prefix;
-	size_t				num_addr, step;
+	size_t				num_addr;
 
 	XLAT_ARGS(in, &pool, &subnet, &prefix_in);
 
-	if (redis_ippool_subnet_arg_parse(request, &start, &end, &prefix, &step, &num_addr,
-					  subnet, prefix_in) < 0) return XLAT_ACTION_FAIL;
+	if (redis_ippool_subnet_arg_parse(&start, &end, &prefix, &num_addr,
+					  subnet, prefix_in) < 0) {
+		RPERROR("Failed releasing addresses in pool \"%pV\"", pool);
+		return XLAT_ACTION_FAIL;
+	}
 
-	return redis_ippool_release_common(request, inst, t, pool, &start, &end, prefix, num_addr, step);
+	return redis_ippool_release_common(request, inst, t, pool, &start, &end, prefix, num_addr);
 }
 
 static xlat_arg_parser_t const redis_ippool_addresses_release_args[] = {
@@ -2962,27 +3010,31 @@ static xlat_action_t redis_ippool_addresses_release_xlat(UNUSED TALLOC_CTX *ctx,
 	rlm_redis_ippool_thread_t	*t = talloc_get_type_abort(xctx->mctx->thread, rlm_redis_ippool_thread_t);
 	fr_value_box_t			*pool, *start, *end, *prefix_in;
 	uint8_t				prefix = 0;
-	size_t				num_addr = 1, step = 1;
+	size_t				num_addr = 1;
 
 	XLAT_ARGS(in, &pool, &start, &end, &prefix_in);
 
-	if (redis_ippool_addresses_arg_parse(request, &prefix, &step, &num_addr,
-					     start, end, prefix_in) < 0) return XLAT_ACTION_FAIL;
+	if (redis_ippool_addresses_arg_parse(&prefix, &num_addr,
+					     start, end, prefix_in) < 0) {
+		RPERROR("Failed releasing addresses in pool \"%pV\"", pool);
+		return XLAT_ACTION_FAIL;
+	}
 
-	return redis_ippool_release_common(request, inst, t, pool, start, end, prefix, num_addr, step);
+	return redis_ippool_release_common(request, inst, t, pool, start, end, prefix, num_addr);
 }
 
 /** Common code for modifying the range assigned to addresses
  */
 static xlat_action_t redis_ippool_modify_common(request_t *request, rlm_redis_ippool_t *inst, rlm_redis_ippool_thread_t *t,
 						fr_value_box_t *pool, fr_value_box_t *start, fr_value_box_t *end,
-						fr_value_box_t *range, uint8_t prefix, size_t num_addr, size_t step)
+						fr_value_box_t *range, uint8_t prefix, size_t num_addr)
 {
 	redis_ippool_tool_rctx_t	*rctx;
 	int				cmd_len;
 	fr_redis_async_rcode_t		rcode;
 	ippool_rcode_t			ret = IPPOOL_RCODE_SUCCESS;
 	size_t				cmd_no = 0;
+	size_t				i = 0;
 	fr_value_box_t			curr_addr;
 
 	if (fr_value_box_copy(request, &curr_addr, start) < 0) return XLAT_ACTION_FAIL;
@@ -3019,8 +3071,8 @@ static xlat_action_t redis_ippool_modify_common(request_t *request, rlm_redis_ip
 		}
 		rctx->changes++;
 
-		ipaddr_inc(&curr_addr.vb_ip, step);
-	} while (fr_ipaddr_cmp(&curr_addr.vb_ip, &end->vb_ip) != 1);
+		ipaddr_inc(&curr_addr.vb_ip, prefix);
+	} while ((++i < num_addr) && (fr_ipaddr_cmp(&curr_addr.vb_ip, &end->vb_ip) != 1));
 
 	rctx->cmd = fr_redis_async_cmd_start(rctx, request, &rcode, t->rtcluster, (uint8_t const *)pool->vb_strvalue,
 					     pool->vb_length, rctx->cmds, false, NULL);
@@ -3047,14 +3099,17 @@ static xlat_action_t redis_ippool_subnet_modify_xlat(UNUSED TALLOC_CTX *ctx, UNU
 	rlm_redis_ippool_thread_t	*t = talloc_get_type_abort(xctx->mctx->thread, rlm_redis_ippool_thread_t);
 	fr_value_box_t			*pool, *subnet, *range, start, end, *prefix_in;
 	uint8_t				prefix;
-	size_t				num_addr, step;
+	size_t				num_addr;
 
 	XLAT_ARGS(in, &pool, &subnet, &range, &prefix_in);
 
-	if (redis_ippool_subnet_arg_parse(request, &start, &end, &prefix, &step, &num_addr,
-					  subnet, prefix_in) < 0) return XLAT_ACTION_FAIL;
+	if (redis_ippool_subnet_arg_parse(&start, &end, &prefix, &num_addr,
+					  subnet, prefix_in) < 0) {
+		RPERROR("Failed modifying addresses in pool \"%pV\"", pool);
+		return XLAT_ACTION_FAIL;
+	}
 
-	return redis_ippool_modify_common(request, inst, t, pool, &start, &end, range, prefix, num_addr, step);
+	return redis_ippool_modify_common(request, inst, t, pool, &start, &end, range, prefix, num_addr);
 }
 
 static xlat_arg_parser_t const redis_ippool_addresses_modify_args[] = {
@@ -3073,14 +3128,17 @@ static xlat_action_t redis_ippool_addresses_modify_xlat(UNUSED TALLOC_CTX *ctx, 
 	rlm_redis_ippool_thread_t	*t = talloc_get_type_abort(xctx->mctx->thread, rlm_redis_ippool_thread_t);
 	fr_value_box_t			*pool, *start, *end, *range, *prefix_in;
 	uint8_t				prefix = 0;
-	size_t				num_addr = 1, step = 1;
+	size_t				num_addr = 1;
 
 	XLAT_ARGS(in, &pool, &start, &end, &range, &prefix_in);
 
-	if (redis_ippool_addresses_arg_parse(request, &prefix, &step, &num_addr,
-					     start, end, prefix_in) < 0) return XLAT_ACTION_FAIL;
+	if (redis_ippool_addresses_arg_parse(&prefix, &num_addr,
+					     start, end, prefix_in) < 0) {
+		RPERROR("Failed modifying addresses in pool \"%pV\"", pool);
+		return XLAT_ACTION_FAIL;
+	}
 
-	return redis_ippool_modify_common(request, inst, t, pool, start, end, range, prefix, num_addr, step);
+	return redis_ippool_modify_common(request, inst, t, pool, start, end, range, prefix, num_addr);
 }
 
 static xlat_arg_parser_t const redis_ippool_assign_args[] = {
