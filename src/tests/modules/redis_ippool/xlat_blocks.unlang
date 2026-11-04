@@ -1,0 +1,44 @@
+#
+#  Test adding addresses and prefixes with the address management xlats
+#
+#  Each case uses its own pool, and checks the pool's size with ZCARD.
+#
+
+#
+#  An IPv4 range split into /30 blocks adds one entry per block.
+#
+control.IP-Pool.Name := 'test_xlat_blocks_v4'
+%redis_ippool.addresses.add(control.IP-Pool.Name, 192.168.10.0, 192.168.10.15, 30)
+if !(%redis('ZCARD', "{%{control.IP-Pool.Name}}:pool") == 4) {
+	test_fail
+}
+
+#
+#  A range ending at the last IPv4 address stops at that address.
+#
+control.IP-Pool.Name := 'test_xlat_blocks_v4_top'
+%redis_ippool.addresses.add(control.IP-Pool.Name, 255.255.255.252, 255.255.255.255)
+if !(%redis('ZCARD', "{%{control.IP-Pool.Name}}:pool") == 4) {
+	test_fail
+}
+
+#
+#  An IPv6 range split into /64 blocks.  Each block is 2^64 addresses, which
+#  is too large to count in a native integer.
+#
+control.IP-Pool.Name := 'test_xlat_blocks_v6_range'
+%redis_ippool.addresses.add(control.IP-Pool.Name, 2001:db8::, 2001:db8:0:3::, 64)
+if !(%redis('ZCARD', "{%{control.IP-Pool.Name}}:pool") == 4) {
+	test_fail
+}
+
+#
+#  An IPv6 subnet split into /64 blocks.
+#
+control.IP-Pool.Name := 'test_xlat_blocks_v6_subnet'
+%redis_ippool.subnet.add(control.IP-Pool.Name, 2001:db8:100::/62, 64)
+if !(%redis('ZCARD', "{%{control.IP-Pool.Name}}:pool") == 4) {
+	test_fail
+}
+
+test_pass
