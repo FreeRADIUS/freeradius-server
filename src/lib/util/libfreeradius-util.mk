@@ -17,6 +17,7 @@ SOURCES		:= \
 		   base16.c \
 		   base32.c \
 		   base64.c \
+		   bignum.c \
 		   calc.c \
 		   cap.c \
 		   chap.c \
