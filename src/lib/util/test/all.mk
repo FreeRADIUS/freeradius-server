@@ -33,6 +33,7 @@ SUBMAKEFILES := \
 	timer_tests.mk  \
 	token_tests.mk  \
 	trie_tests.mk \
+	uint128_tests.mk \
 	value_tests.mk
 
 ifeq "$(TALLOC_EXTENSION_LIBS)" ""

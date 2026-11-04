@@ -59,24 +59,28 @@
  *	specifically.
  */
 #ifndef HAVE_128BIT_INTEGERS
-/** Create a 128 bit integer value with n bits high
+/** Create a 128 bit integer value with the low `bits` bits set
  *
+ * A `bits` value of 128 or more sets every bit.
  */
 static inline uint128_t uint128_gen_mask(uint8_t bits)
 {
 	uint128_t ret;
 
-	fr_assert(bits < 128);
-
-	if (bits > 64) {
-		ret.l = 0xffffffffffffffff;
-		ret.h = (uint64_t)1 << (bits - 64);
-		ret.h ^= (ret.h - 1);
+	if (bits >= 128) {
+		ret.h = UINT64_MAX;
+		ret.l = UINT64_MAX;
 		return ret;
 	}
+
+	if (bits > 64) {
+		ret.h = UINT64_MAX >> (128 - bits);
+		ret.l = UINT64_MAX;
+		return ret;
+	}
+
 	ret.h = 0;
-	ret.l = (uint64_t)1 << bits;
-	ret.l ^= (ret.l - 1);
+	ret.l = (bits == 0) ? 0 : (UINT64_MAX >> (64 - bits));
 
 	return ret;
 }
@@ -192,9 +196,11 @@ static inline uint128_t uint128_lshift(uint128_t num, uint8_t bits)
 {
 	fr_assert(bits < 128);
 
+	if (bits == 0) return num;
+
 	if (bits >= 64) {
-		num.l = 0;
 		num.h = num.l << (bits - 64);
+		num.l = 0;
 		return num;
 	}
 	num.h = (num.h << bits) | (num.l >> (64 - bits));
@@ -211,9 +217,11 @@ static inline uint128_t uint128_rshift(uint128_t num, uint8_t bits)
 {
 	fr_assert(bits < 128);
 
+	if (bits == 0) return num;
+
 	if (bits >= 64) {
-		num.h = 0;
 		num.l = num.h >> (bits - 64);
+		num.h = 0;
 		return num;
 	}
 	num.l = (num.l >> bits) | (num.h << (64 - bits));
@@ -283,22 +291,22 @@ static inline uint64_t uint128_to_64(uint128_t a)
 #else
 #define uint128_gen_mask(_bits) (((_bits) >= 128) ? ~(uint128_t)0x00 : (((uint128_t)1) << (_bits)) - 1)
 
-#define uint128_increment(_a) (*_a++)
-#define uint128_decrement(_a) (*_a--)
-#define uint128_add(_a, _b) (_a + _b)
-#define uint128_sub(_a, _b) (_a - _b)
+#define uint128_increment(_a) ((_a) + 1)
+#define uint128_decrement(_a) ((_a) - 1)
+#define uint128_add(_a, _b) ((_a) + (_b))
+#define uint128_sub(_a, _b) ((_a) - (_b))
 #define uint128_mul64(_a, _b) (((uint128_t)(_a)) * ((uint128_t)(_b)))
 #define uint128_mul(_a, _b) ((_a) * (_b))
 
-#define uint128_lshift(_num, _bits) (_num << _bits)
-#define uint128_rshift(_num, _bits) (_num >> _bits)
-#define uint128_band(_a, _b) (_a & _b)
-#define uint128_bor(_a, _b) (_a | _b)
+#define uint128_lshift(_num, _bits) ((_num) << (_bits))
+#define uint128_rshift(_num, _bits) ((_num) >> (_bits))
+#define uint128_band(_a, _b) ((_a) & (_b))
+#define uint128_bor(_a, _b) ((_a) | (_b))
 
-#define uint128_eq(_a, _b) (_a == _b)
-#define uint128_gt(_a, _b) (_a > _b)
+#define uint128_eq(_a, _b) ((_a) == (_b))
+#define uint128_gt(_a, _b) ((_a) > (_b))
 
-#define uint128_new(_a, _b) ((uint128_t)_b | ((uint128_t)_a << 64))
+#define uint128_new(_h, _l) ((uint128_t)(_l) | ((uint128_t)(_h) << 64))
 
 #define uint128_to_64(_a) ((uint64_t)(_a))
 #endif
