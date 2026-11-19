@@ -28,6 +28,55 @@ USES_APPLE_DEPRECATED_API	/* OpenSSL API has been deprecated by Apple */
 #include <ctype.h>
 
 #ifdef WITH_TLS
+int cbtls_client_hello(SSL *ssl, UNUSED int *al, UNUSED void *arg)
+{
+	REQUEST *request = SSL_get_ex_data(ssl, FR_TLS_EX_INDEX_REQUEST);
+	VALUE_PAIR *vp;
+
+#ifdef TLS1_3_VERSION
+	const unsigned char *tlsext;
+	size_t len;
+
+	if (SSL_client_hello_get0_ext(ssl, TLSEXT_TYPE_supported_versions, &tlsext, &len) == 1) {
+		uint8_t const *p, *end;
+
+		/*
+		 *	one octet length of data, and then an array of uint16.
+		 */
+		if ((len < 3) || (tlsext[0] < 2) || ((tlsext[0] & 0x01) != 0) ||
+		    (len != (1 + tlsext[0]))) {
+			return SSL_CLIENT_HELLO_ERROR;
+		}
+		p = tlsext + 1;
+		end = p + tlsext[0];
+
+		while (p < end) {
+			MEM(vp = fr_pair_afrom_num(request->state_ctx, PW_TLS_SESSION_VERSION_CLIENT_SUPPORTED, 0));
+			vp->vp_integer = (p[0] << 8) | p[1];
+
+			fr_pair_add(&request->state, vp);
+			RINDENT();
+			rdebug_pair(L_DBG_LVL_2, request, vp, NULL);
+			REXDENT();
+
+			p += 2;
+		}
+	} else
+#endif
+	{
+		vp = fr_pair_afrom_num(request->state_ctx, PW_TLS_SESSION_VERSION_CLIENT_SUPPORTED, 0);
+		if (vp) {
+			vp->vp_integer = SSL_client_hello_get0_legacy_version(ssl);
+			fr_pair_add(&request->state, vp);
+			RINDENT();
+			rdebug_pair(L_DBG_LVL_2, request, vp, NULL);
+			REXDENT();
+		}
+	}
+
+	return SSL_CLIENT_HELLO_SUCCESS;
+}
+
 void cbtls_info(SSL const *s, int where, int ret)
 {
 	char const *role, *state;
