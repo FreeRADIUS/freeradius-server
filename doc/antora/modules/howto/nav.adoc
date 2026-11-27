@@ -1,6 +1,6 @@
 * xref:index.adoc[Howto Guides]
 
-** xref:howto:installation/index.adoc[Install]
+** xref:howto:installation/index.adoc[Installation]
 *** xref:howto:installation/dependencies.adoc[Dependencies]
 *** xref:howto:installation/packages.adoc[Install from Packages]
 *** xref:howto:installation/source.adoc[Build from Source]
