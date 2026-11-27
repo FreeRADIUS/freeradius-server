@@ -5,9 +5,9 @@ of built-in expansions.  These expansions act largely as functions
 which operate on inputs, and produce an output.
 
 .Builtin Functions
-[options="headers, autowidth]
+[options="header,autowidth"]
 |===
-| *Function*						| *Description*
+| Function						| Description
 | xref:xlat/misc/config.adoc[config]			| Examine server configuration items.
 | xref:xlat/misc/eval.adoc[eval]			| Evalute a string as an xlat expansion.
 | xref:xlat/misc/length.adoc[length]			| Get the length of data in octets.
