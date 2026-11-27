@@ -1,0 +1,11 @@
+#
+#  EAP-TLS method for the `tls-v13-big-client-cert` test.  The server uses
+#  TLS 1.3 only.  The client certificate is more than 65000 octets.
+#
+type = tls
+tls {
+	tls {
+		$template tls-common
+		tls_min_version = 1.3
+	}
+}

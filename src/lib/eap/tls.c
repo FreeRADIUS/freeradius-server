@@ -503,6 +503,62 @@ static int eap_tls_ack(request_t *request, eap_session_t *eap_session)
 			       eap_tls_session->base_flags, NULL, 0, 0);
 }
 
+/** Track the difference between TLS records and EAP fragments.
+ *
+ * A TLS record can span several EAP fragments, while OpenSSL can only process a complete record.
+ *
+ * This function checks the record headers for each fragment, so that the caller knows when at least one
+ * record is complete.  Since the `dirty_in` buffer has it's own independent size / fragmentation, we can't
+ * just look at the received data.
+ *
+ * @param[in] eap_tls_session	which holds the state of the current record.
+ * @param[in] data		the TLS data in one EAP-TLS fragment.
+ * @param[in] data_len		the length of the TLS data.
+ * @return
+ *	- true if the data completes at least one TLS record.
+ *	- false if the data does not complete a TLS record.
+ */
+static bool eap_tls_record_scan(eap_tls_session_t *eap_tls_session, uint8_t const *data, size_t data_len)
+{
+	bool	complete = false;
+
+	while (data_len > 0) {
+		size_t	n;
+
+		if (eap_tls_session->tls_record_hdr_len < sizeof(eap_tls_session->tls_record_hdr)) {
+			n = sizeof(eap_tls_session->tls_record_hdr) - eap_tls_session->tls_record_hdr_len;
+			if (n > data_len) n = data_len;
+
+			memcpy(eap_tls_session->tls_record_hdr + eap_tls_session->tls_record_hdr_len, data, n);
+			eap_tls_session->tls_record_hdr_len += n;
+			data += n;
+			data_len -= n;
+
+			if (eap_tls_session->tls_record_hdr_len < sizeof(eap_tls_session->tls_record_hdr)) break;
+
+			/*
+			 *	The last two octets of the header are the length of the record body.
+			 */
+			eap_tls_session->tls_record_body_left = (eap_tls_session->tls_record_hdr[3] << 8) |
+								eap_tls_session->tls_record_hdr[4];
+		} else {
+			n = eap_tls_session->tls_record_body_left;
+			if (n > data_len) n = data_len;
+
+			eap_tls_session->tls_record_body_left -= n;
+			data += n;
+			data_len -= n;
+		}
+
+		if (eap_tls_session->tls_record_body_left == 0) {
+			complete = true;
+			eap_tls_session->tls_record_hdr_len = 0;
+		}
+	}
+
+	return complete;
+}
+
 /** Reduce session states down into an easy to use status
  *
  * @param[in] request		The current subrequest.
@@ -714,8 +770,8 @@ static eap_tls_status_t eap_tls_verify(request_t *request, eap_session_t *eap_se
 		}
 
 		/*
-		 *	Because `dirty_in` holds the whole reassembled message and grows to at most
-		 *	`FR_TLS_EAP_MESSAGE_LENGTH_MAX`, reject a larger message here.
+		 *	Because `dirty_in` can hold the whole reassembled message, and `dirty_in` grows to at most
+		 *	`FR_TLS_EAP_MESSAGE_LENGTH_MAX`, reject a larger message.
 		 */
 		if (total_len > FR_TLS_EAP_MESSAGE_LENGTH_MAX(eap_tls_session->tls_session->conf)) {
 			REDEBUG("Reassembled TLS record will be %zu bytes, "
@@ -874,6 +930,23 @@ static unlang_action_t eap_tls_handshake_resume(request_t *request, void *uctx)
 	}
 
 	/*
+	 *	We have an intermediate fragment, the peer is still sending more data.  The server can only
+	 *	send an ACK while the peer is still sending, any data from OpenSSL stays in `dirty_out` until
+	 *	the peer has sent the whole message.
+	 *
+	 *	The remainder of `eap_tls_handshake_resume()` must not run until the whole message has arrived.
+	 *	For example, `peer_cert_ok` can be set once the Certificate message has arrived, before the peer
+	 *	has sent CertificateVerify.  CertificateVerify proves that the peer holds the private key.
+	 */
+	if ((eap_tls_session->state == EAP_TLS_RECORD_RECV_FIRST) ||
+	    (eap_tls_session->state == EAP_TLS_RECORD_RECV_MORE)) {
+		if (eap_tls_ack(request, eap_session) < 0) goto fail;
+
+		eap_tls_session->state = EAP_TLS_HANDLED;
+		return UNLANG_ACTION_CALCULATE_RESULT;
+	}
+
+	/*
 	 *	RFC 9190 Section 2.5
 	 *
 	 *	We need to signal the other end that TLS negotiation
@@ -1028,7 +1101,9 @@ static inline CC_HINT(always_inline) unlang_action_t eap_tls_handshake_push(requ
  * Here we implement a basic state machine.  The state machine is implicit and
  * is driven by the state of the TLS session and the flags sent.
  * INCOMING DATA:
- *   1. EAP-TLS should get the complete TLS data from the peer.
+ *   1. EAP-TLS receives TLS data from the peer.  During the handshake, EAP-TLS runs a handshake
+ *      round whenever a fragment completes a TLS record.  After the handshake, EAP-TLS reassembles
+ *      the whole message before OpenSSL reads the message.
  *   2. Store that data in a data structure with any other required info
  *   3. Hand this data structure to the TLS module.
  *   4. TLS module will perform its operations on the data and hands back to EAP-TLS
@@ -1125,9 +1200,27 @@ unlang_action_t eap_tls_process(request_t *request, eap_session_t *eap_session)
 		}
 
 		/*
-		 *	ACK fragments until we get a complete TLS record.
+		 *	More fragments of the current TLS message will follow.
 		 */
 		if (eap_tls_session->state != EAP_TLS_RECORD_RECV_COMPLETE) {
+			/*
+			 *	We're still doing handshakes.  Run a handshake round whenever the fragment
+			 *	completes at least one TLS record.  OpenSSL reads the records out of
+			 *	`dirty_in`, which means that it holds only a one partial record.
+			 *
+			 *	The `verify certificate { ... }` section runs after every record of the message
+			 *	has arrived.  i.e. after the peer has sent an entire Certificate message.
+			 */
+			if (!eap_tls_session->phase2 && !fr_tls_session_is_init_finished(tls_session) &&
+			    eap_tls_record_scan(eap_tls_session, data, data_len)) {
+				return eap_tls_handshake_push(request, eap_session);
+			}
+
+			/*
+			 *	ACK the fragment, and wait for the next fragment, in either case:
+			 *	  1. The fragment does not complete a TLS record.
+			 *	  2. The handshake has finished.
+			 */
 			if (eap_tls_ack(request, eap_session) < 0) {
 				eap_tls_session->state = EAP_TLS_FAIL;
 			} else {
@@ -1135,6 +1228,12 @@ unlang_action_t eap_tls_process(request_t *request, eap_session_t *eap_session)
 			}
 			goto done;
 		}
+
+		/*
+		 *	The current fragment ends the TLS message, re-initialize the fields.
+		 */
+		eap_tls_session->tls_record_hdr_len = 0;
+		eap_tls_session->tls_record_body_left = 0;
 
 		/*
 		 *	We have a complete record.  If the handshake is finished
@@ -1289,9 +1388,9 @@ eap_tls_session_t *eap_tls_session_init(request_t *request, eap_session_t *eap_s
 	if (unlikely(!tls_session)) return NULL;
 
 	/*
-	 *	A TLS message from the peer can span multiple TLS records.  We have to re-assemble the
-	 *	records before handing them to OpenSSL.  As a result, we have to be avle to grow the
-	 *	`dirty_in` buffer to the maximum allowed length.
+	 *	A TLS message from the peer can span multiple TLS records.  Because the server reassembles the
+	 *	whole message in `dirty_in` after the handshake, `dirty_in` must be able to grow to
+	 *	`FR_TLS_EAP_MESSAGE_LENGTH_MAX`.
 	 */
 	if (FR_TLS_EAP_MESSAGE_LENGTH_MAX(conf) > tls_session->dirty_size) {
 		fr_tls_bio_dbuff_max_set(tls_session->into_ssl, FR_TLS_EAP_MESSAGE_LENGTH_MAX(conf));

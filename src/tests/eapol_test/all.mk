@@ -140,6 +140,7 @@ $(OUTPUT)/big_client_cert/client.pem: $(DIR)/big_client_cert.sh | $(GENERATED_CE
 	${Q}$< $(dir $@)
 
 $(OUTPUT)/tls-big-client-cert.ok: $(OUTPUT)/big_client_cert/client.pem
+$(OUTPUT)/tls-v13-big-client-cert.ok: $(OUTPUT)/big_client_cert/client.pem
 
 #
 #  Run EAP tests.

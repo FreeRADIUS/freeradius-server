@@ -1,0 +1,11 @@
+server fail-tls-v13-verify-small-fragments {
+	namespace = tls
+
+	#
+	#  Reject every certificate.  See the header comment in
+	#  `fail-tls-v13-verify-small-fragments.conf`.
+	#
+	verify certificate {
+		reject
+	}
+}

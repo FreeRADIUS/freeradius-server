@@ -93,10 +93,10 @@ USES_APPLE_DEPRECATED_API	/* OpenSSL API has been deprecated by Apple */
 #define FR_TLS_EAP_BUFFER_SIZE_MIN	(2048)
 #define FR_TLS_EAP_BUFFER_SIZE_MAX	(65536)
 
-/** The largest TLS message the peer can send in one set of EAP-TLS fragments
+/** The largest TLS message which the peer can send in one set of EAP-TLS fragments
  *
- * The server reassembles the fragments in `dirty_in` before passing the data to OpenSSL.  We therefore limit
- * the amount of memory that a peer can use in one session.
+ * After the handshake, the server reassembles the whole message in `dirty_in` before passing the message
+ * to OpenSSL.  The limit bounds the memory which a peer can use in one session.
  */
 #define FR_TLS_EAP_MESSAGE_LENGTH_MAX(_conf)	((size_t) (_conf)->max_cert_list)
 
@@ -176,6 +176,12 @@ typedef struct {
 	size_t			record_in_total_len;	//!< How long the peer indicated the complete tls record
 							//!< would be.
 	size_t			record_in_recvd_len;	//!< How much of the record we've received so far.
+
+	uint8_t			tls_record_hdr[5];	//!< Header of the TLS record which the peer is sending.
+	size_t			tls_record_hdr_len;	//!< Number of octets of `tls_record_hdr` which have
+							///< arrived.
+	size_t			tls_record_body_left;	//!< Octets of the TLS record body which have not yet
+							///< arrived.
 } eap_tls_session_t;
 
 typedef struct {

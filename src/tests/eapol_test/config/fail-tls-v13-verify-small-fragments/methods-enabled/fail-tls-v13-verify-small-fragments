@@ -1,0 +1,12 @@
+#
+#  EAP-TLS method for the `fail-tls-v13-verify-small-fragments` test.  The
+#  server uses TLS 1.3 only.
+#
+type = tls
+tls {
+	tls {
+		virtual_server = fail-tls-v13-verify-small-fragments
+		$template tls-common
+		tls_min_version = 1.3
+	}
+}
