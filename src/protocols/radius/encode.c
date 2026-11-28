@@ -1799,7 +1799,7 @@ static ssize_t fr_radius_encode_proto(TALLOC_CTX *ctx, fr_pair_list_t *vps, uint
 	 *	If we find a Packet-Token, then it must be RADIUS/1.1.
 	 */
 	vp = fr_pair_find_by_da(vps, NULL, attr_packet_token);
-	if (vp) {
+	if (vp && !packet_ctx->radius_1_1) {
 		uint8_t *p;
 
 		packet_ctx->radius_1_1 = true;
@@ -1825,6 +1825,7 @@ static ssize_t fr_radius_encode_proto(TALLOC_CTX *ctx, fr_pair_list_t *vps, uint
 
 	packet_ctx->code = packet_type;
 	packet_ctx->request_code = allowed_replies[packet_type];
+	packet_ctx->seen_message_authenticator = false;
 	if (packet_ctx->request_code) request_authenticator = packet_ctx->request_authenticator;
 
 	/*
