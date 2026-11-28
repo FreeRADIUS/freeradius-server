@@ -39,6 +39,17 @@ RCSIDH(lib_eap_base_h, "$Id$")
 
 #define EAP_STATE_LEN (RADIUS_AUTH_VECTOR_LENGTH)
 
+/*
+ *	RFC 3748, Section 3.1, item 4 says
+ *
+ *	"EAP is capable of functioning on lower layers that provide an EAP
+ *	MTU size of 1020 octets or greater."
+ *
+ *	For us, this means that large TLS messages get fragmented into blocks of at least 1020 bytes.
+ *	Anything less than that is likely an error.
+ */
+#define EAP_MIN_FRAGMENT_LEN	(1020)
+
 #define REQUEST_DATA_EAP_TUNNEL_CALLBACK FR_EAP_MESSAGE
 #define REQUEST_DATA_EAP_MSCHAP_TUNNEL_CALLBACK ((FR_EAP_MESSAGE << 16) | FR_EAP_METHOD_MSCHAPV2)
 

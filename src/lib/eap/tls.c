@@ -748,6 +748,17 @@ static eap_tls_status_t eap_tls_verify(request_t *request, eap_session_t *eap_se
 	}
 
 	/*
+	 *	There is More data after this fragment.  Which means that this packet has to be a full fragment.
+	 */
+	if (TLS_MORE_FRAGMENTS(eap_tls_data->flags) &&
+	    (this_round->response->length < eap_tls_session->tls_session->conf->min_fragment_size)) {
+		REDEBUG("Peer sent EAP packet with the More (M) flag of length %zu, which is smaller than "
+			"min_fragment_size %u - rejecting it.",
+			(size_t) this_round->response->length, eap_tls_session->tls_session->conf->min_fragment_size);
+		return EAP_TLS_INVALID;
+	}
+
+	/*
 	 *	The L bit (length included) is set to indicate the
 	 *	presence of the four octet TLS Message Length field,
 	 *	and MUST be set for the first fragment of a fragmented
@@ -867,6 +878,7 @@ ignore_length:
 				eap_tls_session->record_in_recvd_len, eap_tls_session->record_in_total_len);
 			return EAP_TLS_INVALID;
 		}
+
 		return EAP_TLS_RECORD_RECV_MORE;
 	}
 
@@ -1589,6 +1601,24 @@ void eap_tls_conf_check(CONF_SECTION *cs, fr_tls_conf_t *tls_conf, bool delayed_
 		cf_log_warn_by_child(cs, "tls", "Lowering EAP buffer_size from %u to %u",
 				     tls_conf->buffer_size, (unsigned int) FR_TLS_EAP_BUFFER_SIZE_MAX);
 		tls_conf->buffer_size = FR_TLS_EAP_BUFFER_SIZE_MAX;
+	}
+
+	/*
+	 *	If `min_fragment_size` is too small, then we would allow way too many rounds.
+	 *
+	 *	If `min_fragment_size` is larger than the RFC required `EAP_MIN_FRAGMENT_LEN`, we would reject
+	 *	every fragment which is RFC compliant.
+	 */
+	if (tls_conf->min_fragment_size < FR_TLS_EAP_MIN_FRAGMENT_SIZE_MIN) {
+		cf_log_warn_by_child(cs, "tls", "Raising EAP min_fragment_size from %u to %u",
+				     tls_conf->min_fragment_size, FR_TLS_EAP_MIN_FRAGMENT_SIZE_MIN);
+		tls_conf->min_fragment_size = FR_TLS_EAP_MIN_FRAGMENT_SIZE_MIN;
+	}
+
+	if (tls_conf->min_fragment_size > EAP_MIN_FRAGMENT_LEN) {
+		cf_log_warn_by_child(cs, "tls", "Lowering EAP min_fragment_size from %u to %u",
+				     tls_conf->min_fragment_size, (unsigned int) EAP_MIN_FRAGMENT_LEN);
+		tls_conf->min_fragment_size = EAP_MIN_FRAGMENT_LEN;
 	}
 
 	/*

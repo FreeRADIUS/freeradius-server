@@ -100,19 +100,22 @@ USES_APPLE_DEPRECATED_API	/* OpenSSL API has been deprecated by Apple */
  */
 #define FR_TLS_EAP_MESSAGE_LENGTH_MAX(_conf)	((size_t) (_conf)->max_cert_list)
 
+#define FR_TLS_EAP_MIN_FRAGMENT_SIZE_MIN (500)
+
 /** Maximum number of round trips for an EAP session which uses TLS
  *
- *  EAP splits the packets into fragments, of at least 1020 bytes (RFC 3748, Section 3.1, item 4.  Some
- *  fragments may be larger, but we can't be sure.
+ *  Because the peer may send a message of `FR_TLS_EAP_MESSAGE_LENGTH_MAX` octets in fragments of
+ *  `conf->min_fragment_size` octets, the limit allows one round per fragment.  The limit then adds
+ *  `EAP_SESSION_MAX_ROUNDS` rounds for the other packets of the session.
  *
- *  @todo - we arguably can look at the certificates on disk, and figure out how large they are.  We also want
- *  to have a different number of rounds if a client certificate is sent, as that adds more data.  We also
- *  want to bump up the rounds when EAP-TLS is done inside of another EAP method.
+ *  @todo - We arguably want to have a different number of rounds if a client certificate is sent, as that
+ *  adds more data.  We also want to bump up the rounds when EAP-TLS is done inside of another EAP method.
  *
  *  @todo - EAP_SESSION_MAX_ROUNDS is arguably wrong here.  We want to allocate a round or two for the
  *  EAP-Request/Identity, ClientHello, and some inner-tunnel data.  That's likely less than 50.
  */
-#define FR_TLS_EAP_MAX_ROUNDS(_conf)	((int) (FR_TLS_EAP_MESSAGE_LENGTH_MAX(_conf) / 1020) + EAP_SESSION_MAX_ROUNDS)
+#define FR_TLS_EAP_MAX_ROUNDS(_conf) \
+	((int) (FR_TLS_EAP_MESSAGE_LENGTH_MAX(_conf) / (_conf)->min_fragment_size) + EAP_SESSION_MAX_ROUNDS)
 
 typedef enum : uint8_t {
 	EAP_TLS_INVALID = 0,	  			//!< Invalid, don't reply.

@@ -213,6 +213,7 @@ conf_parser_t fr_tls_server_config[] = {
 
 	{ FR_CONF_OFFSET_FLAGS("dh_file", CONF_FLAG_FILE_READABLE, fr_tls_conf_t, dh_file) },
 	{ FR_CONF_OFFSET("fragment_size", fr_tls_conf_t, fragment_size), .func = tls_fragment_size_parse, .dflt = "1024" },
+	{ FR_CONF_OFFSET("min_fragment_size", fr_tls_conf_t, min_fragment_size), .dflt = "1020" },
 	{ FR_CONF_OFFSET("buffer_size", fr_tls_conf_t, buffer_size), .dflt = "16384" },
 	{ FR_CONF_OFFSET("max_cert_list", fr_tls_conf_t, max_cert_list), .func = tls_max_cert_list_parse, .dflt = "102400" },
 	{ FR_CONF_OFFSET("padding", fr_tls_conf_t, padding_block_size), .func = tls_padding_parse },

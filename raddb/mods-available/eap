@@ -403,6 +403,18 @@
 #	fragment_size = 1024
 
 	#
+	#  min_fragment_size:: The smallest EAP fragment that the
+	#  supplicant can send when more fragments follow.
+	#
+	#  RFC 3748 says that the EAP MTU is at least 1020 bytes. A
+	#  malicious supplicant could send many small fragments.
+	#  That's at least abd behavior, if not an attack.
+	#
+	#  Allowed values are 500..1020
+	#
+#	min_fragment_size = 1020
+
+	#
 	#  ca_path:: Directory where additional CAs are located.
 	#
 	#  After placing files in this directory, the OpenSSL command

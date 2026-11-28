@@ -1,0 +1,10 @@
+#
+#  EAP-TLS method for the `fail-tls-small-fragments` test.  The server uses
+#  the default `min_fragment_size` (1020).
+#
+type = tls
+tls {
+	tls {
+		$template tls-common
+	}
+}
