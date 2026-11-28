@@ -170,6 +170,8 @@ typedef struct {
 
 	bool			authentication_success;	//! for methods with inner auth, if the inner auth succeeded.
 
+	bool			ack;			//!< Whether the last EAP-TLS packet that we sent was an ACK.
+
 	bool			record_out_started;	//!< Whether a record transfer to the peer is currently
 							//!< in progress.
 	size_t			record_out_total_len;	//!< Actual/Total TLS message length we're sending.

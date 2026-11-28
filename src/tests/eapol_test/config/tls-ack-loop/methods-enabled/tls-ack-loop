@@ -1,0 +1,9 @@
+#
+#  This file configures the EAP-TLS method for the `tls-ack-loop` test.
+#
+type = tls
+tls {
+	tls {
+		$template tls-common
+	}
+}

@@ -117,6 +117,7 @@ int eap_tls_compose(request_t *request, eap_session_t *eap_session, eap_tls_stat
 		    fr_dbuff_t *record, size_t record_len, size_t frag_len)
 {
 	eap_round_t		*eap_round = eap_session->this_round;
+	eap_tls_session_t	*eap_tls_session = talloc_get_type_abort(eap_session->opaque, eap_tls_session_t);
 	uint8_t			*p;
 	size_t			len = 1;	/* Flags */
 
@@ -194,6 +195,11 @@ int eap_tls_compose(request_t *request, eap_session_t *eap_session, eap_tls_stat
 	 *	buffer, and we don't want that.
 	 */
 	if (record) (void) fr_dbuff_out_memcpy(p, record, frag_len);
+
+	/*
+	 *	Remember whether we sent an ACK, so that eap_tls_verify() can detect an ACK loop.
+	 */
+	eap_tls_session->ack = (status == EAP_TLS_ACK_SEND);
 
 	switch (status) {
 	case EAP_TLS_ACK_SEND:
@@ -723,6 +729,17 @@ static eap_tls_status_t eap_tls_verify(request_t *request, eap_session_t *eap_se
 			REDEBUG("Received Invalid TLS ACK");
 			return EAP_TLS_INVALID;
 		}
+
+		/*
+		 *	We sent an ACK, which asks for more data.  Instead of sending more data, the peer
+		 *	replied with an ACK asking us for more data.  We can't make progress, and we don't
+		 *	want to have an infinite ACK loop.  Reject the session.
+		 */
+		if (eap_tls_session->ack) {
+			REDEBUG("Peer sent an ACK in reply to our ACK - rejecting the session");
+			return EAP_TLS_INVALID;
+		}
+
 		return eap_tls_session_status(request, eap_session);
 	}
 
@@ -1610,7 +1627,7 @@ void eap_tls_conf_check(CONF_SECTION *cs, fr_tls_conf_t *tls_conf, bool delayed_
 	 *	every fragment which is RFC compliant.
 	 */
 	if (tls_conf->min_fragment_size < FR_TLS_EAP_MIN_FRAGMENT_SIZE_MIN) {
-		cf_log_warn_by_child(cs, "tls", "Raising EAP min_fragment_size from %u to %u",
+		cf_log_warn_by_child(cs, "tls", "Raising EAP min_fragment_size from %u to %d",
 				     tls_conf->min_fragment_size, FR_TLS_EAP_MIN_FRAGMENT_SIZE_MIN);
 		tls_conf->min_fragment_size = FR_TLS_EAP_MIN_FRAGMENT_SIZE_MIN;
 	}

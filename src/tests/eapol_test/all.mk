@@ -62,6 +62,21 @@ EAP_TYPES        := $(patsubst rlm_eap_%.la,%,$(EAP_TARGETS))
 #  must remain alive).
 #
 EAPOL_TEST_FILES := $(foreach x,$(EAP_TYPES),$(wildcard $(DIR)/$(x)*.conf) $(wildcard $(DIR)/fail-$(x)*.conf))
+
+#
+#  When a test's `.conf` file contains an `EAPOL_TEST_CLIENT: <program>`
+#  line, the makefile runs `<program>` from `src/tests/eapol_test/` with
+#  Python 3, instead of running eapol_test.  The makefile passes the port,
+#  the secret, and the path of the server log to the program as arguments.
+#  The program must exit 0 when the test passes.  `EAPOL_TEST_EXPECT` checks
+#  the output of the program, in the same way as the eapol_test log.  When
+#  the build host has no Python 3 interpreter, the makefile skips every test
+#  that has an `EAPOL_TEST_CLIENT` line.
+#
+EAPOL_PYTHON := $(shell python3 -c 'import hashlib, hmac, socket, struct' 2>/dev/null && command -v python3)
+ifeq "$(EAPOL_PYTHON)" ""
+EAPOL_TEST_FILES := $(filter-out $(shell grep -l "EAPOL_TEST_CLIENT:" $(EAPOL_TEST_FILES) /dev/null),$(EAPOL_TEST_FILES))
+endif
 EAPOL_OK_FILES	 := $(patsubst $(DIR)/%.conf,$(OUTPUT)/%.ok,$(EAPOL_TEST_FILES))
 EAP_TESTS        := $(sort $(patsubst $(DIR)/%.conf,%,$(EAPOL_TEST_FILES)))
 
@@ -158,17 +173,19 @@ $(OUTPUT)/%.ok: $(DIR)/%.conf $(if $(POST_INSTALL_MAKEFILE_ARG),,$(BUILD_DIR)/li
 	$(eval KEY := $(shell grep key_mgmt=NONE $< | sed 's/key_mgmt=NONE/-n/'))
 	$(eval EAPOL_TEST_OPTS := $(shell grep "EAPOL_TEST_OPTS:" $< | cut -f2 -d ':'))
 	$(eval EAPOL_TEST_EXPECT := $(shell grep "EAPOL_TEST_EXPECT:" $< | head -1 | sed 's/.*EAPOL_TEST_EXPECT: *//'))
+	$(eval EAPOL_TEST_CLIENT := $(shell grep "EAPOL_TEST_CLIENT:" $< | head -1 | sed 's/.*EAPOL_TEST_CLIENT: *//'))
 	$(eval RADIUS_LOG := $(dir $@)/test.$(METHOD)/radiusd.log)
 	$(eval TEST_PORT := $($(METHOD)_port))
 	$(eval EXPECT_FAIL := $(if $(filter fail-%,$(METHOD)),yes,))
+	$(eval EAPOL_TEST_RUN := $(if $(EAPOL_TEST_CLIENT),$(EAPOL_PYTHON) $(dir $<)$(EAPOL_TEST_CLIENT) $(TEST_PORT) $(SECRET) $(RADIUS_LOG),$(EAPOL_CMD)))
 	@echo "EAPOL-TEST $(METHOD)$(if $(EXPECT_FAIL), (expect-fail),)"
 	${Q}$(MAKE) $(POST_INSTALL_MAKEFILE_ARG) --no-print-directory test.$(METHOD).radiusd_kill
 	${Q}$(MAKE) $(POST_INSTALL_MAKEFILE_ARG) --no-print-directory test.$(METHOD).radiusd_start $(POST_INSTALL_RADIUSD_BIN_ARG)
-	${Q}$(EAPOL_CMD) > $(EAPOL_TEST_LOG) 2>&1; rc=$$?; \
+	${Q}$(EAPOL_TEST_RUN) > $(EAPOL_TEST_LOG) 2>&1; rc=$$?; \
 	if [ -z "$(EXPECT_FAIL)" ] && [ $$rc -ne 0 ]; then \
-		failed=1; reason="eapol_test exited $$rc, expected success"; \
+		failed=1; reason="the client exited $$rc, expected success"; \
 	elif [ -n "$(EXPECT_FAIL)" ] && [ $$rc -eq 0 ]; then \
-		failed=1; reason="eapol_test exited 0, expected non-zero (test marked expect-fail)"; \
+		failed=1; reason="the client exited 0, expected non-zero (test marked expect-fail)"; \
 	elif [ -n "$(EAPOL_TEST_EXPECT)" ] && ! grep -q -- "$(EAPOL_TEST_EXPECT)" "$(EAPOL_TEST_LOG)"; then \
 		failed=1; reason="expected '$(EAPOL_TEST_EXPECT)' in the supplicant log"; \
 	else \
@@ -184,8 +201,8 @@ $(OUTPUT)/%.ok: $(DIR)/%.conf $(if $(POST_INSTALL_MAKEFILE_ARG),,$(BUILD_DIR)/li
 		echo "--------------------------------------------------"; \
 		echo "# radiusd"; \
 		echo $(call SHELL_QUOTE,$(RADIUSD_CMD.test.$(METHOD))); \
-		echo "# eapol_test"; \
-		echo $(call SHELL_QUOTE,$(EAPOL_CMD)); \
+		echo "# client"; \
+		echo $(call SHELL_QUOTE,$(EAPOL_TEST_RUN)); \
 		echo "# server log is in $(RADIUS_LOG)"; \
 		rm -f $(BUILD_DIR)/tests/test.eap; \
 		$(MAKE) $(POST_INSTALL_MAKEFILE_ARG) --no-print-directory test.$(METHOD).radiusd_kill; \
