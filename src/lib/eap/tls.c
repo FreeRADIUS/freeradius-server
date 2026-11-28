@@ -77,6 +77,8 @@ USES_APPLE_DEPRECATED_API	/* OpenSSL API has been deprecated by Apple */
 #include "tls.h"
 #include "attrs.h"
 
+#include <openssl/x509v3.h>
+
 fr_table_num_ordered_t const eap_tls_status_table[] = {
 	{ L("invalid"),			EAP_TLS_INVALID			},
 	{ L("established"),		EAP_TLS_ESTABLISHED		},
@@ -1505,6 +1507,43 @@ skip_tls_version:
 	return eap_tls_session;
 }
 
+/** Estimate the maximum size of the Certificate message sent by the server
+ *
+ * The estimate assumes TLS 1.3 framing, because only TLS 1.3 adds the extensions length and the request
+ * context.  Each certificate takes a 3-octet length, the Distinguished Encoding Rules (DER) encoding, and a
+ * 2-octet extensions length.  The message adds a 4-octet handshake header, a 3-octet list length, and a
+ * 1-octet request context.
+ *
+ * When `include_root_ca = no`, OpenSSL removes the self-signed root certificate from the chain that the
+ * server sends.  The estimate then skips every self-signed certificate other than the leaf.
+ *
+ * @param[in] chain	parsed from a `chain { ... }` subsection.
+ * @return the estimated size of the Certificate message.
+ */
+static size_t eap_tls_chain_len(fr_tls_chain_conf_t const *chain)
+{
+	size_t	len = 4 + 3 + 1;
+	int	i;
+
+DIAG_OFF_OPTIONAL(used-but-marked-unused)	/* fix spurious warnings for sk macros */
+	for (i = -1; i < sk_X509_num(chain->extra); i++) {
+		X509	*cert;
+		int	der_len;
+
+		cert = (i < 0) ? chain->leaf : sk_X509_value(chain->extra, i);
+
+		if ((i >= 0) && !chain->include_root_ca && (X509_get_extension_flags(cert) & EXFLAG_SS)) continue;
+
+		der_len = i2d_X509(cert, NULL);
+		if (der_len < 0) continue;
+
+		len += 3 + (size_t) der_len + 2;
+	}
+DIAG_ON_OPTIONAL(used-but-marked-unused)
+
+	return len;
+}
+
 /** Apply the limits that EAP puts on a parsed `tls { ... }` section
  *
  * The submodule's own rules parse the section, through the
@@ -1550,6 +1589,31 @@ void eap_tls_conf_check(CONF_SECTION *cs, fr_tls_conf_t *tls_conf, bool delayed_
 		cf_log_warn_by_child(cs, "tls", "Lowering EAP buffer_size from %u to %u",
 				     tls_conf->buffer_size, (unsigned int) FR_TLS_EAP_BUFFER_SIZE_MAX);
 		tls_conf->buffer_size = FR_TLS_EAP_BUFFER_SIZE_MAX;
+	}
+
+	/*
+	 *	OpenSSL rejects a client certificate chain larger than `max_cert_list`.  Because the same
+	 *	Certificate Authority (CA) usually signs the client certificate and the server certificate,
+	 *	the client chain is usually about the same size as the server chain.
+	 *
+	 *	We estimate the lower bound for `max_cert_list` by using the size pf the largest server chain.
+	 *	This estimate doesn't include the 
+	 */
+	if (tls_conf->chains) {
+		size_t	i, chain_len = 0;
+
+		for (i = 0; i < talloc_array_length(tls_conf->chains); i++) {
+			size_t len = eap_tls_chain_len(tls_conf->chains[i]);
+
+			if (len > chain_len) chain_len = len;
+		}
+
+		if (chain_len > tls_conf->max_cert_list) {
+			cf_log_warn_by_child(cs, "tls", "Setting EAP 'max_cert_list = %zu' (from %u) "
+					     "to fit the largest server certificate chain",
+					     chain_len, tls_conf->max_cert_list);
+			tls_conf->max_cert_list = chain_len;
+		}
 	}
 }
 
