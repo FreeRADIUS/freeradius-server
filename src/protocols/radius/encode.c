@@ -708,7 +708,7 @@ static ssize_t attr_fragment(fr_dbuff_t *data, size_t data_len, fr_dbuff_marker_
 		 */
 		if (vsa_offset) {
 			fr_dbuff_set(&frag_hdr_p, fr_dbuff_current(&frag_hdr) + vsa_offset);
-			fr_dbuff_in(&frag_hdr_p, (uint8_t)(3 + frag_len));
+			fr_dbuff_in(&frag_hdr_p, (uint8_t)(2 + frag_len + (flag_offset != 0)));
 		}
 
 		/*
