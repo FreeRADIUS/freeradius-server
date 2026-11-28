@@ -107,8 +107,13 @@ static ssize_t encode_password(fr_dbuff_t *dbuff, fr_dbuff_marker_t *input, size
 		/*
 		 *	We encode up to 253 octets, in 16 byte chunks.
 		 */
-		for (i = 0; (i < AUTH_PASS_LEN) && ((i + n) < RADIUS_MAX_STRING_LENGTH); i++) {
+		for (i = 0; i < AUTH_PASS_LEN; i++) {
 			passwd[i + n] ^= digest[i];
+
+			if ((i + n) == RADIUS_MAX_STRING_LENGTH) {
+				len = RADIUS_MAX_STRING_LENGTH;
+				break;
+			}
 		}
 	}
 
