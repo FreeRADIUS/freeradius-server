@@ -103,7 +103,13 @@ static ssize_t encode_password(fr_dbuff_t *dbuff, fr_dbuff_marker_t *input, size
 		}
 
 		fr_md5_final(digest, md5_ctx);
-		for (i = 0; i < AUTH_PASS_LEN; i++) passwd[i + n] ^= digest[i];
+
+		/*
+		 *	We encode up to 253 octets, in 16 byte chunks.
+		 */
+		for (i = 0; (i < AUTH_PASS_LEN) && ((i + n) < RADIUS_MAX_STRING_LENGTH); i++) {
+			passwd[i + n] ^= digest[i];
+		}
 	}
 
 	fr_md5_ctx_free_from_list(&md5_ctx);
@@ -137,7 +143,7 @@ static ssize_t encode_tunnel_password(fr_dbuff_t *dbuff, fr_dbuff_marker_t *in, 
 	if (inlen > (RADIUS_MAX_STRING_LENGTH - 3)) {
 	fail:
 		fr_strerror_const("Input password is too large for tunnel password encoding");
-		return -(inlen + 3);
+		return -1;
 	}
 
 	/*
@@ -433,6 +439,11 @@ static ssize_t encode_value(fr_dbuff_t *dbuff,
 	 *	byte.  Except in RADIUS/1.1, where there's no salt.
 	 */
 	if ((vp->vp_type == FR_TYPE_STRING) && fr_radius_flag_has_tag(vp->da)) {
+		if (!packet_ctx) {
+			fr_strerror_const("The RADIUS packet encoder needs an encode_ctx to encode tagged attributes");
+			return -1;
+		}
+
 		if (packet_ctx->tag) {
 			FR_DBUFF_IN_RETURN(&work_dbuff, (uint8_t)packet_ctx->tag);
 		} else if (TAG_VALID(vp->vp_strvalue[0]) ||
@@ -545,14 +556,14 @@ static ssize_t encode_value(fr_dbuff_t *dbuff,
 	/*
 	 *	We don't encode encrypted attributes in foreign protocols.
 	 */
-	if (packet_ctx->foreign && (fr_radius_flag_encrypted(da) != RADIUS_FLAG_ENCRYPT_NONE)) goto return_0;
+	if (packet_ctx && packet_ctx->foreign && (fr_radius_flag_encrypted(da) != RADIUS_FLAG_ENCRYPT_NONE)) goto return_0;
 
 	/*
 	 *	Do horrible 1993 style obfuscation, unless we're doing RADIUS/1.1
 	 *
 	 *	Attributes with obfuscated values MUST be less than 128 bytes long.
 	 */
-	if (!packet_ctx->radius_1_1) switch (fr_radius_flag_encrypted(da)) {
+	if (packet_ctx && !packet_ctx->radius_1_1) switch (fr_radius_flag_encrypted(da)) {
 	case RADIUS_FLAG_ENCRYPT_USER_PASSWORD:
 		/*
 		 *	Encode the password in place
@@ -901,7 +912,6 @@ static ssize_t encode_extended_nested(fr_dbuff_t *dbuff,
 		} else {
 			fr_proto_da_stack_build(da_stack, vp->da);
 			slen = encode_extended(&work_dbuff, da_stack, depth, &child_cursor, encode_ctx);
-			if (slen < 0) return slen;
 		}
 
 		if (slen < 0) return slen;

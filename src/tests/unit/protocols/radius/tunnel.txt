@@ -99,7 +99,7 @@ encode-pair Tunnel-Password = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 match ERROR: Input password is too large for tunnel password encoding
 
 returned
-match -253
+match -1
 
 count
 match 65
