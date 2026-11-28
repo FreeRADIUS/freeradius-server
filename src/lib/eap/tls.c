@@ -95,6 +95,19 @@ fr_table_num_ordered_t const eap_tls_status_table[] = {
 };
 size_t eap_tls_status_table_len = NUM_ELEMENTS(eap_tls_status_table);
 
+/** Return `true` for EAP TLS ACK packets/
+ *
+ * An ACK packet contains the flags field, but no data, and both Length (L) and More (M) are clear.
+ *
+ * @param[in] packet	an EAP-TLS packet from the peer.
+ * @return true if the packet is an ACK.
+ */
+static inline bool eap_tls_packet_is_ack(eap_packet_t const *packet)
+{
+	return packet && packet->type.data && (packet->length == EAP_HEADER_LEN + 2) &&
+	       ((packet->type.data[0] & 0xc0) == 0x00);
+}
+
 /** Convert the EAP-TLS reply packet into an EAP packet
  *
  * The EAP packet will be written to eap_round->request, with the original reply
@@ -199,7 +212,16 @@ int eap_tls_compose(request_t *request, eap_session_t *eap_session, eap_tls_stat
 	/*
 	 *	Remember whether we sent an ACK, so that eap_tls_verify() can detect an ACK loop.
 	 */
-	eap_tls_session->ack = (status == EAP_TLS_ACK_SEND);
+	eap_tls_session->ack = (status == EAP_TLS_ACK_SEND) || ((status == EAP_TLS_RECORD_SEND) && (frag_len == 0));
+
+	/*
+	 *	If we're replying to an ACK with an ACK, that indicates an error on our end.  We continue the
+	 *	session just to be safe.  If the peer response with an ACK, then that will trigger the ACK
+	 *	check on receive, and the session will be rejected.
+	 */
+	if (eap_tls_session->ack && eap_tls_packet_is_ack(eap_round->response)) {
+		RWARN("We are sending an ACK in reply to the peer's ACK.  This likely indicates a bug in the server.");
+	}
 
 	switch (status) {
 	case EAP_TLS_ACK_SEND:
@@ -723,8 +745,7 @@ static eap_tls_status_t eap_tls_verify(request_t *request, eap_session_t *eap_se
 	 *
 	 *	Find if this is a reply to the previous request sent
 	 */
-	if ((this_round->response->length == EAP_HEADER_LEN + 2) &&
-	    ((eap_tls_data->flags & 0xc0) == 0x00)) {
+	if (eap_tls_packet_is_ack(this_round->response)) {
 		if (!prev_round || (prev_round->request->id != this_round->response->id)) {
 			REDEBUG("Received Invalid TLS ACK");
 			return EAP_TLS_INVALID;

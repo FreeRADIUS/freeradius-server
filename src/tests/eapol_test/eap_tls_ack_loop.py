@@ -16,7 +16,16 @@
 #  4. Check that the server replies with an Access-Reject that holds an EAP-Failure.  Then check that the
 #     server log contains the message in `SERVER_MESSAGE`.
 #
-#  Usage: eap_tls_ack_loop.py <port> <secret> <server log>
+#  With the `start` argument, the program checks a second ACK loop instead:
+#
+#  1. Send an EAP-Response/Identity, and receive the EAP-TLS Start.
+#  2. Send an ACK in reply to the EAP-TLS Start.  The server has no TLS data to send, and replies with an
+#     ACK.  The server logs a warning, and the session continues.
+#  3. Send an ACK in reply to the server's ACK.
+#  4. Check that the server replies with an Access-Reject that holds an EAP-Failure.  Then check that the
+#     server log contains the messages in `SERVER_ACK_MESSAGE` and `SERVER_MESSAGE`.
+#
+#  Usage: eap_tls_ack_loop.py [start] <port> <secret> <server log>
 #
 #  The program exits 0 when the server rejects the ACK loop, and 1 otherwise.
 #
@@ -54,6 +63,12 @@ TLS_FLAG_START = 0x20
 #  The text is in eap_tls_verify(), in src/lib/eap/tls.c.
 #
 SERVER_MESSAGE = "Peer sent an ACK in reply to our ACK"
+
+#
+#  The server writes this message to the server log when the server sends an ACK in reply to the peer's ACK.
+#  The text is in eap_tls_compose(), in src/lib/eap/tls.c.
+#
+SERVER_ACK_MESSAGE = "We are sending an ACK in reply to the peer's ACK"
 
 
 def fail(message):
@@ -121,13 +136,61 @@ def eap_response(eap_id, eap_type, data):
     return struct.pack("!BBHB", EAP_RESPONSE, eap_id, 5 + len(data), eap_type) + data
 
 
-def main():
-    if len(sys.argv) != 4:
-        fail("usage: eap_tls_ack_loop.py <port> <secret> <server log>")
+def check_server_log(server_log, messages):
+    with open(server_log, errors="replace") as f:
+        text = f.read()
+    for message in messages:
+        if message not in text:
+            fail("the server log %s does not contain \"%s\"" % (server_log, message))
 
-    port = int(sys.argv[1])
-    secret = sys.argv[2].encode()
-    server_log = sys.argv[3]
+
+def check_reject(code, eap):
+    if code != RADIUS_ACCESS_REJECT:
+        fail("expected an Access-Reject after the ACK loop, received RADIUS code %d" % code)
+    if len(eap) < 4 or eap[0] != EAP_FAILURE:
+        fail("expected an EAP-Failure in the Access-Reject, received EAP packet %s" % eap.hex())
+
+
+def ack_after_start(sock, secret, server_log, eap, state):
+    """Steps 2 to 4 of the `start` test."""
+    #
+    #  2. Send an ACK in reply to the EAP-TLS Start.  The server has no TLS data, so the server replies
+    #     with an EAP-TLS packet which holds no TLS data.  With TLS 1.3, the packet has no Length (L) flag.
+    #     Otherwise, the packet can have the L flag and a TLS Message Length of 0.
+    #
+    code, eap, state = exchange(sock, secret, 2, eap_response(eap[1], EAP_TYPE_TLS, b"\x00"), state)
+    if code != RADIUS_ACCESS_CHALLENGE:
+        fail("expected an Access-Challenge after the ACK, received RADIUS code %d" % code)
+    if len(eap) not in (6, 10) or eap[0] != EAP_REQUEST or eap[4] != EAP_TYPE_TLS or (eap[5] & TLS_FLAG_MORE):
+        fail("expected an EAP-TLS packet with no TLS data, received EAP packet %s" % eap.hex())
+    print("Received EAP-TLS ACK")
+
+    #
+    #  3. Send an ACK in reply to the server's ACK.
+    #
+    code, eap, state = exchange(sock, secret, 3, eap_response(eap[1], EAP_TYPE_TLS, b"\x00"), state)
+
+    #
+    #  4. Check that the server rejects the session, and that the server log contains both messages.
+    #
+    check_reject(code, eap)
+    check_server_log(server_log, [SERVER_ACK_MESSAGE, SERVER_MESSAGE])
+
+    print("ACK loop rejected")
+    return 0
+
+
+def main():
+    args = sys.argv[1:]
+    scenario = "fragment"
+    if len(args) == 4 and args[0] == "start":
+        scenario = args.pop(0)
+    if len(args) != 3:
+        fail("usage: eap_tls_ack_loop.py [start] <port> <secret> <server log>")
+
+    port = int(args[0])
+    secret = args[1].encode()
+    server_log = args[2]
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(5)
@@ -142,6 +205,9 @@ def main():
     if len(eap) < 6 or eap[0] != EAP_REQUEST or eap[4] != EAP_TYPE_TLS or not (eap[5] & TLS_FLAG_START):
         fail("expected an EAP-TLS Start, received EAP packet %s" % eap.hex())
     print("Received EAP-TLS Start")
+
+    if scenario == "start":
+        return ack_after_start(sock, secret, server_log, eap, state)
 
     #
     #  2. Send the first fragment of a 4000-octet TLS message.  The fragment holds the 5-octet header of a TLS
@@ -169,14 +235,8 @@ def main():
     #  4. Check that the server replies with an Access-Reject that holds an EAP-Failure, and that the server
     #     log contains `SERVER_MESSAGE`.
     #
-    if code != RADIUS_ACCESS_REJECT:
-        fail("expected an Access-Reject after the ACK loop, received RADIUS code %d" % code)
-    if len(eap) < 4 or eap[0] != EAP_FAILURE:
-        fail("expected an EAP-Failure in the Access-Reject, received EAP packet %s" % eap.hex())
-
-    with open(server_log, errors="replace") as f:
-        if SERVER_MESSAGE not in f.read():
-            fail("the server log %s does not contain \"%s\"" % (server_log, SERVER_MESSAGE))
+    check_reject(code, eap)
+    check_server_log(server_log, [SERVER_MESSAGE])
 
     print("ACK loop rejected")
     return 0
