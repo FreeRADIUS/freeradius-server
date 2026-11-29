@@ -1849,6 +1849,7 @@ unlang_action_t fr_tls_session_fail_session(request_t *request, fr_tls_session_t
 static unlang_action_t tls_session_async_handshake_done_round(request_t *request, void *uctx)
 {
 	fr_tls_session_t	*tls_session = talloc_get_type_abort(uctx, fr_tls_session_t);
+	bool			init_finished = false;
 
 	RDEBUG3("(TLS) entered state %s", __FUNCTION__);
 
@@ -1860,14 +1861,21 @@ static unlang_action_t tls_session_async_handshake_done_round(request_t *request
 	 *	Callbacks provide enough info so we don't need to
 	 *	print debug statements when the handshake is in other
 	 *	states.
+	 *
+	 *	This function is also called by the application when reading application data, because the
+	 *	application shouldn't know about the internals of the TLS state machine.  The flag ensures
+	 *	that we only run this block once.
 	 */
-	if (SSL_is_init_finished(tls_session->ssl)) {
+	if (!tls_session->init_finished_processed && SSL_is_init_finished(tls_session->ssl)) {
 		SSL_CIPHER const	*cipher;
 		fr_pair_t		*vp;
 		char const		*version;
 
 		char cipher_desc[256], cipher_desc_clean[256];
 		char *p = cipher_desc, *q = cipher_desc_clean;
+
+		tls_session->init_finished_processed = true;
+		init_finished = true;
 
 		/*
 		 *	Check if ALPN was successfully negotiated.  We
@@ -1964,7 +1972,7 @@ static unlang_action_t tls_session_async_handshake_done_round(request_t *request
 	 *	No encrypted data means that OpenSSL produced no TLS
 	 *	content, so the output is likely application data.
 	 */
-	if (fr_dbuff_remaining(tls_session->dirty_out) == 0) {
+	if ((tls_session->last_ret <= 0) && (fr_dbuff_remaining(tls_session->dirty_out) == 0)) {
 		/* Its clean application data, do whatever we want */
 		fr_tls_record_init(&tls_session->clean_out);
 	}
@@ -1981,7 +1989,7 @@ static unlang_action_t tls_session_async_handshake_done_round(request_t *request
 
 	tls_session->result = FR_TLS_RESULT_SUCCESS;
 	fr_tls_session_request_unbind(tls_session->ssl);
-	if (SSL_is_init_finished(tls_session->ssl)) {
+	if (init_finished) {
 		fr_tls_conf_t	*conf = tls_session->conf;
 		if (conf->establish_session) return tls_establish_session_push(request, conf, tls_session);
 	}
@@ -2163,10 +2171,12 @@ again:
 		tls_session->seen_application_data = true;
 
 		/*
-		 *	Round successful, and we don't need to do any
-		 *	further processing.
+		 *	The peer can send application data in the same read() as the end of the handshake.
+		 *	Therefore once we've decided that we're done the handshake, we also check for
+		 *	application data.
 		 */
-		tls_session->result = FR_TLS_RESULT_SUCCESS;
+		return tls_session_async_handshake_done_round(request, uctx);
+
 	finish:
 		/*
 		 *	Was bound by caller

@@ -322,6 +322,12 @@ struct fr_tls_session_s {
 	bool			seen_application_data;		//!< Application data has started moving, which
 								///< indicates that all session tickets have been sent.
 
+	bool			init_finished_processed;	//!< Limit the "finish init" work in
+								///< tls_session_async_handshake_done_round() to run only
+								///< once.  That function is also called when reading
+								///< application data, because the application shouldn't
+								///< know about the internals of the TLS state machine.
+
 	bool			session_ticket_supported;	//!< Did the client present a session_ticket in the hello.
 
 	bool			session_ticket_created;		//!< The stateless session ticket creation callback has
