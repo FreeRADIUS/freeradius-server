@@ -26,6 +26,9 @@ AC_ARG_WITH(rlm-python3-config-bin,
 		;;
 	esac])
 
+AC_ARG_VAR([PYTHON3_CFLAGS], [C compiler flags for Python 3, overriding python3-config --cflags])
+AC_ARG_VAR([PYTHON3_LDFLAGS], [linker flags for Python 3, overriding python3-config --ldflags])
+
 if test "x$PYTHON3_CONFIG_BIN" = x; then
 	AC_CHECK_PROGS(PYTHON3_CONFIG_BIN, [ python3-config ], not-found, [${PATH}:/usr/bin:/usr/local/bin])
 fi
@@ -39,7 +42,11 @@ else
 	old_CFLAGS="$CFLAGS"
 	unset CFLAGS
 
-	python3_cflags=`${PYTHON3_CONFIG_BIN} --cflags`
+	if test "x$PYTHON3_CFLAGS" != x; then
+		python3_cflags="$PYTHON3_CFLAGS"
+	else
+		python3_cflags=`${PYTHON3_CONFIG_BIN} --cflags`
+	fi
 	AC_MSG_NOTICE([${PYTHON3_CONFIG_BIN}'s cflags were \"${python3_cflags}\"])
 
 	dnl # Convert -I to -isystem to get rid of warnings about issues in Python headers
@@ -72,7 +79,11 @@ else
 	dnl # https://bugs.python.org/issue36721
 	AX_COMPARE_VERSION(${PYTHON_VERSION}, [ge], [3.8], [EMBED="--embed"], [])
 
-	python3_ldflags=`${PYTHON3_CONFIG_BIN} --ldflags $EMBED`
+	if test "x$PYTHON3_LDFLAGS" != x; then
+		python3_ldflags="$PYTHON3_LDFLAGS"
+	else
+		python3_ldflags=`${PYTHON3_CONFIG_BIN} --ldflags $EMBED`
+	fi
 	AC_MSG_NOTICE([${PYTHON3_CONFIG_BIN}'s ldflags were \"$python3_ldflags}\"])
 
 	dnl # Strip -Wl,-O1... Is -O even a valid linker flag??
