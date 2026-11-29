@@ -275,6 +275,10 @@ static ssize_t fr_bio_tls_write(fr_bio_t *bio, void *packet_ctx, void const *buf
  *  The TLS connection calls this function once, when the connection enters the `TLS_CONNECTION_CONNECTED`
  *  state.  The application owns the fd from now on, so the events of the fd go away before the application
  *  hears about the connection.  The application can then read and write the bio.
+ *
+ *  The peer can send application data in the same TCP segment as the end of the handshake.  The last
+ *  handshake round then decrypts that data into `clean_out`.  The application needs to try to read the BIO
+ *  after the `connected` callback, in order to drain any pending application data.
  */
 static void fr_bio_tls_conn_connected(fr_tls_connection_t *conn)
 {
@@ -284,6 +288,9 @@ static void fr_bio_tls_conn_connected(fr_tls_connection_t *conn)
 
 	my->bio.read = fr_bio_tls_read;
 	my->bio.write = fr_bio_tls_write;
+
+	my->clean_len = fr_dbuff_used(&conn->tls_session->clean_out);
+	my->clean_offset = 0;
 
 	if (my->cb.connected) my->cb.connected(&my->bio);
 }
