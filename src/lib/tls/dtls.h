@@ -38,6 +38,13 @@ RCSIDH(dtls_h, "$Id$")
 extern "C" {
 #endif
 
+/** Maximum size of a DTLS ClientHello
+ *
+ * It has to fit not only on the current Ethernet link, but also more generically across the wider Internet
+ * without being fragmented.  Which means 576 in practice.  We use 1.5K here just to be a bit paranoid.
+ */
+#define FR_TLS_DTLS_CLIENTHELLO_MAX (1536)
+
 int		fr_dtls_session_init(fr_tls_session_t *tls_session, fr_tls_conf_t const *conf);
 
 
