@@ -95,10 +95,8 @@ struct fr_bio_tls_s {
 	bool			write_blocked;		//!< The next bio is blocked.  Encrypted records wait in the
 							///< TLS connection until `fr_bio_tls_write_resume()` runs.
 
-	size_t			clienthello_len;       	//!< For DTLS, how much of `buffer` holds the first datagram.
-
-	uint8_t			buffer[SSL3_RT_MAX_PLAIN_LENGTH]; //!< Encrypted data read from the next bio.
-							//!< @todo - just read into `dirty_in`.
+	uint8_t			*clienthello;		//!< For DTLS, the datagram which started the connection.
+	size_t			clienthello_len;	//!< Length of `clienthello`.
 };
 
 static fr_event_update_t const pause_write[] = {
@@ -614,15 +612,29 @@ static ssize_t fr_bio_tls_read(fr_bio_t *bio, void *packet_ctx, void *buffer, si
 		 *	OpenSSL needs more data.  When `dirty_in` is full, and OpenSSL still needs more data,
 		 *	the peer sent a record which is too large.
 		 */
-		room = fr_dbuff_extend_lowat(NULL, tls_session->dirty_in, sizeof(my->buffer));
+		room = fr_dbuff_extend_lowat(NULL, tls_session->dirty_in, tls_session->dirty_size);
 		if (room == 0) {
 			fr_strerror_const("TLS record is too large");
 			(void) fr_bio_shutdown(&my->bio);
 			return fr_bio_error(BUFFER_FULL);
 		}
-		if (room > sizeof(my->buffer)) room = sizeof(my->buffer);
 
-		rcode = next->read(next, packet_ctx, my->buffer, room);
+		/*
+		 *	Because the socket truncates a datagram which does not fit in the free space, fail
+		 *	rather than read part of a datagram.  See `fr_tls_connection_recv_room()`.
+		 */
+		if ((tls_session->socket_type == SOCK_DGRAM) && (room < tls_session->conf->max_datagram_len)) {
+			fr_strerror_printf("Only %zu bytes are free for the next datagram, and max_datagram_len is %u",
+					   room, tls_session->conf->max_datagram_len);
+			(void) fr_bio_shutdown(&my->bio);
+			return fr_bio_error(BUFFER_FULL);
+		}
+
+		/*
+		 *	Read straight into `dirty_in`, the buffer which OpenSSL reads the encrypted data from.
+		 *	Nothing else writes to `dirty_in` before the `fr_dbuff_advance()` call below.
+		 */
+		rcode = next->read(next, packet_ctx, fr_dbuff_current(tls_session->dirty_in), room);
 		if (rcode <= 0) {
 			/*
 			 *	The fd bio has already shut the chain down for EOF, and for fatal errors.  That
@@ -653,10 +665,9 @@ static ssize_t fr_bio_tls_read(fr_bio_t *bio, void *packet_ctx, void *buffer, si
 		}
 
 		/*
-		 *	`room` limits the read to the free space in `dirty_in`, so the copy cannot be
-		 *	partial.
+		 *	`room` limits the read to the free space in `dirty_in`.
 		 */
-		(void) fr_dbuff_in_memcpy(tls_session->dirty_in, my->buffer, (size_t) rcode);
+		fr_dbuff_advance(tls_session->dirty_in, (size_t) rcode);
 	}
 }
 
@@ -779,22 +790,25 @@ static void fr_bio_tls_conn_recv_resume(fr_tls_connection_t *conn)
 	my->read_paused = false;
 }
 
-/** A record arrived on the fd, so hand the record to the TLS connection
+/** The fd is ready for reads
  *
- *  Reading the fd is all this function does.  Everything the record means to TLS is `fr_tls_connection_recv()`'s
- *  business.
+ *  This function only reads the fd.  The read goes straight into `dirty_in`, and `fr_tls_connection_received()`
+ *  passes the octets to the TLS connection.
  *
- *  The upper bound on read is limited by the amount of room available in the buffer.  If there's no room in
- *  the buffer, then pause the reads so that the event loop doesn't keep notifying is that data is available.
+ *  `fr_tls_connection_recv_room()` limits each read to the free space in `dirty_in`.  When `dirty_in` has no
+ *  free space, we pause reads, so that the event loop does not keep reporting that the fd is readable.  For
+ *  DTLS, `fr_tls_connection_recv_room()` fails when the free space is less than `max_datagram_len`.
  */
 static void fr_bio_tls_el_read(UNUSED fr_event_list_t *el, UNUSED int fd, UNUSED int flags, void *uctx)
 {
 	fr_bio_tls_t	*my = talloc_get_type_abort(uctx, fr_bio_tls_t);
 	fr_bio_t	*next = fr_bio_next(&my->bio);
+	fr_dbuff_t	*dirty_in;
 	size_t		room;
 	ssize_t		slen;
 
 	room = fr_tls_connection_recv_room(my->conn);
+	dirty_in = my->conn->tls_session->dirty_in;
 	if (room == 0) {
 		if (fr_event_filter_update(my->el, my->fd, FR_EVENT_FILTER_IO, pause_read) < 0) {
 			fr_tls_connection_failed(my->conn, TLS_CONNECTION_FAIL_APPLICATION);
@@ -804,12 +818,12 @@ static void fr_bio_tls_el_read(UNUSED fr_event_list_t *el, UNUSED int fd, UNUSED
 		my->read_paused = true;
 		return;
 	}
-	if (room > sizeof(my->buffer)) room = sizeof(my->buffer);
 
 	while (true) {
-		slen = next->read(next, NULL, my->buffer, room);
+		slen = next->read(next, NULL, fr_dbuff_current(dirty_in), room);
 		if (slen > 0) {
-			fr_tls_connection_recv(my->conn, my->buffer, (size_t) slen);
+			fr_dbuff_advance(dirty_in, (size_t) slen);
+			fr_tls_connection_received(my->conn, (size_t) slen);
 			return;
 		}
 
@@ -918,14 +932,15 @@ static int fr_bio_tls_handshake_start(fr_bio_tls_t *my)
 	if (info->socket.type == SOCK_DGRAM) conn->tls_session->cookie = &info->socket;
 
 	/*
-	 *	Give OpenSSL the ClientHello datagram which started the connection.  The wake below runs the first handshake
-	 *	round, and that round reads the datagram from `dirty_in`.
+	 *	Copy the ClientHello datagram which started the connection into `dirty_in`.  The first handshake
+	 *	round will then read the datagram from `dirty_in`.
 	 */
-	if (my->clienthello_len) {
-		if (fr_dbuff_in_memcpy_partial(conn->tls_session->dirty_in, my->buffer, my->clienthello_len) != my->clienthello_len) {
-			fr_strerror_printf("The first datagram (%zu octets) does not fit in the TLS buffer", my->clienthello_len);
+	if (my->clienthello) {
+		if (fr_dbuff_in_memcpy_partial(conn->tls_session->dirty_in, my->clienthello, my->clienthello_len) != my->clienthello_len) {
+			fr_strerror_printf("The ClientHello packet (%zu octets) does not fit in the TLS buffer", my->clienthello_len);
 			return -1;
 		}
+		TALLOC_FREE(my->clienthello);
 		my->clienthello_len = 0;
 	}
 
@@ -1185,9 +1200,9 @@ int fr_bio_tls_dtls_clienthello(fr_bio_tls_t *my, uint8_t const *data, size_t da
 		return -1;
 	}
 
-	if (data_len > sizeof(my->buffer)) {
-		fr_strerror_printf("Invalid length %zu for ClientHello, expected no more than %zu",
-				   data_len, sizeof(my->buffer));
+	if (data_len > FR_TLS_MAX_PACKET_SIZE) {
+		fr_strerror_printf("Invalid length %zu for ClientHello, expected no more than %d",
+				   data_len, FR_TLS_MAX_PACKET_SIZE);
 		return -1;
 	}
 
@@ -1217,7 +1232,13 @@ int fr_bio_tls_dtls_clienthello(fr_bio_tls_t *my, uint8_t const *data, size_t da
 	/*
 	 *	@todo - set up the TLS session, and move the code from fr_bio_tls_handshake_start() to here.
 	 */
-	memcpy(my->buffer, data, data_len);
+	TALLOC_FREE(my->clienthello);
+
+	my->clienthello = talloc_memdup(my, data, data_len);
+	if (!my->clienthello) {
+		fr_strerror_const("Out of memory");
+		return -1;
+	}
 	my->clienthello_len = data_len;
 
 	return 0;

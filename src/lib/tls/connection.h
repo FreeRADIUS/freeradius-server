@@ -229,6 +229,8 @@ size_t		fr_tls_connection_recv_room(fr_tls_connection_t *conn);
 
 void		fr_tls_connection_recv(fr_tls_connection_t *conn, uint8_t const *data, size_t data_len);
 
+void		fr_tls_connection_received(fr_tls_connection_t *conn, size_t data_len);
+
 int		fr_tls_connection_write(fr_tls_connection_t *conn);
 
 void		fr_tls_connection_process(fr_tls_connection_t *conn);

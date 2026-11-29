@@ -958,23 +958,36 @@ void fr_tls_connection_wake(fr_tls_connection_t *conn)
  * When this function returns 0, the caller must stop reading the FD.  Once the buffer has been emptied, the
  * FD is resumed, and the process can continue.
  *
- * A datagram either fits, or is is truncated.  For datagram connections, this function returns SIZE_MAX. The
- * reader im fr_tls_connection_recv() then fails if the datagram is truncated.
+ * Because `read(fd, buffer, size)` truncates a datagram to `size`, a datagram connection needs to have at
+ * least `max_datagram_len` of room available.  If there's less room, then the connection is shut down.
  *
  * @param[in] conn	to check.
  * @return
  *	- 0 when `dirty_in` is full.  fr_tls_connection_process() calls `conn->recv_resume` once OpenSSL
- *	  has read from `dirty_in`.
+ *	  has read from `dirty_in`.  For a datagram connection, 0 means that the connection has failed.
  *	- the number of octets the caller can read.
  */
 size_t fr_tls_connection_recv_room(fr_tls_connection_t *conn)
 {
-	fr_tls_session_t *tls_session = conn->tls_session;
-	size_t room;
-
-	if (tls_session->socket_type == SOCK_DGRAM) return SIZE_MAX;
+	fr_tls_session_t	*tls_session = conn->tls_session;
+	size_t			room;
 
 	room = fr_dbuff_extend_lowat(NULL, tls_session->dirty_in, tls_session->dirty_size);
+
+	/*
+	 *	If there isn't enough room for DTLS, then close the connection.
+	 */
+	if ((tls_session->socket_type == SOCK_DGRAM) && (room < tls_session->conf->max_datagram_len)) {
+		request_t *request = conn->request;
+
+		REDEBUG("(TLS) Failing the connection, only %zu bytes are free for the next datagram and max_datagram_len = %u",
+			room, tls_session->conf->max_datagram_len);
+		fr_tls_session_error_alert(request, tls_session,
+					   FR_ERROR_VALUE_RECORD_TOO_LARGE, SSL_AD_RECORD_OVERFLOW);
+		fr_tls_connection_failed(conn, TLS_CONNECTION_FAIL_TLS);
+		return 0;
+	}
+
 	if (room == 0) conn->recv_blocked = true;
 
 	return room;
@@ -994,14 +1007,9 @@ size_t fr_tls_connection_recv_room(fr_tls_connection_t *conn)
  * Any unread data is left in the buffer, as it generally means we
  * read an incomplete TLS record from the wire.
  *
- * We therefore append the received data to the buffer.  The
- * "into_openssl" buffer size is capped at FR_TLS_MAX_PACKET_SIZE, so
- * if a caller tries to overfill the buffer, this function marks the
- * connection as failed.  A stream caller avoids the failure by reading no
- * more than fr_tls_connection_recv_room() returns.
- *
- * @todo - perhaps make the "into_ssl" dbuff extensable, but with
- * limits.  See tls_session_alloc() for caveats.
+ * We therefore append the received data to the buffer.  The "dirty_in" buffer size is size limited.  If a
+ * caller tries to overfill the buffer, this function marks the connection as failed.  A stream caller avoids
+ * the failure by limiting its read to the value returned from fr_tls_connection_recv_room().
  *
  * @param[in] conn	the octets arrived on.
  * @param[in] data	which arrived.
@@ -1012,16 +1020,31 @@ void fr_tls_connection_recv(fr_tls_connection_t *conn, uint8_t const *data, size
 	fr_tls_session_t *tls_session = conn->tls_session;
 	request_t *request = conn->request;
 
-	RDEBUG3("(TLS) Read %zu bytes from the connection", data_len);
-
 	if (fr_dbuff_in_memcpy_partial(tls_session->dirty_in, data, data_len) != data_len) {
+		RDEBUG3("(TLS) Read %zu bytes from the connection", data_len);
 		REDEBUG("(TLS) Failed buffering %zu bytes of TLS record data", data_len);
 		fr_tls_session_error_alert(request, tls_session,
 					   FR_ERROR_VALUE_RECORD_TOO_LARGE, SSL_AD_RECORD_OVERFLOW);
-	error:
 		fr_tls_connection_failed(conn, TLS_CONNECTION_FAIL_TLS);
 		return;
 	}
+
+	fr_tls_connection_received(conn, data_len);
+}
+
+/** Tell the connection that `dirty_in` already has data.
+ *
+ * This functionality is only needed for DTLS ClientHello.  See fr_bio_tls_dtls_clienthello().
+ *
+ * @param[in] conn	the octets arrived on.
+ * @param[in] data_len	how many octets the caller wrote into `dirty_in`.  Must be greater than zero.
+ */
+void fr_tls_connection_received(fr_tls_connection_t *conn, size_t data_len)
+{
+	fr_tls_session_t *tls_session = conn->tls_session;
+	request_t *request = conn->request;
+
+	RDEBUG3("(TLS) Read %zu bytes from the connection", data_len);
 
 	/*
 	 *	Pushing a handshake round after the handshake has finished is
@@ -1032,12 +1055,13 @@ void fr_tls_connection_recv(fr_tls_connection_t *conn, uint8_t const *data, size
 		REDEBUG("(TLS) Received %zu bytes of application data, which is not supported", data_len);
 		fr_tls_session_error_alert(request, tls_session,
 					   FR_ERROR_VALUE_RECORD_AFTER_HANDSHAKE, SSL_AD_UNEXPECTED_MESSAGE);
-		goto error;
+		fr_tls_connection_failed(conn, TLS_CONNECTION_FAIL_TLS);
+		return;
 	}
 
 	/*
-	 *	Hand the round over to the connection frame, which is sitting
-	 *	yielded, waiting for exactly that record.
+	 *	Hand the round over to the connection frame, which is currently yielded and waiting for the
+	 *	initial record.
 	 */
 	fr_tls_connection_wake(conn);
 }
@@ -1102,10 +1126,9 @@ int fr_tls_connection_write(fr_tls_connection_t *conn)
 void fr_tls_connection_process(fr_tls_connection_t *conn)
 {
 	/*
-	 *	fr_tls_connection_recv() refuses some records without handing them to a handshake round at
-	 *	all, so for those there is no round to put the closing record into the outgoing buffer.  Do
-	 *	it here instead, before the write below, so the peer gets the record rather than a socket
-	 *	which stops answering.
+	 *	fr_tls_connection_recv() and fr_tls_connection_received() don't pass some records to a
+	 *	handshake round.  Add the record into the outgoing buffer before the write below, so that the
+	 *	peer gets the record rather than a socket which stops answering.
 	 *
 	 *	Only a failure inside TLS reaches this.  TLS_CONNECTION_FAIL_SYSCALL and
 	 *	TLS_CONNECTION_FAIL_APPLICATION both mean the socket has been closed, and we can't write a
