@@ -4,6 +4,9 @@ FreeRADIUS 3.0.30 Thu 26 Nov 2026 12:00:00 UTC urgency=low
 	Feature improvements
 
 	Bug fixes
+	* Don't resume a TLS session under a different EAP type.  Each EAP
+	  type now has its own TLS session ID context, so sessions cached
+	  before upgrading will not be resumed.
 	* In order to mimimize changes in the 3.0 release, we are NOT
 	  addressing some known issues.  Fixing them requires substantial
 	  changes to the code.  We recommend either not using the following
