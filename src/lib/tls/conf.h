@@ -116,6 +116,20 @@ typedef enum {
 #define FR_TLS_MAX_CERT_LIST_MIN (16 * 1024)
 #define FR_TLS_MAX_CERT_LIST_MAX SSL_MAX_CERT_LIST_DEFAULT
 
+/** Bounds for `max_datagram_len`
+ *
+ * `max_datagram_len` is the maximum length of a DTLS datagram which we will accept.  In order to read a
+ * datagram, `dirty_in` must have at least that much space.  Otherwise a UDP read() will truncate the packet.
+ *
+ * For IPv4 across the Internet, we have 576 - sizeof(ip_hdr) - sizeof(udp_hdr) = 508.  But IPv6 is smaller,
+ * and if we add other IP options, the result is smaller yet.  So we et it to a value which is low enough that
+ * no one should ever run into it.
+ *
+ * For the maximum, we set it to the size of an Ethernet jumbo frame, minus various overhead.
+ */
+#define FR_TLS_MAX_DATAGRAM_LEN_MIN (256)
+#define FR_TLS_MAX_DATAGRAM_LEN_MAX (9216 - (576 - 508))
+
 /** TLS 1.3 allows for padding, but it needs to be limited.
  *
  * Records will be padded to a multiple of the block size.  It doesn't
@@ -212,6 +226,8 @@ struct fr_tls_conf_s {
 	uint32_t	buffer_size;			//!< Size of the "clean" dbuffs for each session.
 	uint32_t	max_cert_list;			//!< Largest Certificate handshake message that we
 							///< accept from the peer.
+	uint32_t	max_datagram_len;		//!< For DTLS, the free space which the input buffer needs
+							///< before the connection reads a datagram.
 	uint32_t	padding_block_size;		//!< for TLS 1.3, pad blocks to multiple of this size.
 							///< Zero means no padding.
 
