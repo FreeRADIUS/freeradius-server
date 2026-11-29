@@ -3,6 +3,9 @@ FreeRADIUS 3.2.12 Thu 26 Nov 2026 12:00:00 UTC urgency=low
 
 	Feature improvements
 	Bug fixes
+	* Don't resume a TLS session under a different EAP type.  Each EAP
+	  type now has its own TLS session ID context, so sessions cached
+	  before upgrading will not be resumed.
 	* "dedup_key" configuration of the EAP module now works
 	* Fix rlm_python now sets the values of attributes, even in non-debug mode.
 	* Fix memory corruption and crashes in the detail module with

@@ -84,6 +84,22 @@ tls_session_t *eaptls_session(eap_handler_t *handler, fr_tls_server_conf_t *tls_
 	}
 
 	/*
+	 *	A session from one EAP type must not be resumed as
+	 *	another (RFC 9427 Section 4).  Put the EAP type into the
+	 *	session ID context, and OpenSSL won't resume it, from any
+	 *	cache, or from a ticket.
+	 */
+	{
+		char	context_id[SSL_MAX_SID_CTX_LENGTH];
+		int	len;
+
+		len = snprintf(context_id, sizeof(context_id), "%u %s", handler->type, tls_conf->session_context_id);
+		if (len >= (int) sizeof(context_id)) len = sizeof(context_id) - 1;
+
+		SSL_set_session_id_context(ssn->ssl, (unsigned char const *) context_id, len);
+	}
+
+	/*
 	 *	Create a structure for all the items required to be
 	 *	verified for each client and set that as opaque data
 	 *	structure.
