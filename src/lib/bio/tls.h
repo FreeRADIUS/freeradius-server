@@ -38,6 +38,8 @@ fr_bio_tls_t		*fr_bio_tls_alloc(request_t *request, fr_bio_t *next, SSL_CTX *ssl
 
 fr_tls_connection_t	*fr_bio_tls_conn(fr_bio_tls_t *my) CC_HINT(nonnull);
 
+int			fr_bio_tls_dtls_clienthello(fr_bio_tls_t *my, uint8_t const *data, size_t data_len) CC_HINT(nonnull);
+
 int			fr_bio_tls_connect(fr_bio_tls_t *my) CC_HINT(nonnull);
 
 void			fr_bio_tls_close_send(fr_bio_tls_t *my) CC_HINT(nonnull);

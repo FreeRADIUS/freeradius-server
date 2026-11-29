@@ -52,6 +52,7 @@
 
 #include <freeradius-devel/tls/base.h>
 #include <freeradius-devel/tls/connection.h>
+#include <freeradius-devel/tls/dtls.h>
 
 #include <freeradius-devel/unlang/interpret.h>
 
@@ -94,7 +95,10 @@ struct fr_bio_tls_s {
 	bool			write_blocked;		//!< The next bio is blocked.  Encrypted records wait in the
 							///< TLS connection until `fr_bio_tls_write_resume()` runs.
 
+	size_t			clienthello_len;       	//!< For DTLS, how much of `buffer` holds the first datagram.
+
 	uint8_t			buffer[SSL3_RT_MAX_PLAIN_LENGTH]; //!< Encrypted data read from the next bio.
+							//!< @todo - just read into `dirty_in`.
 };
 
 static fr_event_update_t const pause_write[] = {
@@ -914,6 +918,18 @@ static int fr_bio_tls_handshake_start(fr_bio_tls_t *my)
 	if (info->socket.type == SOCK_DGRAM) conn->tls_session->cookie = &info->socket;
 
 	/*
+	 *	Give OpenSSL the ClientHello datagram which started the connection.  The wake below runs the first handshake
+	 *	round, and that round reads the datagram from `dirty_in`.
+	 */
+	if (my->clienthello_len) {
+		if (fr_dbuff_in_memcpy_partial(conn->tls_session->dirty_in, my->buffer, my->clienthello_len) != my->clienthello_len) {
+			fr_strerror_printf("The first datagram (%zu octets) does not fit in the TLS buffer", my->clienthello_len);
+			return -1;
+		}
+		my->clienthello_len = 0;
+	}
+
+	/*
 	 *	The events exist before the connection starts, so that a write which blocks during the first
 	 *	round can ask for the write event.  A fd which has room fires the write event on every pass of
 	 *	the event loop, so suspend the write event until it is needed.
@@ -1136,6 +1152,75 @@ fr_bio_tls_t *fr_bio_tls_alloc(request_t *request, fr_bio_t *next, SSL_CTX *ssl_
 fr_tls_connection_t *fr_bio_tls_conn(fr_bio_tls_t *my)
 {
 	return my->conn;
+}
+
+/** Give a DTLS server the datagram which started the connection
+ *
+ *  A DTLS server which accepts a connection with fr_bio_fd_accept() has already read the first datagram from
+ *  the socket, which must be a ClientHello.  We need to cache it somewhere until the underlying TLS
+ *  connection is set up.
+ *
+ *  Call this function after `fr_bio_tls_alloc()`, and before `fr_bio_tls_connect()`.  We therefore cache it,
+ *  until it can be read in fr_bio_tls_handshake_start().
+ *
+ * @param[in] my	the TLS bio.
+ * @param[in] data	the datagram.
+ * @param[in] data_len	the length of the datagram.
+ * @return
+ *	- 0 on success.
+ *	- <0 the bio is not a DTLS server which has yet to start, or the datagram is empty or too large.
+ */
+int fr_bio_tls_dtls_clienthello(fr_bio_tls_t *my, uint8_t const *data, size_t data_len)
+{
+	fr_bio_fd_info_t const *info = fr_bio_fd_info(fr_bio_next(&my->bio));
+
+	if (my->client || (info->socket.type != SOCK_DGRAM) || my->conn->tls_session) {
+		fr_strerror_const("The first datagram can only be given to a DTLS server before the connection starts");
+		return -1;
+	}
+
+	if (data_len <= DTLS1_RT_HEADER_LENGTH) {
+		fr_strerror_printf("Invalid length %zu for ClientHello, expected at least %d",
+				   data_len, DTLS1_RT_HEADER_LENGTH + 1);
+		return -1;
+	}
+
+	if (data_len > sizeof(my->buffer)) {
+		fr_strerror_printf("Invalid length %zu for ClientHello, expected no more than %zu",
+				   data_len, sizeof(my->buffer));
+		return -1;
+	}
+
+	if (data[0] != SSL3_RT_HANDSHAKE) {
+		fr_strerror_printf("Invalid type %u, expected Handshake (%d)", data[0], SSL3_RT_HANDSHAKE);
+		return -1;
+	}
+
+	if ((data[3] != 0) || (data[4] != 0)) {
+		fr_strerror_printf("Invalid epoch %u for ClientHello, expected 0",
+				   fr_nbo_to_uint16(data + 3));
+		return -1;
+	}
+
+	if (fr_nbo_to_uint16(data + 11) > FR_TLS_DTLS_CLIENTHELLO_MAX) {
+		fr_strerror_printf("Invalid length (%u) for ClientHello, expected no more than %d",
+				   fr_nbo_to_uint16(data + 11), FR_TLS_DTLS_CLIENTHELLO_MAX);
+		return -1;
+	}
+
+	if (data[DTLS1_RT_HEADER_LENGTH] != SSL3_MT_CLIENT_HELLO) {
+		fr_strerror_printf("Invalid message type (%u), expected ClientHello (%d)",
+				   data[DTLS1_RT_HEADER_LENGTH], SSL3_MT_CLIENT_HELLO);
+		return -1;
+	}
+
+	/*
+	 *	@todo - set up the TLS session, and move the code from fr_bio_tls_handshake_start() to here.
+	 */
+	memcpy(my->buffer, data, data_len);
+	my->clienthello_len = data_len;
+
+	return 0;
 }
 
 /** Take the connection through every state which comes before application data
