@@ -77,6 +77,11 @@ static void tls_verify_error_detail(request_t *request, SSL_CTX *ctx, int err)
 {
 	X509_STORE	*store = SSL_CTX_get_ex_data(ctx, FR_TLS_EX_CTX_INDEX_VERIFY_STORE);
 
+	/*
+	 *	store is NULL if we're configured with PSK only.  i.e. no certs.
+	 */
+	if (!store) return;
+
 	switch (err) {
 	/*
 	 *	We linked the provided cert to at least one
