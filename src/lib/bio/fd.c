@@ -26,6 +26,7 @@
 #include <freeradius-devel/bio/fd_read.h>
 #include <freeradius-devel/bio/fd_write.h>
 #include <freeradius-devel/bio/null.h>
+#include <freeradius-devel/bio/network.h>
 
 /*
  *	More portability idiocy
@@ -254,6 +255,23 @@ static ssize_t fr_bio_fd_read_first_datagram(fr_bio_t *bio, UNUSED void *packet_
 	return len;
 }
 
+/** Check if the packet is allowed.
+ *
+ *  If there's a trie, and the packet is from a disallowed source, then discard it.  In order to avoid
+ *  bouncing through the event loop too many times, we retry the read, as if there was an EINTR.
+ *
+ *  @todo - increment a "discarded packet" counter.  Or maybe add a logging destination, where we log these
+ *  kinds of issues.
+ */
+#define FR_BIO_FD_NETWORK_ALLOW(_my, _sockaddr, _socklen) \
+	do { \
+		if ((_my)->trie && !fr_bio_network_trie_allow((_my)->trie, (struct sockaddr *) &(_sockaddr), (_socklen))) { \
+			tries++; \
+			if (tries <= (_my)->max_tries) goto retry; \
+			return 0; \
+		} \
+	} while (0)
+
 /** Read from a UDP socket where we know our IP
  */
 static ssize_t fr_bio_fd_recvfrom(fr_bio_t *bio, void *packet_ctx, void *buffer, size_t size)
@@ -265,11 +283,16 @@ static ssize_t fr_bio_fd_recvfrom(fr_bio_t *bio, void *packet_ctx, void *buffer,
 	struct sockaddr_storage sockaddr;
 
 	do {
+	retry:
 		salen = sizeof(sockaddr);
 
 		rcode = recvfrom(my->info.socket.fd, buffer, size, 0, (struct sockaddr *) &sockaddr, &salen);
 		if (rcode > 0) {
-			fr_bio_fd_packet_ctx_t *addr = fr_bio_fd_packet_ctx(my, packet_ctx);
+			fr_bio_fd_packet_ctx_t *addr;
+
+			FR_BIO_FD_NETWORK_ALLOW(my, sockaddr, salen);
+
+			addr = fr_bio_fd_packet_ctx(my, packet_ctx);
 
 			ADDR_INIT;
 
@@ -364,6 +387,7 @@ static ssize_t fr_bio_fd_recvfromto_common(fr_bio_fd_t *my, void *packet_ctx, vo
 	from.ss_family = AF_UNSPEC;
 #endif
 
+retry:
 	memset(&my->cbuf, 0, sizeof(my->cbuf));
 	memset(&my->msgh, 0, sizeof(struct msghdr));
 
@@ -387,6 +411,8 @@ static ssize_t fr_bio_fd_recvfromto_common(fr_bio_fd_t *my, void *packet_ctx, vo
 		if (rcode > 0) {
 			if ((my->msgh.msg_flags & MSG_TRUNC) != 0) return 0;
 			if ((my->msgh.msg_flags & MSG_CTRUNC) != 0) return 0;
+
+			FR_BIO_FD_NETWORK_ALLOW(my, from, my->msgh.msg_namelen);
 
 			ADDR_INIT;
 
@@ -1619,6 +1645,17 @@ retry:
 	}
 
 	/*
+	 *	The connection is from a source we don't accept.  Close it.
+	 *
+	 *	@todo - log message, increment counter, etc.
+	 */
+	if (parent->trie &&
+	    !fr_bio_network_trie_allow(parent->trie, (struct sockaddr *) &my->remote_sockaddr, my->remote_sockaddr_len)) {
+		close(fd);
+		return 0;
+	}
+
+	/*
 	 *	The socket is now open.  Save the new state.
 	 */
 	my->info.socket.fd = fd;
@@ -1802,6 +1839,8 @@ retry:
 		fr_strerror_const("Failed getting the address of the peer");
 		return fr_bio_error(GENERIC);
 	}
+
+	FR_BIO_FD_NETWORK_ALLOW(parent, peer, peer_len);
 
 	out = (fr_bio_fd_t *) fr_bio_fd_alloc(ctx, NULL, parent->offset);
 	if (!out) return fr_bio_error(OOM);

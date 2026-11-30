@@ -26,6 +26,7 @@
 #include <freeradius-devel/bio/bio_priv.h>
 #include <freeradius-devel/bio/fd.h>
 #include <freeradius-devel/bio/mem.h>
+#include <freeradius-devel/bio/network.h>
 #include <freeradius-devel/server/cf_parse.h>
 #include <freeradius-devel/server/cf_util.h>
 #include <freeradius-devel/util/syserror.h>
@@ -777,6 +778,356 @@ static void test_client_config_connected_tcp(void)
 	talloc_free(ctx);
 }
 
+/** Parse "transport" and the transport subsection with fr_bio_fd_server_config
+ *
+ * @param[in] ctx	to allocate the configuration in.
+ * @param[out] cfg	where to write the parsed configuration.
+ * @param[in] transport	name of the transport, which is also the name of the subsection.
+ * @param[in] pairs	for the subsection, terminated by an entry with a NULL name.  May be NULL.
+ * @param[in] networks	for a "networks" subsection inside the transport subsection, terminated by an entry
+ *			with a NULL name.  NULL means no "networks" subsection.
+ * @return
+ *	- 0 on success.
+ *	- <0 on error.
+ */
+static int parse_server_config(TALLOC_CTX *ctx, fr_bio_fd_config_t *cfg,
+			       char const *transport, cfg_pair_t const *pairs, cfg_pair_t const *networks)
+{
+	CONF_SECTION	*cs, *subcs, *ncs;
+	int		rcode;
+
+	*cfg = (fr_bio_fd_config_t) { };
+
+	cs = cf_section_alloc(ctx, NULL, "test", NULL);
+	if (!cs) return -1;
+
+	if (!cf_pair_alloc(cs, "transport", transport, T_OP_EQ, T_BARE_WORD, T_BARE_WORD)) return -1;
+
+	subcs = cf_section_alloc(cs, cs, transport, NULL);
+	if (!subcs) return -1;
+
+	for (; pairs && pairs->name; pairs++) {
+		if (!cf_pair_alloc(subcs, pairs->name, pairs->value, T_OP_EQ, T_BARE_WORD, T_BARE_WORD)) return -1;
+	}
+
+	if (networks) {
+		ncs = cf_section_alloc(subcs, subcs, "networks", NULL);
+		if (!ncs) return -1;
+
+		for (; networks->name; networks++) {
+			if (!cf_pair_alloc(ncs, networks->name, networks->value, T_OP_EQ, T_BARE_WORD, T_BARE_WORD)) return -1;
+		}
+	}
+
+	if (cf_section_rules_push(cs, fr_bio_fd_server_config) < 0) return -1;
+
+	rcode = cf_section_parse(ctx, cfg, cs);
+	talloc_free(cs);
+	return rcode;
+}
+
+/** Return whether the trie allows an IPv4 address
+ */
+static bool trie_allows_v4(fr_trie_t const *trie, char const *ip)
+{
+	struct sockaddr_in	sin = { .sin_family = AF_INET };
+
+	if (inet_pton(AF_INET, ip, &sin.sin_addr) != 1) return false;
+
+	return fr_bio_network_trie_allow(trie, (struct sockaddr const *) &sin, sizeof(sin));
+}
+
+/** A "networks" subsection in a UDP or TCP server configuration creates the trie
+ */
+static void server_config_networks_test(char const *transport)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_fd_config_t	cfg;
+	cfg_pair_t const	pairs[] = {
+					{ "ipaddr", "127.0.0.1" },
+					{ NULL, NULL }
+				};
+	cfg_pair_t const	networks[] = {
+					{ "allow", "127.0.0.0/8" },
+					{ "deny", "127.0.0.2/32" },
+					{ NULL, NULL }
+				};
+
+	TEST_CHECK(parse_server_config(ctx, &cfg, transport, pairs, networks) == 0);
+	TEST_MSG("failed parsing: %s", fr_strerror());
+
+	TEST_CASE("the trie is created");
+	TEST_CHECK(cfg.trie != NULL);
+	if (!cfg.trie) goto done;
+
+	TEST_CASE("the trie allows the 'allow' network, and denies the 'deny' network and everything else");
+	TEST_CHECK(trie_allows_v4(cfg.trie, "127.0.0.1"));
+	TEST_CHECK(!trie_allows_v4(cfg.trie, "127.0.0.2"));
+	TEST_CHECK(!trie_allows_v4(cfg.trie, "10.0.0.1"));
+
+done:
+	talloc_free(ctx);
+}
+
+static void test_server_config_networks_udp(void)
+{
+	server_config_networks_test("udp");
+}
+
+static void test_server_config_networks_tcp(void)
+{
+	server_config_networks_test("tcp");
+}
+
+/** No "networks" subsection is not an error, and there is no trie
+ */
+static void test_server_config_no_networks(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_fd_config_t	cfg;
+	cfg_pair_t const	pairs[] = {
+					{ "ipaddr", "127.0.0.1" },
+					{ NULL, NULL }
+				};
+
+	TEST_CHECK(parse_server_config(ctx, &cfg, "udp", pairs, NULL) == 0);
+	TEST_MSG("failed parsing: %s", fr_strerror());
+	TEST_CHECK(cfg.trie == NULL);
+
+	talloc_free(ctx);
+}
+
+/** Invalid "networks" subsections are rejected
+ */
+static void test_server_config_networks_invalid(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_fd_config_t	cfg;
+	cfg_pair_t const	udp_pairs[] = {
+					{ "ipaddr", "127.0.0.1" },
+					{ NULL, NULL }
+				};
+	cfg_pair_t const	unix_pairs[] = {
+					{ "filename", "/tmp/unused" },
+					{ NULL, NULL }
+				};
+	cfg_pair_t const	allow[] = {
+					{ "allow", "127.0.0.0/8" },
+					{ NULL, NULL }
+				};
+	cfg_pair_t const	deny_only[] = {
+					{ "deny", "127.0.0.2/32" },
+					{ NULL, NULL }
+				};
+	cfg_pair_t const	allow_v6[] = {
+					{ "allow", "::1/128" },
+					{ NULL, NULL }
+				};
+
+	TEST_CASE("a Unix socket can't have a 'networks' subsection");
+	TEST_CHECK(parse_server_config(ctx, &cfg, "unix", unix_pairs, allow) < 0);
+
+	TEST_CASE("a file can't have a 'networks' subsection");
+	TEST_CHECK(parse_server_config(ctx, &cfg, "file", unix_pairs, allow) < 0);
+
+	TEST_CASE("a 'networks' subsection needs at least one 'allow'");
+	TEST_CHECK(parse_server_config(ctx, &cfg, "udp", udp_pairs, deny_only) < 0);
+
+	TEST_CASE("the address family of 'allow' must match 'ipaddr'");
+	TEST_CHECK(parse_server_config(ctx, &cfg, "udp", udp_pairs, allow_v6) < 0);
+
+	talloc_free(ctx);
+}
+
+/** Client sockets can't have a "networks" subsection
+ */
+static void test_client_config_networks_invalid(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_fd_config_t	cfg;
+	CONF_SECTION		*cs, *subcs, *ncs;
+	fr_bio_fd_type_t	types[] = { FR_BIO_FD_CONNECTED, FR_BIO_FD_UNCONNECTED };
+	size_t			i;
+
+	for (i = 0; i < NUM_ELEMENTS(types); i++) {
+		cfg = (fr_bio_fd_config_t) { .type = types[i] };
+
+		cs = cf_section_alloc(ctx, NULL, "test", NULL);
+		if (!cs) break;
+		(void) cf_pair_alloc(cs, "transport", "udp", T_OP_EQ, T_BARE_WORD, T_BARE_WORD);
+		subcs = cf_section_alloc(cs, cs, "udp", NULL);
+		(void) cf_pair_alloc(subcs, "ipaddr", "127.0.0.1", T_OP_EQ, T_BARE_WORD, T_BARE_WORD);
+		ncs = cf_section_alloc(subcs, subcs, "networks", NULL);
+		(void) cf_pair_alloc(ncs, "allow", "127.0.0.0/8", T_OP_EQ, T_BARE_WORD, T_BARE_WORD);
+
+		TEST_CHECK(cf_section_rules_push(cs, fr_bio_fd_client_config) == 0);
+
+		TEST_CASE(types[i] == FR_BIO_FD_CONNECTED ? "connected client" : "unconnected client");
+		TEST_CHECK(cf_section_parse(ctx, &cfg, cs) < 0);
+		talloc_free(cs);
+	}
+
+	talloc_free(ctx);
+}
+
+/** Create a trie which allows one IPv4 network
+ */
+static fr_trie_t *trie_v4_alloc(TALLOC_CTX *ctx, uint32_t network, uint8_t prefix)
+{
+	fr_ipaddr_t *allow;
+
+	allow = talloc_array(ctx, fr_ipaddr_t, 1);
+	if (!allow) return NULL;
+
+	allow[0] = (fr_ipaddr_t) { .af = AF_INET, .prefix = prefix, .addr.v4.s_addr = htonl(network) };
+
+	return fr_bio_network_trie_alloc(ctx, AF_INET, allow, NULL);
+}
+
+/** Wait for a file descriptor to become readable
+ */
+static bool wait_readable(int fd)
+{
+	struct pollfd pfd = { .fd = fd, .events = POLLIN };
+
+	return (poll(&pfd, 1, 5000) == 1);
+}
+
+/** An unconnected UDP bio reads packets from allowed sources, and discards packets from other sources
+ *
+ * @param[in] wildcard	true to bind to the wildcard address (fr_bio_fd_recvfromto4()), false to bind to
+ *			the loopback address (fr_bio_fd_recvfrom()).
+ * @param[in] allowed	true for a trie which allows the loopback network, false for one which doesn't.
+ */
+static void udp_networks_test(bool wildcard, bool allowed)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_fd_config_t	cfg;
+	fr_bio_t		*bio;
+	fr_bio_fd_info_t const	*info;
+	fr_bio_fd_packet_ctx_t	packet_ctx = {};
+	fr_ipaddr_t		loopback = { .af = AF_INET, .prefix = 32, .addr.v4.s_addr = htonl(INADDR_LOOPBACK) };
+	struct sockaddr_storage	to;
+	socklen_t		to_len;
+	uint8_t			buffer[16];
+	ssize_t			rcode;
+	int			fd = -1;
+
+	cfg = (fr_bio_fd_config_t) {
+		.type = FR_BIO_FD_UNCONNECTED,
+		.socket_type = SOCK_DGRAM,
+		.transport_type = FR_BIO_FD_TRANSPORT_UDP,
+		.async = true,
+		.src_ipaddr = wildcard ? (fr_ipaddr_t) { .af = AF_INET, .prefix = 32 } : loopback,
+		.trie = allowed ? trie_v4_alloc(ctx, 0x7f000000, 8) : trie_v4_alloc(ctx, 0x0a000000, 8),
+	};
+	TEST_CHECK(cfg.trie != NULL);
+	if (!cfg.trie) goto done;
+
+	bio = fr_bio_fd_alloc(ctx, &cfg, 0);
+	TEST_CHECK(bio != NULL);
+	TEST_MSG("fr_bio_fd_alloc failed: %s", fr_strerror());
+	if (!bio) goto done;
+
+	info = fr_bio_fd_info(bio);
+	TEST_CHECK(fr_ipaddr_to_sockaddr(&to, &to_len, &loopback, info->socket.inet.src_port) == 0);
+
+	fd = socket(AF_INET, SOCK_DGRAM, 0);
+	TEST_CHECK(fd >= 0);
+	if (fd < 0) goto done;
+
+	TEST_CHECK(sendto(fd, "x", 1, 0, (struct sockaddr *) &to, to_len) == 1);
+	TEST_CHECK(wait_readable(info->socket.fd));
+
+	rcode = fr_bio_read(bio, &packet_ctx, buffer, sizeof(buffer));
+	if (allowed) {
+		TEST_CASE("a packet from an allowed source is read");
+		TEST_CHECK(rcode == 1);
+	} else {
+		/*
+		 *	The bio discards the packet, and tries to read the next one.  There isn't one, so
+		 *	the non-blocking socket says "would block".
+		 */
+		TEST_CASE("a packet from a source which isn't allowed is discarded");
+		TEST_CHECK(rcode == fr_bio_error(IO_WOULD_BLOCK));
+	}
+	TEST_MSG("fr_bio_read returned %zd", rcode);
+
+done:
+	if (fd >= 0) close(fd);
+	talloc_free(ctx);
+}
+
+static void test_recvfrom_networks_allow(void)		{ udp_networks_test(false, true); }
+static void test_recvfrom_networks_deny(void)		{ udp_networks_test(false, false); }
+static void test_recvfromto4_networks_allow(void)	{ udp_networks_test(true, true); }
+static void test_recvfromto4_networks_deny(void)	{ udp_networks_test(true, false); }
+
+/** A listening TCP bio closes connections from sources which aren't allowed
+ */
+static void test_accept_networks_deny(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_fd_config_t	cfg;
+	fr_bio_t		*listener, *accepted = NULL;
+	fr_bio_fd_info_t const	*linfo;
+	fr_ipaddr_t		loopback = { .af = AF_INET, .prefix = 32, .addr.v4.s_addr = htonl(INADDR_LOOPBACK) };
+	struct sockaddr_storage	to;
+	socklen_t		to_len;
+	char			buffer[16];
+	ssize_t			rcode;
+	int			client = -1;
+	int			fd;
+	uint16_t		port;
+
+	fd = loopback_listen(&port);
+	TEST_CHECK(fd >= 0);
+	if (fd < 0) goto done;
+	close(fd);
+
+	cfg = (fr_bio_fd_config_t) {
+		.type = FR_BIO_FD_LISTEN,
+		.socket_type = SOCK_STREAM,
+		.transport_type = FR_BIO_FD_TRANSPORT_TCP,
+		.async = true,
+		.src_ipaddr = loopback,
+		.src_port = port,
+		.trie = trie_v4_alloc(ctx, 0x0a000000, 8),
+	};
+	TEST_CHECK(cfg.trie != NULL);
+	if (!cfg.trie) goto done;
+
+	listener = fr_bio_fd_alloc(ctx, &cfg, 0);
+	TEST_CHECK(listener != NULL);
+	TEST_MSG("fr_bio_fd_alloc failed: %s", fr_strerror());
+	if (!listener) goto done;
+
+	linfo = fr_bio_fd_info(listener);
+	TEST_CHECK(fr_ipaddr_to_sockaddr(&to, &to_len, &loopback, linfo->socket.inet.src_port) == 0);
+
+	client = socket(AF_INET, SOCK_STREAM, 0);
+	TEST_CHECK(client >= 0);
+	if (client < 0) goto done;
+	TEST_CHECK(connect(client, (struct sockaddr *) &to, to_len) == 0);
+	TEST_CHECK(wait_readable(linfo->socket.fd));
+
+	TEST_CASE("the connection is not accepted");
+	rcode = fr_bio_fd_accept(ctx, &accepted, listener);
+	TEST_CHECK(rcode == 0);
+	TEST_MSG("fr_bio_fd_accept returned %zd", rcode);
+	TEST_CHECK(accepted == NULL);
+
+	TEST_CASE("the listening bio closed the connection");
+	TEST_CHECK(wait_readable(client));
+	rcode = read(client, buffer, sizeof(buffer));
+	TEST_CHECK(rcode <= 0);
+	TEST_MSG("read returned %zd", rcode);
+
+done:
+	if (client >= 0) close(client);
+	talloc_free(ctx);
+}
+
 TEST_LIST = {
 	{ "deferred_connect_success_calls_connected_cb",	test_deferred_connect_success_calls_connected_cb },
 	{ "recvfromto4",					test_recvfromto4 },
@@ -789,5 +1140,15 @@ TEST_LIST = {
 	{ "client_config_unconnected_tcp_options",		test_client_config_unconnected_tcp_options },
 	{ "client_config_unconnected_rejects_other_transports",	test_client_config_unconnected_rejects_other_transports },
 	{ "client_config_connected_tcp",			test_client_config_connected_tcp },
+	{ "server_config_networks_udp",				test_server_config_networks_udp },
+	{ "server_config_networks_tcp",				test_server_config_networks_tcp },
+	{ "server_config_no_networks",				test_server_config_no_networks },
+	{ "server_config_networks_invalid",			test_server_config_networks_invalid },
+	{ "client_config_networks_invalid",			test_client_config_networks_invalid },
+	{ "recvfrom_networks_allow",				test_recvfrom_networks_allow },
+	{ "recvfrom_networks_deny",				test_recvfrom_networks_deny },
+	{ "recvfromto4_networks_allow",				test_recvfromto4_networks_allow },
+	{ "recvfromto4_networks_deny",				test_recvfromto4_networks_deny },
+	{ "accept_networks_deny",				test_accept_networks_deny },
 	TEST_TERMINATOR
 };
