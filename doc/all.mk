@@ -68,7 +68,7 @@ DOC_RADDB	:= doc/antora/modules/reference/pages/raddb
 #
 #  Our "conf to asciidoc" stuff.
 #
-CONF_FILES := $(filter-out %/radiusd.conf %radrelay.conf %in %~,$(wildcard raddb/*conf raddb/mods-available/* raddb/sites-available/* raddb/dictionary))
+CONF_FILES := $(filter-out %/radiusd.conf %radrelay.conf %in %~,$(wildcard raddb/*conf raddb/mods-available/* raddb/sites-available/* raddb/global.d/* raddb/dictionary))
 
 #
 #  All Asciidoc documents
@@ -201,6 +201,13 @@ endif
 #  Conf files get converted to Asciidoc via our own magic script.
 #
 $(DOC_RADDB)/mods-available/%.adoc: raddb/mods-available/%
+	@echo ADOC $^
+	${Q}mkdir -p $(dir $@)
+	${Q}perl -pi -e 's/^# ([^ \t])/#  $$1/;s/^([ \t]+)# ([^ \t])/$$1#  $$2/;s/[ \t]+$$//' $^
+	${Q}./scripts/asciidoc/conf2adoc -t -o $@ < $^
+	${Q}./scripts/asciidoc/wrap.py -i $@
+
+$(DOC_RADDB)/global.d/%.adoc: raddb/global.d/%
 	@echo ADOC $^
 	${Q}mkdir -p $(dir $@)
 	${Q}perl -pi -e 's/^# ([^ \t])/#  $$1/;s/^([ \t]+)# ([^ \t])/$$1#  $$2/;s/[ \t]+$$//' $^
