@@ -31,10 +31,8 @@ RCSID("$Id$")
 #include <freeradius-devel/io/schedule.h>
 #include <freeradius-devel/io/thread.h>
 #include <freeradius-devel/util/dlist.h>
-#include <freeradius-devel/util/rb.h>
 #include <freeradius-devel/util/syserror.h>
 #include <freeradius-devel/server/module_rlm.h>
-#include <freeradius-devel/server/trigger.h>
 #include <freeradius-devel/util/semaphore.h>
 
 #include <pthread.h>

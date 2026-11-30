@@ -24,8 +24,6 @@
  * @copyright 2019 The FreeRADIUS server project
  */
 
-#include <freeradius-devel/server/virtual_servers.h>
-
 #ifdef __cplusplus
 extern "C" {
 #endif

@@ -51,15 +51,12 @@ typedef struct fr_listen_instance_s fr_listen_instance_t;
 }
 #endif
 
-#include <freeradius-devel/io/base.h>
 #include <freeradius-devel/io/atomic_queue.h>
 #include <freeradius-devel/io/control.h>
 #include <freeradius-devel/io/message.h>
-#include <freeradius-devel/util/dlist.h>
 #include <freeradius-devel/util/heap.h>
 #include <freeradius-devel/util/log.h>
 
-#include <sys/types.h>
 #include <sys/event.h>
 
 #ifdef __cplusplus

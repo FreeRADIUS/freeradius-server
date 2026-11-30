@@ -27,7 +27,6 @@ RCSID("$Id$")
 
 #include <freeradius-devel/server/base.h>
 #include <freeradius-devel/server/module_rlm.h>
-#include <freeradius-devel/util/rand.h>
 #include <freeradius-devel/io/listen.h>
 
 #include <freeradius-devel/tls/base.h>
@@ -37,8 +36,6 @@ RCSID("$Id$")
 
 #include <freeradius-devel/unlang/base.h>
 #include <freeradius-devel/unlang/xlat_func.h>
-
-#include <freeradius-devel/protocol/freeradius/freeradius.internal.h>
 
 #ifdef HAVE_GETOPT_H
 #  include <getopt.h>

@@ -29,7 +29,6 @@ RCSIDH(io_h, "$Id$")
 #include <freeradius-devel/server/request.h>
 #include <freeradius-devel/util/socket.h>
 #include <freeradius-devel/util/time.h>
-#include <freeradius-devel/util/talloc.h>
 
 #ifdef __cplusplus
 extern "C" {

@@ -29,7 +29,6 @@ RCSID("$Id$")
 #include <freeradius-devel/io/coord_pair.h>
 #include <freeradius-devel/io/coord_priv.h>
 #include <freeradius-devel/server/main_config.h>
-#include <freeradius-devel/unlang/base.h>
 
 static _Atomic(uint64_t) request_number = 0;
 

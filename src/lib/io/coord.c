@@ -24,11 +24,9 @@
  */
 RCSID("$Id$")
 
-#include <freeradius-devel/io/listen.h>
 #include <freeradius-devel/io/schedule.h>
 #include <freeradius-devel/io/thread.h>
 #include <freeradius-devel/io/coord_priv.h>
-#include <freeradius-devel/unlang/base.h>
 #include <freeradius-devel/util/syserror.h>
 
 #include <stdalign.h>

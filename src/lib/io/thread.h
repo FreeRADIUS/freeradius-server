@@ -27,7 +27,6 @@ RCSIDH(thread_h, "$Id$")
 
 #include <freeradius-devel/util/event.h>
 #include <freeradius-devel/util/semaphore.h>
-#include <freeradius-devel/util/talloc.h>
 #include <freeradius-devel/util/dlist.h>
 
 #include <pthread.h>

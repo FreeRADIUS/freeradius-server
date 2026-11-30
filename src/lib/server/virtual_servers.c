@@ -26,7 +26,6 @@
  */
 RCSID("$Id$")
 
-#include <freeradius-devel/protocol/freeradius/freeradius.internal.h>
 #include <freeradius-devel/server/base.h>
 #include <freeradius-devel/server/process_types.h>
 
@@ -35,7 +34,6 @@ RCSID("$Id$")
 #include <freeradius-devel/unlang/finally.h>
 
 #include <freeradius-devel/io/application.h>
-#include <freeradius-devel/io/master.h>
 #include <freeradius-devel/io/listen.h>
 
 #include <freeradius-devel/util/debug.h>
