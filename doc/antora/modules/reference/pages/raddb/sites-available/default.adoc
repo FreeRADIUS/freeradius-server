@@ -24,7 +24,7 @@ Please read "man radiusd" before editing this file. See the section
 titled DEBUGGING. It outlines a method where you can quickly obtain
 the configuration you want, without running into trouble. And finally,
 the debug output can be complex. Please read
-https://www.freeradius.org/documentation/freeradius-server/4.0.0/debugging/radiusd_X.html
+xref:ROOT:debugging/radiusd_X.adoc[radiusd_X]
 
 The best way to configure the server for your local system is to
 *carefully* edit this file. Most attempts to make large edits to this
@@ -995,7 +995,7 @@ Access-Request` section, above.
 
 Since version 4, proxying also happens in this section. For more
 information on how proxying has changed in version 4, please see
-https://www.freeradius.org/documentation/freeradius-server/4.0.0/howto/upgrade/proxy.html
+xref:upgrade:proxy.adoc[proxy]
 
 For authentication, you should generally NOT set the `Auth-Type`
 attribute. As noted above, the modules will usually figure it what to
@@ -1135,8 +1135,7 @@ trivial in v4. For example:
 * trying to proxy, and if it fails, authenticating the user locally
 * note that this won't work for EAP.
 
-For more information, see:
-https://www.freeradius.org/documentation/freeradius-server/4.0.0/howto/upgrade/proxy.html
+For more information, see: xref:upgrade:proxy.adoc[proxy]
 
 The following example shows how proxying to three remote servers can
 be configured.
