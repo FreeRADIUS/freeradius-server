@@ -58,7 +58,17 @@
  * The calling application can always call fr_bio_dedup_cancel() to cancel or expire a packet.  This call is
  * safe, and can be made at any time, no matter what state the packet is in.
  *
- * @copyright 2024 Network RADIUS SAS (legal@networkradius.com)
+ * In some cases, the application doesn't reply to the client.  These are:
+ *
+ * 1. The application decided that it doesn't need to reply.  It calls fr_bio_dedup_no_reply(), and the
+ *    entry stays in the dedup BIO until it expires.  Retransmitted requests see the cached entry, and don't
+ *    send a reply.
+ *
+ * 2. A newer request conflicts with an older request.  The application calls fr_bio_dedup_conflict() for the
+ *    old request, but is likely to still be running the old request.  When the old request is done, the
+ *    application calls fr_bio_dedup_respond() which notices that the entry is done, and releases it.
+ *
+ * @copyright 2026 Network RADIUS SAS (legal@networkradius.com)
  */
 
 #include <freeradius-devel/bio/bio_priv.h>
@@ -89,6 +99,9 @@ typedef enum : uint8_t {
 	FR_BIO_DEDUP_STATE_REPLIED,		//!< Replied, and waiting for it to expire.
 	FR_BIO_DEDUP_STATE_PARTIAL,		//!< Partially written
 	FR_BIO_DEDUP_STATE_CANCELLED,		//!< Partially written, and then cancelled.
+	FR_BIO_DEDUP_STATE_NO_REPLY,		//!< Active, or waiting to expire.  Don't reply.
+	FR_BIO_DEDUP_STATE_CLEANUP,		//!< Active, but conflicting request.  Don't reply, and clean
+						///< up immediately when responding.
 } fr_bio_dedup_state_t;
 
 struct fr_bio_dedup_entry_s {
@@ -163,6 +176,23 @@ static ssize_t fr_bio_dedup_blocked(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *it
 static void fr_bio_dedup_release(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *item, fr_bio_dedup_release_reason_t reason);
 static int fr_bio_dedup_timer_reset(fr_bio_dedup_t *my);
 
+/** Return true if an entry in state #FR_BIO_DEDUP_STATE_NO_REPLY is in the expiry tree
+ *
+ *  We need to distinguish "no reply, and still being processed" (in the active list) from "no reply, and
+ *  waiting to expire" (in the expiry tree).  We do that by checking if the expiry time is zero.
+ */
+static inline bool fr_bio_dedup_no_reply_expiring(fr_bio_dedup_entry_t const *item)
+{
+	bool expiring;
+
+	fr_assert(item->state == FR_BIO_DEDUP_STATE_NO_REPLY);
+
+	expiring = !fr_time_eq(item->expires, fr_time_wrap(0)); /* compares uint64_t */
+	fr_assert(fr_rb_node_inline_in_tree(&item->node) == expiring); /* checks many pointers */
+
+	return expiring;
+}
+
 static inline void fr_bio_dedup_timer_reset_item(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *item)
 {
 	if (my->first != item) return;
@@ -171,29 +201,79 @@ static inline void fr_bio_dedup_timer_reset_item(fr_bio_dedup_t *my, fr_bio_dedu
 	(void) fr_bio_dedup_timer_reset(my);
 }
 
-/** Move an item from active to replied.
+/** Add an entry to the expiry tree once the reply has been written, or once a "no reply" entry is done.
  *
- *  Note that we don't update any timers.  The caller is responsible for that.
+ *  This is the only function which adds an entry to the expiry tree after fr_bio_dedup_respond().  The
+ *  expiry time is always set from now, i.e. from when the reply was written (or for a "no reply" entry,
+ *  from when the application called fr_bio_dedup_respond()), and not from when the reply was queued.
+ *
+ *  Also updates the timers, because otherwise all callers have to do that.
  */
 static void fr_bio_dedup_replied(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *item)
 {
-	if (item->state == FR_BIO_DEDUP_STATE_REPLIED) return;
+	fr_time_t expires;
 
-	fr_assert(item->state == FR_BIO_DEDUP_STATE_ACTIVE);
+	if (!item) return;
 
-	(void) fr_bio_dedup_list_remove(&my->active, item);
+	switch (item->state) {
+	case FR_BIO_DEDUP_STATE_NO_REPLY:
+		if (fr_bio_dedup_no_reply_expiring(item)) {
+			fr_assert(0);           /* fr_bio_dedup_respond() called twice */
+			return;
+		}
 
-	/*
-	 *	Now that we have a reply, set the default expiry time.  The caller can always call
-	 *	fr_bio_dedup_entry_extend() to change the expiry time.
-	 */
-	item->expires = fr_time_add_time_delta(fr_time(), my->config.lifetime);
+		(void) fr_bio_dedup_list_remove(&my->active, item);
+		goto extend;
 
-	/*
-	 *	This should never fail.
-	 */
-	(void) fr_rb_insert(&my->rb, item);
-	item->state = FR_BIO_DEDUP_STATE_REPLIED;
+	case FR_BIO_DEDUP_STATE_ACTIVE:
+		(void) fr_bio_dedup_list_remove(&my->active, item);
+		item->state = FR_BIO_DEDUP_STATE_REPLIED;
+		goto extend;
+
+		/*
+		 *	The whole of a pending or partially written reply has now been written.  For a pending
+		 *	reply, fr_bio_dedup_flush_pending() has already removed the entry from the pending list.
+		 *	For a partial reply, fr_bio_dedup_write_partial() has already cleared my->partial.  So the
+		 *	entry isn't in any list or tree.
+		 */
+	case FR_BIO_DEDUP_STATE_PENDING:
+	case FR_BIO_DEDUP_STATE_PARTIAL:
+		item->state = FR_BIO_DEDUP_STATE_REPLIED;
+		goto extend;
+
+		/*
+		 *	We wrote a duplicate reply.  The entry keeps the later of its current expiry time, which
+		 *	may have been set by fr_bio_dedup_entry_extend(), and now plus the lifetime.  If the entry
+		 *	is the first one in the tree, then the timer has to be moved, even if the entry is still
+		 *	the first one after the change.
+		 */
+	case FR_BIO_DEDUP_STATE_REPLIED:
+		(void) fr_rb_remove_by_inline_node(&my->rb, &item->node);
+		if (my->first == item) my->first = NULL;
+
+		expires = fr_time_add_time_delta(fr_time(), my->config.lifetime);
+		if (fr_time_gt(expires, item->expires)) item->expires = expires;
+		goto insert;
+
+	extend:
+		/*
+		 *	Now that we have a reply, set the default expiry time.  The caller can always call
+		 *	fr_bio_dedup_entry_extend() to change the expiry time.
+		 */
+		item->expires = fr_time_add_time_delta(fr_time(), my->config.lifetime);
+
+	insert:
+		/*
+		 *	This should never fail.
+		 */
+		(void) fr_rb_insert(&my->rb, item);
+		(void) fr_bio_dedup_timer_reset(my);
+		break;
+
+	default:
+		fr_assert(0);
+		return;
+	}
 }
 
 /**  Resend a reply when we receive a duplicate request.
@@ -215,13 +295,14 @@ ssize_t fr_bio_dedup_respond(fr_bio_t *bio, fr_bio_dedup_entry_t *item)
 	fr_bio_dedup_t *my = talloc_get_type_abort(bio, fr_bio_dedup_t);
 	fr_bio_t *next;
 
-	if (!item->reply || !item->reply_size) return 0;
-
 	switch (item->state) {
 		/*
 		 *	Send a first reply if we can.
 		 */
 	case FR_BIO_DEDUP_STATE_ACTIVE:
+		fr_assert(item->reply && item->reply_size);
+		if (!item->reply || !item->reply_size) return fr_bio_error(GENERIC);
+
 		/*
 		 *	If we're not writing to the socket, just insert the packet into the pending list.
 		 */
@@ -243,6 +324,12 @@ ssize_t fr_bio_dedup_respond(fr_bio_t *bio, fr_bio_dedup_entry_t *item)
 		 *	Send a duplicate reply.
 		 */
 	case FR_BIO_DEDUP_STATE_REPLIED:
+		fr_assert(item->reply && item->reply_size);
+		if (!item->reply || !item->reply_size) return fr_bio_error(GENERIC);
+
+		/*
+		 *	We can write it, do so.
+		 */
 		if (my->bio.write == fr_bio_dedup_write) break;
 
 		/*
@@ -255,7 +342,7 @@ ssize_t fr_bio_dedup_respond(fr_bio_t *bio, fr_bio_dedup_entry_t *item)
 		/*
 		 *	We could update the timer for pending packets.  However, that's more complicated.
 		 *
-		 *	The packets will be expire when the pending queue is flushed, OR when the application
+		 *	The packets expire when the pending queue is flushed, OR when the application
 		 *	cancels the pending packet.
 		 */
 		fr_bio_dedup_timer_reset_item(my, item);
@@ -265,15 +352,37 @@ ssize_t fr_bio_dedup_respond(fr_bio_t *bio, fr_bio_dedup_entry_t *item)
 		return item->reply_size;
 
 		/*
+		 *	The application had previously said that we shouldn't respond.  The application has
+		 *	now finished processing the request, which means that we skip writing the reply, and
+		 *	instead just add it to the expiry tree.
+		 */
+	case FR_BIO_DEDUP_STATE_NO_REPLY:
+		fr_bio_dedup_replied(my, item);
+		return 0;
+
+		/*
+		 *	We had a previous conflicting request, so we can't reply to this (old) request.  Just
+		 *	clean the old one up now.
+		 */
+	case FR_BIO_DEDUP_STATE_CLEANUP:
+		fr_bio_dedup_release(my, item, FR_BIO_DEDUP_CANCELLED);
+		return 0;
+
+		/*
 		 *	We're already trying to write this entry, don't do anything else.
 		 */
 	case FR_BIO_DEDUP_STATE_PENDING:
-		FALL_THROUGH;
-
 	case FR_BIO_DEDUP_STATE_PARTIAL:
 		return fr_bio_error(IO_WOULD_BLOCK);
 
+		/*
+		 *	The entry was cancelled, e.g. by fr_bio_dedup_conflict(), while the reply was partially
+		 *	written.  fr_bio_dedup_write_partial() writes the rest of the reply on the next write or
+		 *	write_resume, so we tell the caller that the whole reply has been written.
+		 */
 	case FR_BIO_DEDUP_STATE_CANCELLED:
+		return item->reply_size;
+
 	case FR_BIO_DEDUP_STATE_FREE:
 		fr_assert(0);
 		return fr_bio_error(GENERIC);
@@ -291,7 +400,6 @@ ssize_t fr_bio_dedup_respond(fr_bio_t *bio, fr_bio_dedup_entry_t *item)
 	rcode = next->write(next, item->reply_ctx, item->reply, item->reply_size);
 	if ((size_t) rcode == item->reply_size) {
 		fr_bio_dedup_replied(my, item);
-		(void) fr_bio_dedup_timer_reset(my);
 		return rcode;
 	}
 
@@ -381,8 +489,20 @@ static void fr_bio_dedup_release(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *item,
 		 *	Cancel an active item, just nuke it.
 		 */
 	case FR_BIO_DEDUP_STATE_ACTIVE:
+	case FR_BIO_DEDUP_STATE_CLEANUP:
 		fr_bio_dedup_list_remove(&my->active, item);
 		break;
+
+		/*
+		 *	The entry is in the active list until the application calls fr_bio_dedup_respond().
+		 *	It then can get added to the expiry tree, or cleaned up.
+		 */
+	case FR_BIO_DEDUP_STATE_NO_REPLY:
+		if (!fr_bio_dedup_no_reply_expiring(item)) {
+			fr_bio_dedup_list_remove(&my->active, item);
+			break;
+		}
+		FALL_THROUGH;
 
 		/*
 		 *	We already replied, remove it from the expiry tree.
@@ -423,6 +543,7 @@ static void fr_bio_dedup_release(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *item,
 	item->packet_ctx = NULL;
 
 	fr_assert(my->first != item);
+	item->state = FR_BIO_DEDUP_STATE_FREE;
 	fr_bio_dedup_list_insert_head(&my->free, item);
 }
 
@@ -499,8 +620,7 @@ static ssize_t fr_bio_dedup_flush_pending(fr_bio_dedup_t *my)
 		 *	We've written the entire packet, move it to the expiry list.
 		 */
 		if ((size_t) rcode == item->reply_size) {
-			(void) fr_rb_insert(&my->rb, item);
-			item->state = FR_BIO_DEDUP_STATE_REPLIED;
+			fr_bio_dedup_replied(my, item);
 			continue;
 		}
 
@@ -609,23 +729,11 @@ static ssize_t fr_bio_dedup_write_partial(fr_bio_t *bio, void *packet_ctx, const
 	 *	if it has been cancelled.
 	 */
 	if (item->state == FR_BIO_DEDUP_STATE_PARTIAL) {
-
 		/*
-		 *	See if we have to clean up this entry.  If so, do it now.  That avoids another bounce
-		 *	through the event loop.
+		 *	The whole reply has now been written.  Move the entry to the expiry tree, with an
+		 *	expiry time set from now.
 		 */
-		if (fr_time_lteq(item->expires, fr_time())) {
-			fr_bio_dedup_release(my, item, FR_BIO_DEDUP_EXPIRED);
-
-		} else {
-			/*
-			 *	We've changed the tree, so update the timer.  fr_bio_dedup_write() only
-			 *	updates the timer on successful write.
-			 */
-			item->state = FR_BIO_DEDUP_STATE_REPLIED;
-			(void) fr_rb_insert(&my->rb, item);
-		}
-		(void) fr_bio_dedup_timer_reset(my);
+		fr_bio_dedup_replied(my, item);
 
 	} else {
 		/*
@@ -708,6 +816,8 @@ static ssize_t fr_bio_dedup_blocked(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *it
 	case FR_BIO_DEDUP_STATE_PARTIAL:
 	case FR_BIO_DEDUP_STATE_CANCELLED:
 	case FR_BIO_DEDUP_STATE_FREE:
+	case FR_BIO_DEDUP_STATE_NO_REPLY:
+	case FR_BIO_DEDUP_STATE_CLEANUP:
 		fr_assert(0);
 		return fr_bio_error(GENERIC);
 	}
@@ -849,7 +959,8 @@ static void fr_bio_dedup_timer(UNUSED fr_timer_list_t *tl, fr_time_t now, void *
 	while ((item = fr_rb_first(&my->rb)) != NULL) {
 		if (fr_time_gt(item->expires, expires)) break;
 
-		fr_bio_dedup_release(my, item, FR_BIO_DEDUP_EXPIRED);
+		fr_bio_dedup_release(my, item, (item->state == FR_BIO_DEDUP_STATE_NO_REPLY) ?
+				     FR_BIO_DEDUP_NO_REPLY : FR_BIO_DEDUP_EXPIRED);
 	}
 
 	(void) fr_bio_dedup_timer_reset(my);
@@ -857,11 +968,16 @@ static void fr_bio_dedup_timer(UNUSED fr_timer_list_t *tl, fr_time_t now, void *
 
 /** Write raw data to the bio.
  *
- *  This function is largely a duplicate of fr_bio_dedup_respond().  Except due to the BIO API, it can be
- *  passed a NULL buffer (for flushing the BIOs), and it can't be passed a #fr_bio_dedup_entry_t, and instead
- *  has to be passed a "void *packet_ctx".
+ *  Due to the BIO API, this function can be passed a NULL buffer (for flushing the BIOs), and it can't be
+ *  passed a #fr_bio_dedup_entry_t.  Instead, it has to be passed a "void *packet_ctx", and it calls the
+ *  #fr_bio_dedup_get_item_t callback to find the entry.
  *
- *  The caller is free to ignore this function,
+ *  When there is an entry, the reply in the entry must be the data which is being written, and this
+ *  function calls fr_bio_dedup_respond().  The one difference is that for an entry marked with
+ *  fr_bio_dedup_no_reply() or fr_bio_dedup_conflict(), this function returns the full size instead of 0.
+ *  When there is no entry, the data is written as un-tracked data.
+ *
+ *  The application can call fr_bio_dedup_respond() directly instead of calling this function.
  */
 static ssize_t fr_bio_dedup_write(fr_bio_t *bio, void *packet_ctx, void const *buffer, size_t size)
 {
@@ -887,7 +1003,45 @@ static ssize_t fr_bio_dedup_write(fr_bio_t *bio, void *packet_ctx, void const *b
 	}
 
 	/*
-	 *	Write out the packet.  If there's an error, OR we wrote nothing, return.
+	 *	We need the item pointer to mark this entry as blocked.  If that doesn't exist, then we try
+	 *	really hard to write out the un-tracked data.
+	 */
+	item = NULL;
+	if (my->get_item) item = my->get_item(bio, packet_ctx);
+
+	if (item) {
+		switch (item->state) {
+			/*
+			 *	We're not replying.  Just say "we responded".  We return the full size of the
+			 *	data to tell the application that everything is OK.
+			 */
+		case FR_BIO_DEDUP_STATE_NO_REPLY:
+		case FR_BIO_DEDUP_STATE_CLEANUP:
+			rcode = fr_bio_dedup_respond(bio, item);
+			if (rcode < 0) return rcode;
+			return size;
+
+			/*
+			 *	Other cases are handled by fr_bio_dedup_respond().  The data being written
+			 *	here must match the cached entry.
+			 */
+		case FR_BIO_DEDUP_STATE_ACTIVE:
+		case FR_BIO_DEDUP_STATE_REPLIED:
+		case FR_BIO_DEDUP_STATE_PENDING:
+		case FR_BIO_DEDUP_STATE_PARTIAL:
+		case FR_BIO_DEDUP_STATE_CANCELLED:
+		case FR_BIO_DEDUP_STATE_FREE:
+			fr_assert(item->reply_ctx == packet_ctx);
+			fr_assert(item->reply == buffer);
+			fr_assert(item->reply_size == size);
+			break;
+		}
+
+		return fr_bio_dedup_respond(bio, item);
+	}
+
+	/*
+	 *	Write out the un-tracked data.  If there's an error, OR we wrote nothing, return.
 	 *
 	 *	Note that we don't mark the socket as blocked if the next bio didn't write anything.  We want
 	 *	the caller to know that the write didn't succeed, and the caller takes care of managing the
@@ -896,27 +1050,9 @@ static ssize_t fr_bio_dedup_write(fr_bio_t *bio, void *packet_ctx, void const *b
 	rcode = next->write(next, packet_ctx, buffer, size);
 	if (rcode <= 0) return rcode;
 
-	/*
-	 *	We need the item pointer to mark this entry as blocked.  If that doesn't exist, then we try
-	 *	really hard to write out the un-tracked data.
-	 */
-	item = NULL;
-	if (my->get_item) item = my->get_item(bio, packet_ctx);
-	if ((size_t) rcode == size) {
-		if (item) {
-			fr_bio_dedup_replied(my, item);
-			(void) fr_bio_dedup_timer_reset(my);
-		}
-		return rcode;
-	}
+	if ((size_t) rcode == size) return rcode;
 
-	if (!item) return fr_bio_dedup_blocked_data(my, buffer, size, rcode);
-
-	fr_assert(item->reply_ctx == packet_ctx);
-	fr_assert(item->reply == buffer);
-	fr_assert(item->reply_size == size);
-
-	return fr_bio_dedup_blocked(my, item, rcode);
+	return fr_bio_dedup_blocked_data(my, buffer, size, rcode);
 }
 
 static ssize_t fr_bio_dedup_read(fr_bio_t *bio, void *packet_ctx, void *buffer, size_t size)
@@ -958,10 +1094,10 @@ static ssize_t fr_bio_dedup_read(fr_bio_t *bio, void *packet_ctx, void *buffer, 
 	 *	something we need to receive, then we just discard it.
 	 *
 	 *	The "receive" function is responsible for looking in a local dedup tree to see if there's a
-	 *	cached reply.  It's also responsible for calling the fr_bio_retry_respond() function to send
+	 *	cached reply.  It's also responsible for calling the fr_bio_dedup_respond() function to send
 	 *	a duplicate reply, and then return "don't receive" this packet.
 	 *
-	 *	The application can alos call fr_bio_dedup_entry_extend() in order to extend the lifetime of a
+	 *	The application can also call fr_bio_dedup_entry_extend() in order to extend the lifetime of a
 	 *	packet which has a cached response.
 	 *
 	 *	If there's an active packet, then the receive() function should do whatever it needs to do in
@@ -971,7 +1107,7 @@ static ssize_t fr_bio_dedup_read(fr_bio_t *bio, void *packet_ctx, void *buffer, 
 	 *	If we're NOT going to process this packet, then the item we just popped needs to get inserted
 	 *	back into the free list.
 	 *
-	 *	The caller should cancel any conflicting packets by calling fr_bio_dedup_entry_cancel().  Note
+	 *	The caller should mark any older conflicting packets by calling fr_bio_dedup_conflict().  Note
 	 *	that for sanity, we don't re-use the previous #fr_bio_dedup_entry_t.
 	 */
 	if (!my->receive(bio, item, packet_ctx)) {
@@ -1034,13 +1170,21 @@ int fr_bio_dedup_entry_extend(fr_bio_t *bio, fr_bio_dedup_entry_t *item, fr_time
 
 	switch (item->state) {
 	case FR_BIO_DEDUP_STATE_ACTIVE:
+	case FR_BIO_DEDUP_STATE_CLEANUP:
 		return 0;
+
+		/*
+		 *	Change the expiry time only if the entry is in the expiry tree.
+		 */
+	case FR_BIO_DEDUP_STATE_NO_REPLY:
+		if (!fr_bio_dedup_no_reply_expiring(item)) return 0;
+		break;
 
 	case FR_BIO_DEDUP_STATE_REPLIED:
 		break;
 
 	/*
-	 *	Partially written or pending replies aren't in the expirty tree.  We can just change their
+	 *	Partially written or pending replies aren't in the expiry tree.  We can just change their
 	 *	expiry time and be done.
 	 */
 	case FR_BIO_DEDUP_STATE_PARTIAL:
@@ -1072,6 +1216,122 @@ int fr_bio_dedup_entry_extend(fr_bio_t *bio, fr_bio_dedup_entry_t *item, fr_time
 	my->first = NULL;
 
 	return fr_bio_dedup_timer_reset(my);
+}
+
+/** Mark an entry as "we intend to never reply"
+ *
+ *  The application calls this function while it is processing the request, and then later calls
+ *  fr_bio_dedup_respond() once, when it has finished processing the request.  fr_bio_dedup_respond() does
+ *  not write a reply, and moves the entry to the expiry tree.  The entry is cleaned up when it expires,
+ *  with reason #FR_BIO_DEDUP_NO_REPLY.  Calling fr_bio_dedup_respond() a second time is an error.
+ *
+ *  The entry must still be active, i.e. received, but not replied.  Or, it must be in the
+ *  #FR_BIO_DEDUP_STATE_CLEANUP, as we can mark a request as conflicting before the application has finished
+ *  processing it.
+ *
+ *  Any other state is an application error.
+ *
+ *  @param bio		the binary IO handler
+ *  @param item		the dedup context from #fr_bio_dedup_receive_t
+ *  @return
+ *	- <0 error, the entry is unchanged
+ *	- 0 success
+ */
+int fr_bio_dedup_no_reply(UNUSED fr_bio_t *bio, fr_bio_dedup_entry_t *item)
+{
+	switch (item->state) {
+	case FR_BIO_DEDUP_STATE_ACTIVE:
+		fr_assert(fr_time_eq(item->expires, fr_time_wrap(0)));
+		item->state = FR_BIO_DEDUP_STATE_NO_REPLY;
+		return 0;
+
+		/*
+		 *	A newer request conflicted with this request while the application was processing this
+		 *	request.  We don't release the entry here, as the application then calls
+		 *	fr_bio_dedup_respond(), which releases the entry.
+		 *
+		 *	We could require that the application call _either_ fr_bio_dedup_no_reply(), or
+		 *	fr_bio_dedup_respond().  But doing that means that every call to
+		 *	fr_bio_dedup_respond() has to check for "we don't reply".  Doing it this way means
+		 *	that the application can call fr_bio_dedup_no_reply() at any point.  Which means that
+		 *	the normal "request / reply" state machine doesn't have to change.
+		 */
+	case FR_BIO_DEDUP_STATE_CLEANUP:
+		return 0;
+
+	case FR_BIO_DEDUP_STATE_NO_REPLY:
+	case FR_BIO_DEDUP_STATE_PENDING:
+	case FR_BIO_DEDUP_STATE_REPLIED:
+	case FR_BIO_DEDUP_STATE_PARTIAL:
+	case FR_BIO_DEDUP_STATE_CANCELLED:
+	case FR_BIO_DEDUP_STATE_FREE:
+		break;
+	}
+
+	fr_assert(0);
+	return fr_bio_error(GENERIC);
+}
+
+/** Mark an entry as conflicting with a newer request
+ *
+ *  The application calls this function from the #fr_bio_dedup_receive_t callback, when a newer request is
+ *  found to conflict with an older request which the application is still processing.  The old entry stays in
+ *  the active list, but is marked as #FR_BIO_DEDUP_STATE_CLEANUP.  The entry is then released when the
+ *  application finishes processing the older request, and calls fr_bio_dedup_respond().
+ *
+ *  If the application has already finished processing the older request, the entry is released now, with
+ *  reason #FR_BIO_DEDUP_CANCELLED.
+ *
+ *  - Replied, or "no reply" and waiting to expire.  The entry is released.
+ *  - Pending reply.  The reply is removed from the write queue (so we don't write it), and the entry is released.
+ *  - Reply partially written.  The rest of the reply is still written, as the next bio has already
+ *    started writing the reply.  The entry is marked #FR_BIO_DEDUP_STATE_CANCELLED, and goes back to the
+ *    free list once the write finishes.
+ *
+ *  Any other state is an application error.  In particular, a cancelled entry has already been released,
+ *  so the release callback has already removed the entry from the application's dedup tree, and the
+ *  application can't find the entry to call this function.
+ *
+ *  @param bio		the binary IO handler
+ *  @param item		the older entry, which conflicts with the request passed to #fr_bio_dedup_receive_t
+ *  @return
+ *	- <0 error, the entry is unchanged
+ *	- 0 success
+ */
+int fr_bio_dedup_conflict(fr_bio_t *bio, fr_bio_dedup_entry_t *item)
+{
+	fr_bio_dedup_t *my = talloc_get_type_abort(bio, fr_bio_dedup_t);
+
+	switch (item->state) {
+	case FR_BIO_DEDUP_STATE_NO_REPLY:
+		if (fr_bio_dedup_no_reply_expiring(item)) goto release;
+		FALL_THROUGH;
+
+	case FR_BIO_DEDUP_STATE_ACTIVE:
+		item->state = FR_BIO_DEDUP_STATE_CLEANUP;
+		return 0;
+
+		/*
+		 *	fr_bio_dedup_release() removes the entry from the expiry tree or from the pending
+		 *	list, and puts the entry on the free list.  For a partially written entry,
+		 *	fr_bio_dedup_release() only changes the state to CANCELLED, and
+		 *	fr_bio_dedup_write_partial() puts the entry on the free list when the write finishes.
+		 */
+	case FR_BIO_DEDUP_STATE_REPLIED:
+	case FR_BIO_DEDUP_STATE_PENDING:
+	case FR_BIO_DEDUP_STATE_PARTIAL:
+	release:
+		fr_bio_dedup_release(my, item, FR_BIO_DEDUP_CANCELLED);
+		return 0;
+
+	case FR_BIO_DEDUP_STATE_CANCELLED:
+	case FR_BIO_DEDUP_STATE_CLEANUP:
+	case FR_BIO_DEDUP_STATE_FREE:
+		break;
+	}
+
+	fr_assert(0);
+	return fr_bio_error(GENERIC);
 }
 
 

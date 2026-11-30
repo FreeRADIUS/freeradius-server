@@ -29,6 +29,8 @@
 #include <freeradius-devel/bio/dedup.h>
 
 static int			expired_count;
+static int			cancelled_count;
+static int			no_reply_count;
 static fr_bio_dedup_entry_t	*saved_item;
 
 static uint8_t			request[4] = { 1, 2, 3, 4 };
@@ -44,7 +46,22 @@ static bool dedup_receive(UNUSED fr_bio_t *bio, fr_bio_dedup_entry_t *dedup_ctx,
 static void dedup_release(UNUSED fr_bio_t *bio, UNUSED fr_bio_dedup_entry_t *dedup_ctx,
 			  fr_bio_dedup_release_reason_t reason)
 {
-	if (reason == FR_BIO_DEDUP_EXPIRED) expired_count++;
+	switch (reason) {
+	case FR_BIO_DEDUP_EXPIRED:
+		expired_count++;
+		break;
+
+	case FR_BIO_DEDUP_CANCELLED:
+		cancelled_count++;
+		break;
+
+	case FR_BIO_DEDUP_NO_REPLY:
+		no_reply_count++;
+		break;
+
+	default:
+		break;
+	}
 }
 
 static fr_bio_dedup_entry_t *dedup_get_item(UNUSED fr_bio_t *bio, UNUSED void *pctx)
@@ -109,6 +126,8 @@ static fr_bio_t *test_dedup_alloc(TALLOC_CTX *ctx, fr_bio_dedup_config_t *cfg)
 	fr_bio_t *stub;
 
 	expired_count = 0;
+	cancelled_count = 0;
+	no_reply_count = 0;
 	saved_item = NULL;
 	stub_bytes = 0;
 
@@ -389,6 +408,414 @@ done:
 	talloc_free(ctx);
 }
 
+/** Read a request, and leave the reply partially written, i.e. the stub transport accepted one byte.
+ */
+static bool test_partial_reply(fr_bio_t *dedup, fr_bio_t *stub, uint8_t *buffer, size_t size)
+{
+	if (!test_pending_reply(dedup, stub, buffer, size)) return false;
+
+	stub->write = stub_write_one;
+	return (test_write_resume(dedup) == 0) && (stub_bytes == 1);
+}
+
+/** fr_bio_dedup_respond() writes no reply for an entry marked with fr_bio_dedup_no_reply(), and the entry
+ *  expires with reason FR_BIO_DEDUP_NO_REPLY.
+ */
+static void test_no_reply_expires(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg;
+	fr_bio_t		*dedup;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	if (!saved_item) goto done;
+
+	TEST_CASE("fr_bio_dedup_no_reply() marks an active entry as \"no reply\"");
+	TEST_CHECK_RET(fr_bio_dedup_no_reply(dedup, saved_item), 0);
+
+	TEST_CASE("fr_bio_dedup_respond() writes nothing");
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, saved_item), 0);
+	TEST_CHECK_RET((int) stub_bytes, 0);
+
+	TEST_CASE("the entry is kept until the lifetime is over, and then expires with reason NO_REPLY");
+	TEST_CHECK_RET(no_reply_count, 0);
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(no_reply_count, 1);
+	TEST_CHECK_RET(expired_count, 0);
+
+done:
+	talloc_free(ctx);
+}
+
+/** fr_bio_write() discards the reply for an entry marked with fr_bio_dedup_no_reply(), and reports
+ *  that the reply has been written.
+ */
+static void test_no_reply_write(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg;
+	fr_bio_t		*dedup;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	if (!saved_item) goto done;
+
+	TEST_CHECK_RET(fr_bio_dedup_no_reply(dedup, saved_item), 0);
+
+	TEST_CASE("fr_bio_write() returns the full size, and writes nothing");
+	TEST_CHECK_RET((int) fr_bio_write(dedup, &packet_ctx, reply, sizeof(reply)), (int) sizeof(reply));
+	TEST_CHECK_RET((int) stub_bytes, 0);
+
+	TEST_CASE("the entry expires with reason NO_REPLY");
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(no_reply_count, 1);
+
+done:
+	talloc_free(ctx);
+}
+
+/** fr_bio_dedup_conflict() on an active entry.  The reply is never written, and fr_bio_dedup_respond()
+ *  releases the entry.
+ */
+static void test_conflict_active(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg;
+	fr_bio_t		*dedup;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	if (!saved_item) goto done;
+
+	TEST_CASE("fr_bio_dedup_conflict() marks an active entry as conflicting, and does not release the entry");
+	TEST_CHECK_RET(fr_bio_dedup_conflict(dedup, saved_item), 0);
+	TEST_CHECK_RET(cancelled_count, 0);
+
+	TEST_CASE("fr_bio_dedup_respond() writes nothing, and releases the entry");
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, saved_item), 0);
+	TEST_CHECK_RET((int) stub_bytes, 0);
+	TEST_CHECK_RET(cancelled_count, 1);
+
+	TEST_CASE("no entry is left to expire");
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(expired_count, 0);
+
+done:
+	talloc_free(ctx);
+}
+
+/** fr_bio_write() for an entry marked with fr_bio_dedup_conflict() discards the stale reply.
+ */
+static void test_conflict_active_write(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg;
+	fr_bio_t		*dedup;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	if (!saved_item) goto done;
+
+	TEST_CHECK_RET(fr_bio_dedup_conflict(dedup, saved_item), 0);
+
+	TEST_CASE("fr_bio_write() returns the full size, writes nothing, and releases the entry");
+	TEST_CHECK_RET((int) fr_bio_write(dedup, &packet_ctx, reply, sizeof(reply)), (int) sizeof(reply));
+	TEST_CHECK_RET((int) stub_bytes, 0);
+	TEST_CHECK_RET(cancelled_count, 1);
+
+done:
+	talloc_free(ctx);
+}
+
+/** A conflict and "no reply" can happen in either order, and fr_bio_dedup_respond() releases the entry.
+ */
+static void test_conflict_and_no_reply(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg;
+	fr_bio_t		*dedup;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	TEST_CASE("fr_bio_dedup_no_reply(), then fr_bio_dedup_conflict()");
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	if (!saved_item) goto done;
+	TEST_CHECK_RET(fr_bio_dedup_no_reply(dedup, saved_item), 0);
+	TEST_CHECK_RET(fr_bio_dedup_conflict(dedup, saved_item), 0);
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, saved_item), 0);
+	TEST_CHECK_RET(cancelled_count, 1);
+
+	TEST_CASE("fr_bio_dedup_conflict(), then fr_bio_dedup_no_reply()");
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	if (!saved_item) goto done;
+	TEST_CHECK_RET(fr_bio_dedup_conflict(dedup, saved_item), 0);
+	TEST_CHECK_RET(fr_bio_dedup_no_reply(dedup, saved_item), 0);
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, saved_item), 0);
+	TEST_CHECK_RET(cancelled_count, 2);
+
+	TEST_CASE("no reply was written, and no entry is left to expire");
+	TEST_CHECK_RET((int) stub_bytes, 0);
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(expired_count + no_reply_count, 0);
+
+done:
+	talloc_free(ctx);
+}
+
+/** fr_bio_dedup_conflict() releases an entry which already has a reply, or which is waiting to expire
+ *  after fr_bio_dedup_no_reply().
+ */
+static void test_conflict_finished(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg;
+	fr_bio_t		*dedup;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	TEST_CASE("a replied entry is released immediately");
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	if (!saved_item) goto done;
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, saved_item), (int) sizeof(reply));
+	TEST_CHECK_RET(fr_bio_dedup_conflict(dedup, saved_item), 0);
+	TEST_CHECK_RET(cancelled_count, 1);
+
+	TEST_CASE("a \"no reply\" entry in the expiry tree is released immediately");
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	if (!saved_item) goto done;
+	TEST_CHECK_RET(fr_bio_dedup_no_reply(dedup, saved_item), 0);
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, saved_item), 0);
+	TEST_CHECK_RET(fr_bio_dedup_conflict(dedup, saved_item), 0);
+	TEST_CHECK_RET(cancelled_count, 2);
+
+	TEST_CASE("no entry is left to expire");
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(expired_count + no_reply_count, 0);
+
+done:
+	talloc_free(ctx);
+}
+
+/** fr_bio_dedup_conflict() removes a pending reply from the pending list, and releases the entry.
+ */
+static void test_conflict_pending(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg;
+	fr_bio_t		*dedup, *stub;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+	stub = fr_bio_next(dedup);
+
+	TEST_CHECK(test_pending_reply(dedup, stub, buffer, sizeof(buffer)));
+
+	TEST_CASE("fr_bio_dedup_conflict() releases the pending entry");
+	TEST_CHECK_RET(fr_bio_dedup_conflict(dedup, saved_item), 0);
+	TEST_CHECK_RET(cancelled_count, 1);
+
+	TEST_CASE("write_resume has nothing to write");
+	stub->write = stub_write_all;
+	TEST_CHECK_RET(test_write_resume(dedup), 1);
+	TEST_CHECK_RET((int) stub_bytes, 0);
+
+done:
+	talloc_free(ctx);
+}
+
+/** fr_bio_dedup_conflict() on a partially written reply lets the rest of the reply be written, and the
+ *  entry then goes back to the free list.
+ */
+static void test_conflict_partial(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg;
+	fr_bio_t		*dedup, *stub;
+	fr_bio_dedup_entry_t	*item;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+	stub = fr_bio_next(dedup);
+
+	TEST_CHECK(test_partial_reply(dedup, stub, buffer, sizeof(buffer)));
+	item = saved_item;
+	if (!item) goto done;
+
+	TEST_CASE("fr_bio_dedup_conflict() cancels the partially written entry");
+	TEST_CHECK_RET(fr_bio_dedup_conflict(dedup, item), 0);
+	TEST_CHECK_RET(cancelled_count, 1);
+
+	TEST_CASE("fr_bio_dedup_respond() on the cancelled entry reports the full reply as written");
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, item), (int) sizeof(reply));
+	TEST_CHECK_RET((int) stub_bytes, 1);
+
+	TEST_CASE("write_resume writes the rest of the reply exactly once");
+	stub->write = stub_write_all;
+	TEST_CHECK_RET(test_write_resume(dedup), 1);
+	TEST_CHECK_RET((int) stub_bytes, (int) sizeof(reply));
+
+	TEST_CASE("the entry is back on the free list, so both entries can be used again");
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+
+done:
+	talloc_free(ctx);
+}
+
+/** A partially written reply gets its lifetime from when the write finishes, not from when the reply was
+ *  queued.
+ */
+static void test_partial_lifetime_from_write(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg;
+	fr_bio_t		*dedup, *stub;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+	stub = fr_bio_next(dedup);
+
+	TEST_CHECK(test_partial_reply(dedup, stub, buffer, sizeof(buffer)));
+	if (!saved_item) goto done;
+
+	TEST_CASE("fr_bio_dedup_entry_extend() moves the expiry time of the partial entry to now");
+	TEST_CHECK_RET(fr_bio_dedup_entry_extend(dedup, saved_item, fr_time()), 0);
+
+	TEST_CASE("finishing the write keeps the entry, with a new lifetime");
+	stub->write = stub_write_all;
+	TEST_CHECK_RET(test_write_resume(dedup), 1);
+	TEST_CHECK_RET((int) stub_bytes, (int) sizeof(reply));
+	TEST_CHECK_RET(expired_count, 0);
+
+	TEST_CASE("the entry expires once the new lifetime is over");
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(expired_count, 1);
+
+done:
+	talloc_free(ctx);
+}
+
+/** Calling fr_bio_dedup_respond() again for a replied entry writes the cached reply again, and the entry
+ *  still expires once.
+ */
+static void test_duplicate_reply(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg;
+	fr_bio_t		*dedup;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	if (!saved_item) goto done;
+
+	TEST_CASE("fr_bio_dedup_respond() writes the reply, and then writes the duplicate reply");
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, saved_item), (int) sizeof(reply));
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, saved_item), (int) sizeof(reply));
+	TEST_CHECK_RET((int) stub_bytes, (int) (2 * sizeof(reply)));
+
+	TEST_CASE("the entry expires once");
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(expired_count, 1);
+
+done:
+	talloc_free(ctx);
+}
+
+/** A duplicate reply keeps a later expiry time which was set by fr_bio_dedup_entry_extend().
+ */
+static void test_duplicate_keeps_extended(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg;
+	fr_bio_t		*dedup;
+	fr_time_t		when;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	if (!saved_item) goto done;
+
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, saved_item), (int) sizeof(reply));
+
+	TEST_CASE("fr_bio_dedup_entry_extend() moves the expiry time three seconds from now");
+	TEST_CHECK_RET(fr_bio_dedup_entry_extend(dedup, saved_item,
+						 fr_time_add(fr_time(), fr_time_delta_from_sec(3))), 0);
+
+	TEST_CASE("a duplicate reply does not move the expiry time back to the one second lifetime");
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, saved_item), (int) sizeof(reply));
+
+	when = fr_time_add(fr_time(), fr_time_delta_from_sec(2));
+	(void) fr_timer_list_run(cfg.el->tl, &when);
+	TEST_CHECK_RET(expired_count, 0);
+
+	TEST_CASE("the entry expires at the extended expiry time");
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(expired_count, 1);
+
+done:
+	talloc_free(ctx);
+}
+
+/** fr_bio_write() with no dedup entry writes the data as un-tracked data.
+ */
+static void test_write_untracked(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg;
+	fr_bio_t		*dedup;
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	TEST_CASE("get_item returns NULL, and fr_bio_write() still writes the data");
+	TEST_CHECK_RET((int) fr_bio_write(dedup, &packet_ctx, reply, sizeof(reply)), (int) sizeof(reply));
+	TEST_CHECK_RET((int) stub_bytes, (int) sizeof(reply));
+
+	TEST_CASE("nothing expires");
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(expired_count, 0);
+
+done:
+	talloc_free(ctx);
+}
+
 TEST_LIST = {
 	{ "respond_expires",		test_respond_expires },
 	{ "write_expires",		test_write_expires },
@@ -397,5 +824,17 @@ TEST_LIST = {
 	{ "resume_sends_pending",	test_resume_sends_pending },
 	{ "resume_still_blocked",	test_resume_still_blocked },
 	{ "resume_partial",		test_resume_partial },
+	{ "no_reply_expires",		test_no_reply_expires },
+	{ "no_reply_write",		test_no_reply_write },
+	{ "conflict_active",		test_conflict_active },
+	{ "conflict_active_write",	test_conflict_active_write },
+	{ "conflict_and_no_reply",	test_conflict_and_no_reply },
+	{ "conflict_finished",		test_conflict_finished },
+	{ "conflict_pending",		test_conflict_pending },
+	{ "conflict_partial",		test_conflict_partial },
+	{ "partial_lifetime_from_write", test_partial_lifetime_from_write },
+	{ "duplicate_reply",		test_duplicate_reply },
+	{ "duplicate_keeps_extended",	test_duplicate_keeps_extended },
+	{ "write_untracked",		test_write_untracked },
 	TEST_TERMINATOR
 };

@@ -57,10 +57,11 @@ struct  fr_bio_dedup_entry_s {
 #endif
 
 typedef enum : uint8_t {
-	FR_BIO_DEDUP_EXPIRED = 0,
-	FR_BIO_DEDUP_CANCELLED,
-	FR_BIO_DEDUP_WRITE_ERROR,
-	FR_BIO_DEDUP_INTERNAL_ERROR,
+	FR_BIO_DEDUP_EXPIRED = 0,		//!< it's expired, and we have to delete it
+	FR_BIO_DEDUP_CANCELLED,			//!< it was cancelled
+	FR_BIO_DEDUP_WRITE_ERROR,		//!< IO error
+	FR_BIO_DEDUP_INTERNAL_ERROR,		//!< something something, error.
+	FR_BIO_DEDUP_NO_REPLY,			//!< We're not replying to this item.
 } fr_bio_dedup_release_reason_t;
 
 /** Callback on read to see if we should receive the packet.
@@ -105,3 +106,7 @@ void		fr_bio_dedup_entry_cancel(fr_bio_t *bio, fr_bio_dedup_entry_t *dedup_ctx) 
 ssize_t		fr_bio_dedup_respond(fr_bio_t *bio, fr_bio_dedup_entry_t *item) CC_HINT(nonnull);
 
 int		fr_bio_dedup_entry_extend(fr_bio_t *bio, fr_bio_dedup_entry_t *dedup_ctx, fr_time_t expires) CC_HINT(nonnull);
+
+int		fr_bio_dedup_no_reply(fr_bio_t *bio, fr_bio_dedup_entry_t *dedup_ctx) CC_HINT(nonnull);
+
+int		fr_bio_dedup_conflict(fr_bio_t *bio, fr_bio_dedup_entry_t *dedup_ctx) CC_HINT(nonnull);
