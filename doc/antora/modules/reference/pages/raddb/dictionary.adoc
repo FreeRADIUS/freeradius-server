@@ -134,9 +134,6 @@ compatible. This includes the dictionaries!
 The v3 compatibility names are in the RADIUS namespace. There are no
 aliases for DHCPv4.
 
-BEGIN-PROTOCOL RADIUS $INCLUDE ${dictdir}/radius/v3/dictionary.cisco
-$INCLUDE ${dictdir}/radius/v3/dictionary.aruba END-PROTOCOL RADIUS
-
 This dictionary includes v3-compatible names like
 "Cleartext-Password", or "NT-Password".
 

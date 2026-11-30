@@ -23,15 +23,16 @@ purpose in defining the rules are as follows:
 |===
 | Operator | Description
 | =        | THIS OPERATOR IS NOT ALLOWED. If used, and warning message is
-printed and it is treated as *==*.
+             printed and it is treated as *==*.
 | :=       | Set, this attribute and value will always be placed in the
-output A/V Pairs. If the attribute exists, it is overwritten.
+             output A/V Pairs. If the attribute exists, it is overwritten.
 | ==       | Equal, value must match exactly.
 | =*       | Always Equal, allow all values for the specified attribute.
-The right-hand side must be the word `ANY`.
+             The right-hand side must be the word `ANY`.
 | !*       | Never Equal, disallow all values for the specified attribute.
-The right-hand side must be the word `ANY`. (This is redundant, as any
-A/V Pair not explicitly permitted will be dropped).
+             The right-hand side must be the word `ANY`.
+             (This is redundant, as any A/V Pair not explicitly permitted
+             will be dropped).
 | !=       | Not Equal, value must not match.
 | >=       | Greater Than or Equal.
 | <=       | Less Than or Equal.

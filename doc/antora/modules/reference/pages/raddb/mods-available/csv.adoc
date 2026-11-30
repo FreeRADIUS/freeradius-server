@@ -60,10 +60,9 @@ The special character `,` can be used *only* for the `key` field, and
 
 [NOTE]
 ====
-* The header MUST have the same number of fields as are in the CSV
-  file.
-* The field names MUST NOT include whitespace.
-* Fields which are not used should have no name.
+  * The header MUST have the same number of fields as are in the CSV file.
+  * The field names MUST NOT include whitespace.
+  * Fields which are not used should have no name.
 
 e.g. `foo,,bar` defines 3 fields, where the second is unused.
 ====
@@ -133,10 +132,10 @@ Where:
 |===
 | Parameter   | Description
 | <fr attr>   | Is the destination RADIUS attribute
-with any valid list and request qualifiers.
+                with any valid list and request qualifiers.
 | <op>        | Is any assignment attribute (=, :=, +=, -=).
 | <csv field> | Is the name of a field from the CSV file, as taken
-from the `fields` configuration item.
+                from the `fields` configuration item.
 |===
 
 Request and list qualifiers may be placed after the `update` section

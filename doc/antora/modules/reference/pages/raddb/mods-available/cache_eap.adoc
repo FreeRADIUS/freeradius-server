@@ -33,14 +33,14 @@ the same contents.
 
 [NOTE]
 ====
-* This module enables that retransmit.
+  * This module enables that retransmit.
 
-* The module is not enabled in the default configuration because that
+  * The module is not enabled in the default configuration because that
   proxy architecture is used only in limited situations.  In the
   interest of efficiency, the cache is not used where it is not
   needed.
 
-* Please see the `cache` module for full documentation on the cache
+  * Please see the `cache` module for full documentation on the cache
   configuration.
 ====
 

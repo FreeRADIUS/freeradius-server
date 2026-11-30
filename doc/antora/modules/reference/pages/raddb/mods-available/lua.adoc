@@ -3,10 +3,8 @@
 
 The `lua` module processes attributes through a Lua interpreter.
 
-* Please see the `src/modules/rlm_lua/example.lua` for a sample Lua
-  script.
-* Please see https://www.lua.org/ for more information about the Lua
-  language.
+  * Please see the `src/modules/rlm_lua/example.lua` for a sample Lua script.
+  * Please see https://www.lua.org/ for more information about the Lua language.
 
 The Lua function names called when the `lua` module is called are
 automatically derived from the section in which they are called.

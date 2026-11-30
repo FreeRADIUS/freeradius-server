@@ -92,22 +92,22 @@ NOTE: The hash function below `H()` is `HMAC-SHA1`.
 
 MN-HA-CMIP4::
 
-MN-HA-CMIP4 = H(MIP-RK, "CMIP4 MN HA" | HA-IPv4 | MN-NAI)
+  MN-HA-CMIP4 = H(MIP-RK, "CMIP4 MN HA" | HA-IPv4 | MN-NAI)
 
 Where `HA-IPv4` is `WiMAX-hHA-IP-MIP4` or maybe `WiMAX-vHA-IP-MIP4`
 
-* Which goes into `WiMAX-MN-hHA-MIP4-Key`
-* or maybe `WiMAX-RRQ-MN-HA-Key`
-* or maybe even `WiMAX-vHA-MIP4-Key`
+  * Which goes into `WiMAX-MN-hHA-MIP4-Key`
+  * or maybe `WiMAX-RRQ-MN-HA-Key`
+  * or maybe even `WiMAX-vHA-MIP4-Key`
 
 The corresponding `SPI` is `SPI-CMIP4`, which is `MIP-SPI`,
 
-* Which goes into `WiMAX-MN-hHA-MIP4-SPI`
-* or maybe `WiMAX-RRQ-MN-HA-SPI`
-* or even `WiMAX-MN-vHA-MIP4-SPI`
+  * Which goes into `WiMAX-MN-hHA-MIP4-SPI`
+  * or maybe `WiMAX-RRQ-MN-HA-SPI`
+  * or even `WiMAX-MN-vHA-MIP4-SPI`
 
-MN-HA-PMIP4 = H(MIP-RK, "PMIP4 MN HA" | HA-IPv4 | MN-NAI) MN-HA-CMIP6
-= H(MIP-RK, "CMIP6 MN HA" | HA-IPv6 | MN-NAI)
+  MN-HA-PMIP4 = H(MIP-RK, "PMIP4 MN HA" | HA-IPv4 | MN-NAI)
+  MN-HA-CMIP6 = H(MIP-RK, "CMIP6 MN HA" | HA-IPv6 | MN-NAI)
 
 Both with similar comments to above for `MN-HA-CMIP4`.
 
@@ -115,7 +115,8 @@ In order to tell which one to use (`CMIP4`, `PMIP4`, or `CMIP6`), you
 have to set `WiMAX-IP-Technology` in the reply to one of the
 appropriate values.
 
-FA-RK = H(MIP-RK, "FA-RK") MN-FA = H(FA-RK, "MN FA" | FA-IP | MN-NAI)
+  FA-RK = H(MIP-RK, "FA-RK")
+  MN-FA = H(FA-RK, "MN FA" | FA-IP | MN-NAI)
 
 Where does the `FA-IP` come from? No idea...
 

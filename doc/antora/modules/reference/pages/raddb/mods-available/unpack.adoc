@@ -44,7 +44,7 @@ extract as many instances as can be from the input data.
 
 if we have `Class = 0x000001020304`, then
 
-%unpack(%{Class}, 4, uint16)
+  %unpack(%{Class}, 4, uint16)
 
 will unpack octets `4` and `5` as a `uint16`, which has value
 `0x0304`.

@@ -895,9 +895,9 @@ row = SQLConnect(conn->dbc_handle,
 ### Disabling compiler warnings
 
 Fix the FreeRADIUS code which produces a compiler warning wherever the
-code can be fixed.  Disable the warning only when a third-party library
-produces the warning, or when no change to the FreeRADIUS code removes
-the warning.
+code can be fixed.  Disable the warning only when a third-party
+library produces the warning, or when no change to the FreeRADIUS code
+removes the warning.
 
 Six diagnostic control macros are available to all FreeRADIUS source
 files:
@@ -919,11 +919,11 @@ GCC 4.2 or later.  With any other compiler, the `DIAG_*` macros expand
 to nothing, and do not change which warnings the compiler produces.
 ====
 
-Call `DIAG_OFF` before the code which produces a warning, and `DIAG_ON`
-after the code.  Follow each `DIAG_OFF` with a matching `DIAG_ON`,
-unless the suppression is meant to cover the rest of the file, such as
-`DIAG_OFF_OPTIONAL(gnu-designator)` above a file's tables of GNU range
-designators.
+Call `DIAG_OFF` before the code which produces a warning, and
+`DIAG_ON` after the code.  Follow each `DIAG_OFF` with a matching
+`DIAG_ON`, unless the suppression is meant to cover the rest of the
+file, such as `DIAG_OFF_OPTIONAL(gnu-designator)` above a file's
+tables of GNU range designators.
 
 A compiler warns about a diagnostic name which the compiler does not
 implement (`-Wunknown-warning-option` in clang, `-Wpragmas` in GCC).
@@ -955,10 +955,11 @@ comments.  FreeRADIUS does not control the mruby headers, and does not
 build Doxygen documentation from the mruby headers.  Disabling
 `-Wdocumentation` for the mruby headers does not hide a warning which
 FreeRADIUS can fix.  The example disables `-Wdocumentation` before the
-mruby headers, and re-enables `-Wdocumentation` after the mruby headers.
+mruby headers, and re-enables `-Wdocumentation` after the mruby
+headers.
 
-The example uses `DIAG_OFF_OPTIONAL` and `DIAG_ON_OPTIONAL` because GCC
-does not implement `-Wdocumentation`.
+The example uses `DIAG_OFF_OPTIONAL` and `DIAG_ON_OPTIONAL` because
+GCC does not implement `-Wdocumentation`.
 ====
 
 // Copyright (C) 2026 Network RADIUS SAS.  Licenced under CC-by-NC 4.0.

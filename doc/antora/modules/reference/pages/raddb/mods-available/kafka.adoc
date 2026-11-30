@@ -67,9 +67,9 @@ expansion, `%kafka.produce(...)`. Both send a record and pause the
 request until the broker acknowledges or the broker rejects it; the
 return code reflects the outcome:
 
-- `ok` on successful delivery.
-- `fail` on transient errors (network or broker timeout).
-- `reject` on permanent errors (record too large, unknown topic).
+  - `ok` on successful delivery.
+  - `fail` on transient errors (network or broker timeout).
+  - `reject` on permanent errors (record too large, unknown topic).
 
 === Module method
 

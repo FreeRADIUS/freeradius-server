@@ -15,11 +15,11 @@ and accounting sections.
 The `virtual` module defined here can also be used with dynamic
 expansions, under a few conditions:
 
-* The section is one of `group`, `redundant`, `load-balance`, or
+  * The section is one of `group`, `redundant`, `load-balance`, or
   `redundant-load-balance`
-* The section contains module names ONLY, and no sub-sections
-* All modules in the section are using the same driver, e.g. They are
-  all sql, or all ldap, etc.
+  * The section contains module names ONLY, and no sub-sections
+  * All modules in the section are using the same
+  driver, e.g. They are all sql, or all ldap, etc.
 
 When those conditions are satisfied, the server will automatically
 register a dynamic expansion, using the name of the `virtual` module.

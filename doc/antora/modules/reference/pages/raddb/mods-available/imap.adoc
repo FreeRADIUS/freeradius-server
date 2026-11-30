@@ -54,8 +54,7 @@ ca_path:: A directory containing multiple root CA certs named by their
 hash.
 
 See the OpenSSL documentation for more details:
--
-  https://www.openssl.org/docs/man1.1.0/man3/SSL_CTX_set_default_verify_paths.html
+- https://www.openssl.org/docs/man1.1.0/man3/SSL_CTX_set_default_verify_paths.html
 - https://www.openssl.org/docs/man1.1.1/man1/c_rehash.html
 
 This configuration option should only be used when the IMAP server

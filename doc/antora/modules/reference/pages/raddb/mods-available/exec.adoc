@@ -34,7 +34,7 @@ script is worse, by nearly all possible standards of measurement.
 This module also provides a dynamic expansion function. You can then
 run a script like this:
 
-Attribute-Name = %exec('/path/to/program', 'args', ...)
+  Attribute-Name = %exec('/path/to/program', 'args', ...)
 
 The output of `exec` is parsed and assigned to the attribute.
 
@@ -45,7 +45,7 @@ to a list. If the program fails, it will output nothing.
 Note that when the assignment is to a list, the `exec` call _must_ be
 inside of a double-quoted string.
 
-&request += "%exec(/path/to/program,args, ...)"
+  &request += "%exec(/path/to/program,args, ...)"
 
 The value of the attribute will be replaced with the output of the
 program which is executed.
@@ -144,7 +144,7 @@ double-quotes.
 
 That is to say:
 
-User-Name=BobUser => USER_NAME="BobUser"
+  User-Name=BobUser => USER_NAME="BobUser"
 
 Note that this escaping only applies to environmental variables
 created from the request list. For environmental variables inherited

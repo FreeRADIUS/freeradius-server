@@ -22,24 +22,24 @@ will take care of adding the "session identification" attributes.
 
 The process is as follows:
 
-- A CoA/Disconnect-Request is received by FreeRADIUS.
-- The radacct table is searched for active sessions that match each of
-  the provided identifier attributes: User-Name, Acct-Session-Id. The
-  search returns the owning NAS and Acct-Unique-Id for the matching
-  session/s.
-- We originate CoA/Disconenct-Requests containing the original
-  content, filtered as required, with session identification added, to
-  the corresponding NAS for each session.
+  - A CoA/Disconnect-Request is received by FreeRADIUS.
+  - The radacct table is searched for active sessions that match each of
+    the provided identifier attributes: User-Name, Acct-Session-Id. The
+    search returns the owning NAS and Acct-Unique-Id for the matching
+    session/s.
+  - We originate CoA/Disconenct-Requests containing the original content,
+    filtered as required, with session identification added, to the
+    corresponding NAS for each session.
 
 This simplifies scripting directly against a set of NAS devices since
 a script need only send a single CoA/Disconnect to FreeRADIUS which
 will then:
 
-- Lookup all active sessions belonging to a user, in the case that
-  only a User-Name attribute is provided in the request
-- Populate all necessary session identifiers
-- Handle routing of the request to the correct NAS, in the case of a
-  multi-NAS setup
+  - Lookup all active sessions belonging to a user, in the case that only a
+    User-Name attribute is provided in the request
+  - Populate all necessary session identifiers
+  - Handle routing of the request to the correct NAS, in the case of a
+    multi-NAS setup
 
 For example, to disconnect a specific session:
 

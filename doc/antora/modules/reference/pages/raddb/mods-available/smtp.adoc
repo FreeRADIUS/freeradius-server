@@ -131,14 +131,15 @@ of:
 
 `SCHEME://IP:PORT/`
 
-* `SCHEME` can be one of the SMTP protocols supported by Curl. i.e.
-  smtp, smtps. If no `SCHEME` is given, it defaults to `smtp`.
+  * `SCHEME` can be one of the SMTP protocols supported by Curl.
+   i.e. smtp, smtps.
+   If no `SCHEME` is given, it defaults to `smtp`.
 
-* `IP` is the IP address of the server.  It can be an IPv4 address,
+  * `IP` is the IP address of the server.  It can be an IPv4 address,
   IPv6 address, hostname, etc.
 
-* `PORT` is optional, and will normally be chosen to be correct for
-  the given `SCHEME`.
+  * `PORT` is optional, and will normally be chosen to be correct
+  for the given `SCHEME`.
 
 For more information, see the CURL documentation at:
 

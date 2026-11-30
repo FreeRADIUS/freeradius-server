@@ -59,11 +59,11 @@ timespec:: the `crontab` style time specification.
 
 The fields are:
 
-* minute (0-59)
-* hour (0-59)
-* day of month (1-31)
-* month of year (1-12)
-* day of week (0-6)
+  * minute (0-59)
+  * hour (0-59)
+  * day of month (1-31)
+  * month of year (1-12)
+  * day of week (0-6)
 
 The allowed values follow the specification given in `man 5 crontab`,
 or https://man7.org/linux/man-pages/man5/crontab.5.html

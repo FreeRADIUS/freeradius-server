@@ -105,7 +105,8 @@ areas:
 * xref:connect_nas.adoc[Connectivity-NAS]
 * xref:datastore.adoc[Datastores]
 
-Review the Optimisation pages to determine if your issue may be resolved by one of these solutions.
+Review the Optimisation pages to determine if your issue may be
+resolved by one of these solutions.
 * xref:optimization/monitoring/index.adoc[Monitoring]
 **** xref:optimization/monitoring/statistics.adoc[Server Statistics]
 *** xref:tuning/performance-testing.adoc[Performance Testing]

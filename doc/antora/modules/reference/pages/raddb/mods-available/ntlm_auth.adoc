@@ -6,11 +6,11 @@ The `ntlm_auth` module tests NTLM authentication with PAP.
 If you have problems with authentication failing, even when the
 password is good, it may be a bug in an old version of Samba:
 
-https://bugzilla.samba.org/show_bug.cgi?id=6563
+  https://bugzilla.samba.org/show_bug.cgi?id=6563
 
 Depending on the AD / Samba configuration, you may also need to add:
 
---allow-mschapv2
+  --allow-mschapv2
 
 to the list of command-line options.
 

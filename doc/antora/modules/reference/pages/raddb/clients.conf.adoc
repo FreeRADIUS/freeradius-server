@@ -33,14 +33,14 @@ preference to AAAA.
 ipv4addr:: Similar to `ipaddr`, but only allows v4 addresses. Looks up
 A record for domain names.
 
-* `*` is "any" address.
-* `127.0.0.1` is localhost.
+  * `*` is "any" address.
+  * `127.0.0.1` is localhost.
 
 ipv6addr:: Similar to `ipaddr` but only allows v6 addresses. Looks up
 AAAA record for domain names.
 
-* `::` is "any" address.
-* `::1` is localhost.
+  * `::` is "any" address.
+  * `::1` is localhost.
 
 NOTE: We *strongly* recommend using IP addresses instead of host
 names. Using host names means that the server will do DNS lookups when

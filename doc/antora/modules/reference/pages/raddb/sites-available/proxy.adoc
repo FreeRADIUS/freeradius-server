@@ -22,7 +22,7 @@ for an example of how to convert a v3 `home_server` and
 `home_server_pool` configuration to v4.
 
 See also the proxy upgrade documentation for more examples of
-upgrading from v3 to v4: xref:howto:upgrade/proxy.adoc[proxy]
+upgrading from v3 to v4: xref:upgrade:proxy.adoc[proxy]
 
 ----
 server proxy {

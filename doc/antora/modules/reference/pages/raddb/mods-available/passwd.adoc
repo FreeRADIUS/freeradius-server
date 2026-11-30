@@ -40,17 +40,16 @@ format::
 This parameters correlates record in the `passwd` file and RADIUS
 attributes.
 
-* Field marked as `*` is a key field. That is, the parameter with this
-  name from the request is used to search for the record from passwd
-  file.
+  * Field marked as `*` is a key field. That is, the parameter with
+this name from the request is used to search for the record from
+passwd file.
 
-* Attributes marked as `=` are added to the `reply.` list, instead of
-  default `control.` list.
+  * Attributes marked as `=` are added to the `reply.` list,
+instead of default `control.` list.
 
-* Attributes marked as `~` are added to the `request.` list.
+  * Attributes marked as `~` are added to the `request.` list.
 
-* Field marked as `,` may contain a comma separated list of
-  attributes.
+  * Field marked as `,` may contain a comma separated list of attributes.
 
 The format here uses the first field as the key. If the
 `link:https://freeradius.org/rfc/rfc2865.html#User-Name[User-Name]`

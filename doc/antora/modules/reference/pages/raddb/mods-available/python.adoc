@@ -3,9 +3,9 @@
 
 The `python` module processes attributes through a Python interpreter.
 
-* Please see the `src/modules/rlm_python/example.py` sample.
-* Please see https://www.python.org/doc/ for more information about
-  the Python language.
+  * Please see the `src/modules/rlm_python/example.py` sample.
+  * Please see https://www.python.org/doc/ for more information about the
+Python language.
 
 NOTE: Uncomment any `func_*` configuration items below which are
 included in your module. If the module is called for a section which
@@ -46,11 +46,11 @@ Module to load functions from.
 
 [NOTE]
 ====
-* You may set `mod_<section>` for any of the section to module
-  mappings below, if you want to reference a function in a different
-  module.
+  * You may set `mod_<section>` for any of the section to module
+mappings below, if you want to reference a function in a different
+module.
 
-* Uncomment `func_<section>` lines your module provides methods for.
+  * Uncomment `func_<section>` lines your module provides methods for.
 ====
 
 func_instantiate:: Called on module instantiation.

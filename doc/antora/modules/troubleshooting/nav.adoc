@@ -40,7 +40,6 @@
 ** xref:datastore.adoc[Datastores]
 ** xref:conditional_debug.adoc[Conditional Debugging]
 
-
 ** xref:vendors/index.adoc[Vendors]
 *** xref:vendors/alcatel-lucent.adoc[Alcatel-Lucent]
 *** xref:vendors/alvarion.adoc[Alvarion]

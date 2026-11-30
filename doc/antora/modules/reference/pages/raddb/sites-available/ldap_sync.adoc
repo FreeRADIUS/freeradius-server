@@ -137,8 +137,8 @@ Port to connect on, defaults to 389, will be ignored for LDAP URIs.
 #			port = 389
 
 ----
-Administrator account for persistent search. If using SASL + KRB5
-these should be commented out.
+Administrator account for persistent search. If using SASL +
+KRB5 these should be commented out.
 ----
 			identity = 'cn=admin,dc=example,dc=com'
 			password = mypass
@@ -323,7 +323,7 @@ bitwise AND and OR.
 A suitable filter, to only receive notifications regarding normal user
 accounts could be:
 
-(userAccountControl:1.2.840.113556.1.4.803:=512)
+  (userAccountControl:1.2.840.113556.1.4.803:=512)
 
 In addition, there is nothing returned by Active Directory to
 distinguish between an object being added or being modified. All LDAP

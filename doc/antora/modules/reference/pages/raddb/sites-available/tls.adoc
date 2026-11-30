@@ -242,7 +242,7 @@ The server will need write perms, and the directory should be secured
 from anyone else. You might want a script to remove old files from
 here periodically:
 
-find ${logdir}/tlscache -mtime +2 -exec rm -f {} \;
+  find ${logdir}/tlscache -mtime +2 -exec rm -f {} \;
 
 This feature REQUIRES "name" option be set above.
 

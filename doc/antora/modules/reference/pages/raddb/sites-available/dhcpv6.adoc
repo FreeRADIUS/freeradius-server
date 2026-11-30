@@ -157,11 +157,12 @@ src_ipaddr:: The source IP address used for unicast messages.
 If a `src_ipaddr` is not specified, then the server will try to choose
 one automatically:
 
-* If `ipaddr` is unicast, then the server will use that as
-  `src_ipaddr`, too.
+  * If `ipaddr` is unicast, then the server will use
+  that as `src_ipaddr`, too.
 
-* If `ipaddr` is multicast, then the server will look for the first
-  "link local" address on the `interface` defined above, and use that.
+  * If `ipaddr` is multicast, then the server will
+  look for the first "link local" address on the
+  `interface` defined above, and use that.
 
 In most cases, you should not need to specify `src_ipaddr`.
 

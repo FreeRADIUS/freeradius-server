@@ -3,9 +3,9 @@
 
 The `mruby` module processes attributes through a Ruby interpreter.
 
-* Please see the `mods-config/mruby/example.rb` sample.
-* Please see https://www.ruby-lang.org/en/documentation/ for more
-  information about the Ruby language.
+  * Please see the `mods-config/mruby/example.rb` sample.
+  * Please see https://www.ruby-lang.org/en/documentation/ for more
+information about the Ruby language.
 
 The Ruby method names called when the `mruby` module is called are
 automatically derived from the section in which they are called.

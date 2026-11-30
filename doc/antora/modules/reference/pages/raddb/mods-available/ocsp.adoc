@@ -63,12 +63,13 @@ can be disabled here.
 
 [WARNING]
 ====
-* For security reasons, disabling this option is not recommended as
-  nonce protects against replay attacks.
+  * For security reasons, disabling this option is not
+recommended as nonce protects against replay attacks.
 
-* Microsoft AD Certificate Services OCSP Responder does not enable
-  nonce by default. It is more secure to enable nonce on the responder
-  than to disable it in the query here.
+  * Microsoft AD Certificate Services OCSP
+Responder does not enable nonce by default. It is more
+secure to enable nonce on the responder than to
+disable it in the query here.
 
 See
 http://technet.microsoft.com/en-us/library/cc770413%28WS.10%29.aspx

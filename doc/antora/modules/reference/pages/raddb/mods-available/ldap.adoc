@@ -52,17 +52,16 @@ searches will start from.
 You can run the `ldapsearch` command line tool using the parameters
 from this module's configuration.
 
-ldapsearch -D ${identity} -w ${password} -h ${server} -b
-'CN=user,${base_dn}'
+  ldapsearch -D ${identity} -w ${password} -h ${server} -b 'CN=user,${base_dn}'
 
 That will give you the LDAP information for 'user'.
 
 Group membership can be queried by using the above "ldapsearch"
 string, and adding "memberof" qualifiers. For ActiveDirectory, use:
 
-``` ldapsearch ...
-'(&(objectClass=user)(sAMAccountName=user)(memberof=CN=group,${base_dn}))'
-```
+----
+ldapsearch ... '(&(objectClass=user)(sAMAccountName=user)(memberof=CN=group,${base_dn}))'
+----
 
 Where 'user' is the user as above, and 'group' is the group you are
 querying for.
@@ -111,10 +110,11 @@ Where:
 |===
 | Parameter  | Description
 | <fr attr>  | Is the attribute you wish to create,
-with any valid list and request qualifiers.
+               with any valid list and request qualifiers.
 | <op>       | Is any assignment operator (`=`, `:=`, `+=`, `-=`).
 | <value>    | Is the value to parse into the new attribute.
-If the value is wrapped in double quotes it will be xlat expanded.
+               If the value is wrapped in double quotes it
+               will be xlat expanded.
 |===
 
 dn_attribute:: LDAP attribute which matches an object's own
@@ -150,11 +150,12 @@ Where:
 |===
 | Parameter   | Description
 | <fr attr>   | Is the destination RADIUS attribute
-with any valid list and request qualifiers.
+                with any valid list and request qualifiers.
 | <op>        | Is any assignment attribute (=, :=, +=, -=).
 | <ldap attr> | Is the attribute associated with user or
-profile objects in the LDAP directory. If the attribute name is
-wrapped in double quotes it will be `xlat` expanded.
+                profile objects in the LDAP directory.
+                If the attribute name is wrapped in double quotes
+                it will be `xlat` expanded.
 |===
 
 Request and list qualifiers may be placed after the `update` section
@@ -182,15 +183,17 @@ grace, and verify user authorization.
 
 [NOTE]
 ====
-* The option `set_auth_type` was removed in `v3.x.x`.
-* Equivalent functionality can be achieved by adding the following
-  stanza to the `recv Access-Request {}` section of your virtual
-  server.
+  * The option `set_auth_type` was removed in `v3.x.x`.
+  * Equivalent functionality can be achieved by adding the following
+  stanza to the `recv Access-Request {}` section of your virtual server.
 
 e.g:
 
-[source, unlang] ---- ldap if ((ok || updated) && User-Password) {
-control.Auth-Type := ::ldap } ----
+[source, unlang]
+----
+ldap if ((ok || updated) && User-Password) { control.Auth-Type :=
+::ldap }
+----
 ====
 
 === User object Identification
@@ -251,17 +254,18 @@ sort_by:: Server side result sorting.
 
 A list of space delimited attributes to order the result set by.
 
-* If the filter matches multiple objects only the first result will be
-  processed.
+  * If the filter matches multiple objects only the first
+result will be processed.
 
-* If the attribute name is prefixed with a hyphen '-' the sorting
-  order will be reversed for that attribute.
+  * If the attribute name is prefixed with a hyphen '-' the
+sorting order will be reversed for that attribute.
 
-* If `sort_by` is set, and the server does not support sorting or the
-  attributes do not have an ORDERING rule, the search will fail.
+  * If `sort_by` is set, and the server does not support sorting
+or the attributes do not have an ORDERING rule, the search will
+fail.
 
-* If a search returns multiple user objects and `sort_by` is not set,
-  the search will fail.
+  * If a search returns multiple user objects and `sort_by` is not
+set, the search will fail.
 
 access_attribute:: If this is undefined, anyone is authorised.
 
@@ -271,22 +275,23 @@ not the user is authorised.
 access_positive:: Control whether the presence of `access_attribute`
 allows access, or denies access.
 
-* If `yes`, and the `access_attribute` is present, or `no` and the
-  `access_attribute` is absent then access will be allowed.
+  * If `yes`, and the `access_attribute` is present, or `no` and the
+`access_attribute` is absent then access will be allowed.
 
-* If `yes`, and the `access_attribute` is absent, or `no` and the
-  `access_attribute` is present, then access will not be allowed.
+  * If `yes`, and the `access_attribute` is absent, or `no` and the
+`access_attribute` is present, then access will not be allowed.
 
-* If the value of the retrieved `access_attribute` is `false`, it will
-  negate the result.
+  * If the value of the retrieved `access_attribute` is `false`, it will
+negate the result.
 
 e.g:
 
-access_positive = yes access_attribute = userAccessAllowed
+  access_positive = yes
+  access_attribute = userAccessAllowed
 
 With an LDAP object containing:
 
-userAccessAllowed: false
+  userAccessAllowed: false
 
 Will result in the user being locked out.
 
@@ -435,17 +440,20 @@ May be `seq`, `bulk` or `auto`.
 |===
 | Mode   | Description
 | seq    | One search per profile DN.  Profiles are applied in
-the order they appear: the default profile first, then profiles from
-the user's groups, then the profiles listed in the user object.  With
-a non-base `scope`, each search also retrieves the profile's children
-(nested profiles).
+           the order they appear: the default profile first,
+           then profiles from the user's groups, then the
+           profiles listed in the user object.  With a
+           non-base `scope`, each search also retrieves the
+           profile's children (nested profiles).
 | bulk   | A single search retrieves every profile, including
-the default.  Profiles are applied in the order the server returns
-them, so `sort_by` is required to make the order deterministic.
-Profiles are matched by their exact DN (see `dn_attribute`), so
-`scope` must be `base` and nested profiles are not retrieved.
+           the default.  Profiles are applied in the order the
+           server returns them, so `sort_by` is required to
+           make the order deterministic.  Profiles are matched
+           by their exact DN (see `dn_attribute`), so `scope`
+           must be `base` and nested profiles are not
+           retrieved.
 | auto   | `bulk` when `sort_by` is set and `scope` is `base`,
-otherwise `seq`.
+           otherwise `seq`.
 |===
 
 How `search_mode`, `scope` and `sort_by` interact:
@@ -485,11 +493,12 @@ A list of space delimited attributes to order the result set by,
 controlling the sequence that profiles are applied if the filter
 returns more than one object.
 
-* If the attribute name is prefixed with a hyphen '-' the sorting
-  order will be reversed for that attribute.
+  * If the attribute name is prefixed with a hyphen '-' the
+sorting order will be reversed for that attribute.
 
-* If `sort_by` is set, and the server does not support sorting or the
-  attributes do not have an ORDERING rule, the search will fail.
+  * If `sort_by` is set, and the server does not support sorting
+or the attributes do not have an ORDERING rule, the search will
+fail.
 
 check_attribute:: The LDAP attribute containing conditions which will
 be evaluated to determine whether a profile should be applied.
@@ -508,7 +517,7 @@ the `Acct-Session-ID` for CoA/DM.
 
 LDAP modification items are in the format:
 
-<ldap attr> <op> <value>
+  <ldap attr> <op> <value>
 
 Where:
 
@@ -517,7 +526,7 @@ Where:
 | Parameter   | Description
 | <ldap attr> | The LDAP attribute to add modify or delete.
 | <op>        | One of the assignment operators: (`:=`, `+=`, `-=`, `++`).
-NOTE: `=` is *not* supported.
+                NOTE: `=` is *not* supported.
 | <value>     | The value to add modify or delete.
 |===
 

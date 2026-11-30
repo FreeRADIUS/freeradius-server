@@ -92,12 +92,12 @@ cause undesired behaviour and failure to operate correctly.
 The initial output from running in
 xref:ROOT:debugging/radiusd_X.adoc[debugging mode] will tell you which
 configuration files are being used. See
-xref:upgrade:index.adoc[upgrade from v3 to v4] for more
-information. There _may_ be changes in the dictionary files which are
-required for a new version of the software. These files will not be
-installed over your current configuration, so you *must* verify and
-install any problem files by hand, for example using `diff(1)` to
-check for changes.
+xref:upgrade:index.adoc[upgrade from v3 to v4] for more information.
+There _may_ be changes in the dictionary files which are required for
+a new version of the software. These files will not be installed over
+your current configuration, so you *must* verify and install any
+problem files by hand, for example using `diff(1)` to check for
+changes.
 
 When installing from source, it is _extremely_ helpful to read the
 output of `./configure`, `make`, and `make install`. If a particular

@@ -31,18 +31,15 @@ module:
 
 In the "authenticate" section, the module will return
 
-* noop  if there are no DPSK attributes in the request
+  * noop	if there are no DPSK attributes in the request
 
-* fail  if there are DPSK attributes, but it is unable to get the
+  * fail	if there are DPSK attributes, but it is unable to get the
 
-* reject        if there are DPSK attributes, but they do not match
-  any
+  * reject 	if there are DPSK attributes, but they do not match any
 
-* ok            if there are DPSK attributes, and they match a known
-  PSK.
+  * ok		if there are DPSK attributes, and they match a known PSK.
 
-* updated       if there are DPSK attributes which match a PSK, and
-  the
+  * updated	if there are DPSK attributes which match a PSK, and the
 
 We STRONGLY RECOMMEND THAT NO ONE USE THIS MODULE.
 

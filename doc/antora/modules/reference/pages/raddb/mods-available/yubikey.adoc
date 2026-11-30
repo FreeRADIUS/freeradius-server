@@ -53,11 +53,13 @@ storage:
 |===
 | Attributes                                         | Description
 | `control.Vendor-Specific.Yubicon.Yubikey-Key`     | The AES key used to decrypt the OTP data.
-The `Yubikey-Public-Id` and/or User-Name attributes may be used to
-retrieve the key. The value is a `16-byte` binary blob.
+                                                       The `Yubikey-Public-Id` and/or User-Name
+                                                       attributes may be used to retrieve the key.
+                                                       The value is a `16-byte` binary blob.
 | `control.Vendor-Specific.Yubicon.Yubikey-Counter` | This is compared with the counter in the OTP
-data and used to prevent replay attacks. This attribute will also be
-available in the request list after successful decryption.
+                                                       data and used to prevent replay attacks.
+                                                       This attribute will also be available in
+                                                       the request list after successful decryption.
 |===
 
 NOTE: `Vendor-Specific.Yubicon.Yubikey-Counter` isn't strictly
@@ -70,7 +72,7 @@ These attributes are available after `authorization`:
 |===
 | Attributes                                           | Description
 | `request.Vendor-Specific.Yubicon.Yubikey-Public-ID` | The public portion of the OTP string.
-The value is a `id_len` modhex string.
+                                                         The value is a `id_len` modhex string.
 |===
 
 and additionally if 'split' is set:
@@ -87,17 +89,19 @@ These attributes are available after authentication (if successful):
 |===
 | Attributes                                            | Description
 | `request.Vendor-Specific.Yubicon.Yubikey-Private-ID` | The encrypted ID included in OTP data,
-should be verified for increased security. The value is a `6-byte`
-binary blob.
+                                                          should be verified for increased security.
+                                                          The value is a `6-byte` binary blob.
 | `request.Vendor-Specific.Yubicon.Yubikey-Counter`    | The last counter value (should be recorded).
-The value is a concatenation of the 16-bit session count & `8-bit` use
-count which form a `24-bit` monotonically strictly increasing integer
-(until the individual count ceilings are hit)
+                                                          The value is a concatenation of the 16-bit
+                                                          session count & `8-bit` use count which form a
+                                                          `24-bit` monotonically strictly increasing
+                                                          integer (until the individual count ceilings
+                                                          are hit)
 | `request.Vendor-Specific.Yubicon.Yubikey-Timestamp`  | Token's internal clock (mainly useful for debugging).
-The value is a 24-bit increasing `integer @ 8 Hz` with rollover which
-is randomly initialized each session.
+                                                          The value is a 24-bit increasing `integer @ 8 Hz`
+                                                          with rollover which is randomly initialized each session.
 | `request.Vendor-Specific.Yubicon.Yubikey-Random`     | Randomly generated value from the token.
-The value is a 16-bit integer.
+                                                          The value is a 16-bit integer.
 |===
 
 validate:: Validation mode - Tokens will be validated against a

@@ -1,3 +1,4 @@
+
 = Triggers
 
 Triggers are events in the server can cause a hook to be executed.
@@ -28,21 +29,21 @@ the default installation, so that step *must* be done manually.
 The global MIB directory can be found by running the following
 command:
 
- snmptranslate -Dinit_mib .1.3 2>&1 | grep MIBDIR | \
-   sed "s/' .*//;s/.* '//;s/.*://"
+    snmptranslate -Dinit_mib .1.3 2>&1 | grep MIBDIR | \
+        sed "s/' .*//;s/.* '//;s/.*://"
 
 Or maybe just:
 
- snmptranslate -Dinit_mib .1.3 2>&1 | grep MIBDIR
+    snmptranslate -Dinit_mib .1.3 2>&1 | grep MIBDIR
 
 If you have copied the MIBs to that directory, you can test the
 FreeRADIUS MIBs by running the following command:
 
- snmptranslate -m +FREERADIUS-NOTIFICATION-MIB -IR -On serverStart
+    snmptranslate -m +FREERADIUS-NOTIFICATION-MIB -IR -On serverStart
 
 It should print out:
 
- .1.3.6.1.4.1.11344.4.1.1
+    = 1.3.6.1.4.1.11344.4.1.1
 
 As always, run the server in debugging mode after enabling the traps.
 You will see the `snmptrap` command being run, and it will print out
@@ -118,11 +119,11 @@ subsection in the module configuration. Not all modules support a
 
 The following modules use trunk connections:
 
-- ldap
-- sql
-- redis
-- radius
-- tacacs
+  - ldap
+  - sql
+  - redis
+  - radius
+  - tacacs
 
 and these all support the following triggers relating to trunk
 connection state changes.
@@ -152,9 +153,10 @@ remote server
 
 active:: A connection has become active (able to service requests)
 
-*NOTE:* This trigger should not be configured for SQL since due to the
-limitation of one query per connection, every SQL query results in the
-connection switching from `active` to `full` and then back again.
+  *NOTE:* This trigger should not be configured for SQL since due
+to the limitation of one query per connection, every SQL query
+results in the connection switching from `active` to `full` and
+then back again.
 
 connection_closed:: A connection has been closed.
 
@@ -163,9 +165,9 @@ connection_full:: A connection has become full.
 A full connection is one which has reached the maximum number of
 requests per connection.
 
-*NOTE:* This trigger should not be configured for SQL as every query
-results in the connection becoming full, due to the limit of one query
-per connection.
+  *NOTE:* This trigger should not be configured for SQL as every
+query results in the connection becoming full, due to the limit
+of one query per connection.
 
 connection_inactive:: A connection has become inactive (unable to
 accept new requests)

@@ -37,18 +37,18 @@ to OpenSSL and it tells _us_ whether it's valid/supported or not.
 
 OpenSSL should support at least:
 
-* `md2`     (not recommended)
-* `md4`     (not recommended)
-* `md5`     (not recommended)
-* `sha1`    (widely used but deprecated)
-* `sha224`
-* `sha256`  (the default)
-* `sha384`
-* `sha512`
-* `sha3_224`
-* `sha3_256`
-* `sha3_384`
-* `sha3_512`
+  * `md2`     (not recommended)
+  * `md4`     (not recommended)
+  * `md5`     (not recommended)
+  * `sha1`    (widely used but deprecated)
+  * `sha224`
+  * `sha256`  (the default)
+  * `sha384`
+  * `sha512`
+  * `sha3_224`
+  * `sha3_256`
+  * `sha3_384`
+  * `sha3_512`
 
 == Configuration Settings
 
@@ -56,7 +56,7 @@ type::
 
 Available schemes are:
 
-* `rsa`
+  * `rsa`
 
 === RSA asymmetrically keyed ciphering
 
@@ -98,11 +98,11 @@ padding_type::
 
 The type of padding applied to the plaintext being one of:
 
-* `none` (no padding)
-* `pkcs`
-* `oaep`
-* `x931` (signing only)
-* `ssl` (v1/v2)
+  * `none` (no padding)
+  * `pkcs`
+  * `oaep`
+  * `x931` (signing only)
+  * `ssl` (v1/v2)
 
 NOTE: Defaults to *pkcs*.
 

@@ -3,9 +3,9 @@
 
 The `perl` module processes attributes through a Perl interpreter.
 
-* Please see the `mods-config/perl/example.pl` sample.
-* Please see http://www.perl.org/docs.html for more information about
-  the Perl language.
+  * Please see the `mods-config/perl/example.pl` sample.
+  * Please see http://www.perl.org/docs.html for more information about the
+Perl language.
 
 NOTE: As of FreeRADIUS v4, the Perl subroutine names called when the
 `perl` module is called are automatically derived from the section in

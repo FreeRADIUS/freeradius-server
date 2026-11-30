@@ -15,7 +15,7 @@ The database schemas and queries are located in subdirectories:
 Driver specific configuration options are located in `sql` prefix
 config files in:
 
-mods-config/sql/driver/<driver>
+  mods-config/sql/driver/<driver>
 
 Where `<driver>` is cassandra, db2, firebird, freetds, null, mysql
 oracle, postgresql, sqlite and unixodbc.
@@ -33,13 +33,13 @@ dialect:: The dialect of SQL you want to use.
 
 Allowed dialects are:
 
-* cassandra
-* firebird
-* mysql
-* mssql
-* oracle
-* postgresql
-* sqlite
+    * cassandra
+    * firebird
+    * mysql
+    * mssql
+    * oracle
+    * postgresql
+    * sqlite
 
 driver:: The sub-module to use to execute queries. It should usually
 match the `dialect` above.
@@ -149,11 +149,11 @@ to the SQL database.
 If the driver supports it, then queries are run asynchronously.
 Currently the list of drivers this applies to is:
 
-* mysql
-* postgresql
-* unixodbc
-* oracle
-* cassandra
+     * mysql
+     * postgresql
+     * unixodbc
+     * oracle
+     * cassandra
 
 Other drivers are synchronous and therefore queries will block packet
 processing, resulting in significantly worse system performance.

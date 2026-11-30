@@ -48,8 +48,8 @@ If the latter is omitted days will be assumed.
 
 In example:
 
-* `reset` = 10h (reset every 10 hours)
-* `reset` = 12  (reset every 12 days)
+  * `reset` = 10h (reset every 10 hours)
+  * `reset` = 12  (reset every 12 days)
 
 key:: Specifies the unique identifier for the counter records (usually
 `link:https://freeradius.org/rfc/rfc2865.html#User-Name[User-Name]`).
