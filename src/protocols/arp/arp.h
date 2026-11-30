@@ -74,6 +74,6 @@ typedef enum : uint16_t {
 	FR_ARP_DO_NOT_RESPOND = 256,
 } fr_arp_packet_code_t;
 
-#define FR_ARP_PACKET_CODE_VALID(_code) (((_code) > 0) && ((_code) < FR_ARP_CODE_MAX))
+#define FR_ARP_PACKET_CODE_VALID(_code) ((((_code) > 0) && ((_code) < FR_ARP_CODE_MAX)) || ((_code) == FR_ARP_DO_NOT_RESPOND))
 
 extern char const *fr_arp_packet_codes[FR_ARP_CODE_MAX];
