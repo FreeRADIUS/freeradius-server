@@ -29,6 +29,7 @@ RCSIDH(lib_bio_fd_h, "$Id$")
 #include <freeradius-devel/bio/base.h>
 #include <freeradius-devel/util/socket.h>
 #include <freeradius-devel/util/event.h>
+#include <freeradius-devel/util/trie.h>
 
 #include <freeradius-devel/server/cf_parse.h>
 
@@ -108,6 +109,10 @@ typedef struct {
 	uint16_t	src_port_end;	//!< limit source port ranges for client BIOs
 
 	char const	*interface;	//!< for binding to an interface
+
+	fr_ipaddr_t	*allow;		//!< allowed networks, from the "networks" subsection
+	fr_ipaddr_t	*deny;		//!< denied networks, from the "networks" subsection
+	fr_trie_t	*trie;		//!< network trie for filtering IPs.  NULL for no "networks" subsection.
 
 	uint32_t	backlog;	//!< for listen()
 

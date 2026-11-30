@@ -1307,6 +1307,11 @@ int fr_bio_fd_open(fr_bio_t *bio, fr_bio_fd_config_t const *cfg)
 	};
 
 	/*
+	 *	The trie is available only when the code in fd_config.c allows it.
+	 */
+	my->trie = cfg->trie;
+
+	/*
 	 *	The transport says what kind of thing to open.  Each one names what it opens in its own
 	 *	field, and has its own setup.
 	 */

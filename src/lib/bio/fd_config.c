@@ -27,6 +27,7 @@
 #include <freeradius-devel/util/perm.h>
 
 #include <freeradius-devel/bio/fd_priv.h>
+#include <freeradius-devel/bio/network.h>
 
 static fr_table_num_sorted_t mode_names[] = {
 	{ L("read-only"),		O_RDONLY       	},
@@ -76,7 +77,63 @@ static int send_recv_buf_parse(TALLOC_CTX *ctx, void *out, void *parent, CONF_IT
 	return 0;
 }
 
-/** Mapping table of transport names to the transport types/
+static const conf_parser_t networks_config[] = {
+	{ FR_CONF_OFFSET_TYPE_FLAGS("allow", FR_TYPE_COMBO_IP_PREFIX , CONF_FLAG_MULTI, fr_bio_fd_config_t, allow) },
+	{ FR_CONF_OFFSET_TYPE_FLAGS("deny", FR_TYPE_COMBO_IP_PREFIX , CONF_FLAG_MULTI, fr_bio_fd_config_t, deny) },
+
+	CONF_PARSER_TERMINATOR
+};
+
+/** Parse the "networks" subsection, and create the trie which filters packets and connections
+ *
+ *  The "networks" rule is the last rule of its transport subsection.  The socket "ipaddr" has already been
+ *  parsed, which means that we know the address family of the socket.
+ */
+static int networks_parse(TALLOC_CTX *ctx, UNUSED void *out, void *parent, CONF_ITEM *ci, UNUSED conf_parser_t const *rule)
+{
+	fr_bio_fd_config_t *fd_config = parent;
+
+	if (cf_section_parse(ctx, fd_config, cf_item_to_section(ci)) < 0) return -1;
+
+	if (!talloc_array_length(fd_config->allow)) {
+		cf_log_err(ci, "The 'networks' subsection MUST contain at least one 'allow' entry");
+		return -1;
+	}
+
+	fd_config->trie = fr_bio_network_trie_alloc(ctx, fd_config->src_ipaddr.af, fd_config->allow, fd_config->deny);
+	if (!fd_config->trie) {
+		cf_log_perr(ci, "Failed creating list of networks");
+		return -1;
+	}
+
+	return 0;
+}
+
+/*
+ *	CONF_FLAG_OK_MISSING stops the parser from creating an empty "networks" subsection when there is none.
+ *	That allows networks_parse() to be called only for a real "networks" subsection.
+ */
+#define NETWORKS_CONFIG { FR_CONF_POINTER("networks", 0, CONF_FLAG_SUBSECTION | CONF_FLAG_OK_MISSING, NULL), \
+			  .subcs = (void const *) networks_config, .func = networks_parse }
+
+/** Check if the socket has a `networks` section where it doesn't make sense.
+ *
+ *  Only unconnected UDP server sockets and TCP server listening sockets check the source of packets and
+ *  connections.  A client which makes outbound connections either makes connections to known destinations, or
+ *  (for UDP) checks that responses match the 4-tuple of requests.
+ */
+static int networks_forbidden(CONF_SECTION *subcs, char const *what)
+{
+	CONF_SECTION *networks;
+
+	networks = cf_section_find(subcs, "networks", NULL);
+	if (!networks) return 0;
+
+	cf_log_err(networks, "Invalid 'networks' subsection - it cannot be used with %s", what);
+	return -1;
+}
+
+/** Mapping table of transport names to the transport types
  */
 static fr_table_num_sorted_t transport_types[] = {
 	{ L("file"),		FR_BIO_FD_TRANSPORT_FILE	},
@@ -122,6 +179,25 @@ static int common_transport_parse(UNUSED TALLOC_CTX *ctx, void *out, void *paren
 	if (!subcs) {
 		cf_log_perr(ci, "Failed finding transport configuration section %s { ... }", name);
 		return -1;
+	}
+
+	/*
+	 *	Files and Unix sockets don't have source IP addresses.  Connected sockets specify src/dst
+	 *	IP/port, and don't need a "networks" blocj for filtering.
+	 */
+	switch (transport_type) {
+	case FR_BIO_FD_TRANSPORT_FILE:
+		if (networks_forbidden(subcs, "files") < 0) return -1;
+		break;
+
+	case FR_BIO_FD_TRANSPORT_UNIX:
+		if (networks_forbidden(subcs, "Unix sockets") < 0) return -1;
+		break;
+
+	default:
+		if ((fd_config->type == FR_BIO_FD_CONNECTED) &&
+		    (networks_forbidden(subcs, "connected sockets") < 0)) return -1;
+		break;
 	}
 
 	/*
@@ -314,6 +390,17 @@ static int client_transport_parse(TALLOC_CTX *ctx, void *out, void *parent, CONF
 	if (fd_config->type == FR_BIO_FD_UNCONNECTED) {
 		char const *name = cf_pair_value(cf_item_to_pair(ci));
 		CONF_SECTION *cs = cf_item_to_section(cf_parent(ci));
+		CONF_SECTION *subcs;
+
+		/*
+		 *	Unconnected client sockets do not check the source of packets, and have no "networks"
+		 *	parse rule.  Refuse a "networks" subsection rather than ignore it.
+		 *
+		 *	@todo - We might want to allow this in the future, so that packets are dropped before
+		 *	they get looked up in a client tree.
+		 */
+		subcs = cf_section_find(cs, name, NULL);
+		if (subcs && (networks_forbidden(subcs, "client sockets") < 0)) return -1;
 
 		if (strcmp(name, "udp") == 0) {
 			if (cf_section_rules_push(cs, client_udp_unconnected_config) < 0) {
@@ -382,6 +469,8 @@ static const conf_parser_t server_udp_sub_config[] = {
 	{ FR_CONF_OFFSET("exceed_mtu", fr_bio_fd_config_t, exceed_mtu), .dflt = "yes" },
 #endif
 
+	NETWORKS_CONFIG,	/* must be last, after "ipaddr" */
+
 	CONF_PARSER_TERMINATOR
 };
 
@@ -406,6 +495,8 @@ static const conf_parser_t server_tcp_sub_config[] = {
 	{ FR_CONF_OFFSET_IS_SET("send_buff", FR_TYPE_UINT32, 0, fr_bio_fd_config_t, send_buff), .func = send_recv_buf_parse },
 
 	{ FR_CONF_OFFSET("delay_tcp_writes", fr_bio_fd_config_t, tcp_delay) },
+
+	NETWORKS_CONFIG,	/* must be last, after "ipaddr" */
 
 	CONF_PARSER_TERMINATOR
 };

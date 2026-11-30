@@ -1819,6 +1819,7 @@ retry:
 
 	*cfg = *parent->info.cfg;
 	cfg->type = FR_BIO_FD_CONNECTED;
+	cfg->trie = NULL;
 	cfg->server = false;
 	cfg->reuse_port = true;
 	cfg->src_ipaddr = dst_ipaddr;

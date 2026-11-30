@@ -59,6 +59,9 @@ typedef struct fr_bio_fd_s {
 						///< Only fr_bio_fd_read_first_datagram() reads it.
 	size_t		first_datagram_len;	//!< Length of #first_datagram.
 
+	fr_trie_t const	*trie;			//!< allow / deny list for the source of packets and connections.
+						///< NULL for no filtering.
+
 	int		max_tries;		//!< how many times we retry on EINTR
 	size_t		offset;			//!< where #fr_bio_fd_packet_ctx_t is stored
 
