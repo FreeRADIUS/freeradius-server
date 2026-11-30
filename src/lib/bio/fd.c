@@ -353,7 +353,7 @@ static ssize_t fr_bio_fd_sendto(fr_bio_t *bio, void *packet_ctx, const void *buf
 
 
 #if defined(IP_PKTINFO) || defined(IP_RECVDSTADDR) || defined(IPV6_PKTINFO)
-static ssize_t fd_fd_recvfromto_common(fr_bio_fd_t *my, void *packet_ctx, void *buffer, size_t size)
+static ssize_t fr_bio_fd_recvfromto_common(fr_bio_fd_t *my, void *packet_ctx, void *buffer, size_t size)
 {
 	int tries = 0;
 	ssize_t rcode;
@@ -413,7 +413,7 @@ static ssize_t fr_bio_fd_recvfromto4(fr_bio_t *bio, void *packet_ctx, void *buff
 	fr_bio_fd_t *my = talloc_get_type_abort(bio, fr_bio_fd_t);
 	fr_bio_fd_packet_ctx_t *addr = fr_bio_fd_packet_ctx(my, packet_ctx);
 
-	rcode = fd_fd_recvfromto_common(my, packet_ctx, buffer, size);
+	rcode = fr_bio_fd_recvfromto_common(my, packet_ctx, buffer, size);
 	if (rcode <= 0) return rcode;
 
 DIAG_OFF(sign-compare)
@@ -582,7 +582,7 @@ static ssize_t fr_bio_fd_recvfromto6(fr_bio_t *bio, void *packet_ctx, void *buff
 	fr_bio_fd_t *my = talloc_get_type_abort(bio, fr_bio_fd_t);
 	fr_bio_fd_packet_ctx_t *addr = fr_bio_fd_packet_ctx(my, packet_ctx);
 
-	rcode = fd_fd_recvfromto_common(my, packet_ctx, buffer, size);
+	rcode = fr_bio_fd_recvfromto_common(my, packet_ctx, buffer, size);
 	if (rcode <= 0) return rcode;
 
 DIAG_OFF(sign-compare)
