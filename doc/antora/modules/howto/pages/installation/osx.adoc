@@ -48,7 +48,6 @@ to your current shell.
 
 === Get the source
 
-Get the FreeRADIUS source from one of these methods:
 include::partial$get_the_source.adoc[]
 
 === Build from source and install

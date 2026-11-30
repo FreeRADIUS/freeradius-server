@@ -42,7 +42,7 @@ converted to printable strings, and then back to it's real data type
 (`ipaddr` in the above example).  Removing the double quotes means
 that there is less work going on, which means higher performance.
 
-== Best Practise
+== Best Practice
 
 In v3, many people had a habit of just adding `"..."` around
 _everything_.  For example:

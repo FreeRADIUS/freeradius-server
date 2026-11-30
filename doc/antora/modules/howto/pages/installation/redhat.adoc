@@ -1,4 +1,4 @@
-= Redhat and Rocky
+= RedHat and Rocky
 
 There are minimal requirements to building on Redhat (RHEL), including
 Rocky or Alma versions.

@@ -24,12 +24,5 @@ Then restart the server in debugging mode, and run a simple test using
 the `testing` user. You should see an `Access-Accept` in the server
 output
 
-***
-
-*The following steps outline the best known method for configuring the
-server. Following them lets you create complex configurations with a
-minimum of effort. Failure to follow them leads to days of frustration
-and wasted effort.*
-
 // Copyright (C) 2026 Network RADIUS SAS.  Licenced under CC-by-NC 4.0.
 // This documentation was developed by Network RADIUS SAS.

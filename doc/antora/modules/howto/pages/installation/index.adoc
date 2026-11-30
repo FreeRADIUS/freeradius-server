@@ -1,14 +1,29 @@
 = Installation
 
+[WARNING]
+====
+*These instructions cover installing FreeRADIUS 4.x, which is still in
+heavy development. Other than exceptional circumstances, you should
+use https://freeradius.org/releases/[version 3].*
+
+FreeRADIUS 4 is actively used in many high profile client deployments
+who have
+https://www.inkbridgenetworks.com/support/freeradius-support[purchased
+a support contract] from InkBridge Networks.
+
+*We recommend to 99.9%+ of our customers to use the latest release
+https://freeradius.org/releases/[FreeRADIUS 3.2.x]* and the InkBridge
+Networks https://packages.inkbridgenetworks.com/[pre-built packages]
+====
+
 FreeRADIUS is available from many locations either as a fresh install
-or upgrade (minore version). Select one of the options below to begin
+or upgrade (minor version). Select one of the options below to begin
 installing your server:
 
 * xref:howto:installation/packages.adoc[Inbridge Networks packages]
 * xref:howto:installation/source.adoc[Source code]
 * Many Operating System distributions
 
-Get the FreeRADIUS source from one of the following locations:
 include::partial$get_the_source.adoc[]
 
 We recommend using the official
@@ -37,7 +52,8 @@ Once you have learnt how FreeRADIUS works, it is then highly
 recommended to move to the latest released stable version before
 moving into production.
 
-If you need to install it yourself, the [building from source] page
+If you need to install it yourself, the
+xref:howto:installation/source.adoc[building from source] page
 contains detailed instructions for a number of platforms.
 
 Otherwise, we assume that you can install the server via something
@@ -96,29 +112,12 @@ include::partial$initial_tests.adoc[]
 
 After a successful authentication, add a client, and verify that
 packets are successfully sent and received.
+
 include::partial$add_client.adoc[]
 
-***
-
-## Configure the server
+== Configure the server
 
 include::partial$config_server.adoc[]
-
-[WARNING]
-====
-*These instructions cover installing FreeRADIUS 4.x, which is still in
-heavy development. Other than exceptional circumstances, you should
-use https://freeradius.org/releases/[version 3].*
-
-FreeRADIUS 4 is actively used in many high profile client deployments
-who have
-https://www.inkbridgenetworks.com/support/freeradius-support[purchased
-a support contract] from InkBridge Networks.
-
-*We recommend to 99.9%+ of our customers to use the latest release
-https://freeradius.org/releases/[FreeRADIUS 3.2.x]* and the InkBridge
-Networks https://packages.inkbridgenetworks.com/[pre-built packages]
-====
 
 // Copyright (C) 2026 Network RADIUS SAS.  Licenced under CC-by-NC 4.0.
 // This documentation was developed by Network RADIUS SAS.

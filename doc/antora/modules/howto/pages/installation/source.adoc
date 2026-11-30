@@ -29,7 +29,7 @@ cd freeradius-server
 
 === From a release tarball
 
-Get the FreeRADIUS source from one of the following sites:
+Get the FreeRADIUS source code.
 include::partial$get_the_source.adoc[]
 
 The file will be named something like:

@@ -71,9 +71,7 @@ Installing from source can be daunting for first time users, but as
 long as you read the output of the building process, it  tell you what
 went wrong or what is missing.
 
-Your first step is to download the source files which can be found on
-one of the following sites:
-
+Your first step is to download the source files.
 include::partial$get_the_source.adoc[]
 
 === Upgrade GCC
