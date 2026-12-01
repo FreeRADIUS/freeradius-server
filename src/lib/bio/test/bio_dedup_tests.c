@@ -37,15 +37,52 @@ static uint8_t			request[4] = { 1, 2, 3, 4 };
 static uint8_t			reply[4] = { 5, 6, 7, 8 };
 static int			packet_ctx;		//!< the tests pass only the address of packet_ctx
 
-static bool dedup_receive(UNUSED fr_bio_t *bio, fr_bio_dedup_entry_t *dedup_ctx, UNUSED void *pctx)
+/*
+ *	The application's dedup tree.  The stub transport returns the same request on every read, so the
+ *	tests use a key in `uctx` instead of the packet contents.  Each request gets a new key, unless
+ *	`same_key` is set.  Because every request has the same key when `same_key` is set, each request
+ *	conflicts with the previous request.
+ */
+static fr_rb_tree_t		*dedup_tree;
+static uintptr_t		next_key;
+static bool			same_key;
+
+static fr_cmp_ret_t dedup_key_cmp(void const *one, void const *two)
 {
+	fr_bio_dedup_entry_t const *a = one, *b = two;
+
+	return CMP((uintptr_t) a->uctx, (uintptr_t) b->uctx);
+}
+
+/** Search the dedup tree for an entry with the same key.  Mark the old entry as conflicting, and insert
+ *  the new entry.  The application never removes entries from the dedup tree.  Only the dedup bio
+ *  removes entries from the dedup tree.
+ */
+static bool dedup_receive(fr_bio_t *bio, fr_bio_dedup_entry_t *dedup_ctx, UNUSED void *pctx)
+{
+	fr_bio_dedup_entry_t *old = NULL;
+
+	dedup_ctx->uctx = (void *) next_key;
+	if (!same_key) next_key++;
+
+	if (fr_rb_find((void **) &old, dedup_tree, dedup_ctx) < 0) return false;
+	if (old && (fr_bio_dedup_conflict(bio, old) < 0)) return false;
+
+	if (fr_rb_insert(dedup_tree, dedup_ctx) != 0) return false;
+
 	saved_item = dedup_ctx;
 	return true;
 }
 
-static void dedup_release(UNUSED fr_bio_t *bio, UNUSED fr_bio_dedup_entry_t *dedup_ctx,
+static void dedup_release(UNUSED fr_bio_t *bio, fr_bio_dedup_entry_t *dedup_ctx,
 			  fr_bio_dedup_release_reason_t reason)
 {
+	/*
+	 *	The dedup bio removes the entry from the dedup tree before calling the release callback.
+	 */
+	TEST_MSG("released entry is still in the dedup tree");
+	TEST_CHECK(!fr_rb_node_inline_in_tree(&dedup_ctx->dedup));
+
 	switch (reason) {
 	case FR_BIO_DEDUP_EXPIRED:
 		expired_count++;
@@ -137,6 +174,21 @@ static fr_bio_t *test_dedup_alloc_max(TALLOC_CTX *ctx, fr_bio_dedup_config_t *cf
 
 	cfg->lifetime = fr_time_delta_from_sec(1);
 
+	/*
+	 *	Allocate the dedup tree before the dedup bio.  Because talloc frees the newest child first,
+	 *	the dedup bio is freed before the dedup tree.  fr_bio_dedup_shutdown() can then still remove
+	 *	entries from the dedup tree.
+	 *
+	 *	The tree checks that each entry is a talloc chunk of type fr_bio_dedup_entry_t.
+	 */
+	next_key = 1;
+	same_key = false;
+
+	dedup_tree = fr_rb_inline_talloc_alloc(ctx, fr_bio_dedup_entry_t, dedup, dedup_key_cmp, NULL);
+	if (!dedup_tree) return NULL;
+
+	cfg->dedup = dedup_tree;
+
 	stub = stub_alloc(ctx);
 	if (!stub) return NULL;
 
@@ -197,7 +249,7 @@ static void test_run_timers(fr_bio_dedup_config_t *cfg)
 static void test_respond_expires(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup;
 	uint8_t			buffer[64];
 
@@ -224,7 +276,7 @@ done:
 static void test_write_expires(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup;
 	uint8_t			buffer[64];
 
@@ -255,7 +307,7 @@ done:
 static void test_entries_are_reused(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup;
 	uint8_t			buffer[64];
 	int			i;
@@ -287,7 +339,7 @@ done:
 static void test_equal_expiry(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup;
 	fr_bio_dedup_entry_t	*first, *second;
 	fr_time_t		expires;
@@ -347,7 +399,7 @@ static bool test_pending_reply(fr_bio_t *dedup, fr_bio_t *stub, uint8_t *buffer,
 static void test_resume_sends_pending(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup, *stub;
 	uint8_t			buffer[64];
 
@@ -378,7 +430,7 @@ done:
 static void test_resume_still_blocked(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup, *stub;
 	uint8_t			buffer[64];
 
@@ -406,7 +458,7 @@ done:
 static void test_resume_partial(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup, *stub;
 	uint8_t			buffer[64];
 
@@ -447,7 +499,7 @@ static bool test_partial_reply(fr_bio_t *dedup, fr_bio_t *stub, uint8_t *buffer,
 static void test_no_reply_expires(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup;
 	uint8_t			buffer[64];
 
@@ -481,7 +533,7 @@ done:
 static void test_no_reply_write(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup;
 	uint8_t			buffer[64];
 
@@ -512,7 +564,7 @@ done:
 static void test_conflict_active(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup;
 	uint8_t			buffer[64];
 
@@ -545,7 +597,7 @@ done:
 static void test_conflict_active_write(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup;
 	uint8_t			buffer[64];
 
@@ -572,7 +624,7 @@ done:
 static void test_conflict_and_no_reply(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup;
 	uint8_t			buffer[64];
 
@@ -611,7 +663,7 @@ done:
 static void test_conflict_finished(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup;
 	uint8_t			buffer[64];
 
@@ -647,7 +699,7 @@ done:
 static void test_conflict_pending(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup, *stub;
 	uint8_t			buffer[64];
 
@@ -677,7 +729,7 @@ done:
 static void test_conflict_partial(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup, *stub;
 	fr_bio_dedup_entry_t	*item;
 	uint8_t			buffer[64];
@@ -718,7 +770,7 @@ done:
 static void test_partial_lifetime_from_write(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup, *stub;
 	uint8_t			buffer[64];
 
@@ -753,7 +805,7 @@ done:
 static void test_duplicate_reply(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup;
 	uint8_t			buffer[64];
 
@@ -782,7 +834,7 @@ done:
 static void test_duplicate_keeps_extended(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup;
 	fr_time_t		when;
 	uint8_t			buffer[64];
@@ -820,7 +872,7 @@ done:
 static void test_write_untracked(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup;
 
 	dedup = test_dedup_alloc(ctx, &cfg);
@@ -844,7 +896,7 @@ done:
 static void test_pending_expires(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup, *stub;
 	uint8_t			buffer[64];
 
@@ -873,7 +925,7 @@ done:
 static void test_pending_duplicate_expires(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup, *stub;
 	uint8_t			buffer[64];
 
@@ -910,7 +962,7 @@ done:
 static void test_pending_extend(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup, *stub;
 	fr_time_t		when;
 	uint8_t			buffer[64];
@@ -946,7 +998,7 @@ done:
 static void test_pending_entries_reused(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup, *stub;
 	uint8_t			buffer[64];
 
@@ -980,7 +1032,7 @@ done:
 static void test_pending_keeps_extended(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup, *stub;
 	fr_time_t		when;
 	uint8_t			buffer[64];
@@ -1030,7 +1082,7 @@ done:
 static void test_pending_shutdown(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup, *stub;
 	uint8_t			buffer[64];
 
@@ -1055,7 +1107,7 @@ done:
 static void test_partial_shutdown(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup, *stub;
 	uint8_t			buffer[64];
 
@@ -1081,7 +1133,7 @@ done:
 static void test_cancelled_partial_shutdown(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup, *stub;
 	uint8_t			buffer[64];
 
@@ -1111,7 +1163,7 @@ done:
 static void test_entries_on_demand(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup;
 	fr_bio_dedup_entry_t	*first;
 	uint8_t			buffer[64];
@@ -1144,13 +1196,14 @@ done:
 	talloc_free(ctx);
 }
 
-/** The free list holds at most 1024 entries.  The dedup bio frees each released entry after that.
+/** With max_entries set to zero, the free list holds at most 1024 entries.  The dedup bio frees each
+ *  released entry after that.
  */
 #define TEST_NUM_ENTRIES (1100)
 static void test_free_list_max(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg;
+	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup;
 	uint8_t			buffer[64];
 	int			i;
@@ -1178,6 +1231,123 @@ static void test_free_list_max(void)
 	}
 	TEST_CHECK_RET(i, TEST_NUM_ENTRIES);
 	TEST_CHECK_RET(test_count_entries(dedup), TEST_NUM_ENTRIES);
+
+done:
+	talloc_free(ctx);
+}
+
+/** The free list holds at most max_entries entries.
+ */
+static void test_free_list_configured(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = { .max_entries = 3 };
+	fr_bio_t		*dedup;
+	uint8_t			buffer[64];
+	int			i;
+
+	dedup = test_dedup_alloc_max(ctx, &cfg, 10);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	TEST_CASE("each request which is in use has its own entry");
+	for (i = 0; i < 10; i++) {
+		if (!test_read_request(dedup, buffer, sizeof(buffer))) break;
+		if (fr_bio_dedup_respond(dedup, saved_item) != (ssize_t) sizeof(reply)) break;
+	}
+	TEST_CHECK_RET(i, 10);
+	TEST_CHECK_RET(test_count_entries(dedup), 10);
+
+	TEST_CASE("when all of the entries expire, the free list keeps max_entries entries");
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(expired_count, 10);
+	TEST_CHECK_RET(test_count_entries(dedup), 3);
+
+done:
+	talloc_free(ctx);
+}
+
+/** The dedup bio removes entries from the application's dedup tree.
+ *
+ *  Two requests have the same key.  The receive callback calls fr_bio_dedup_conflict() on the older
+ *  entry.  fr_bio_dedup_conflict() removes the older entry from the dedup tree, so that the receive
+ *  callback can insert the newer entry.  When the older request finishes, the dedup bio releases the
+ *  older entry, and the newer entry stays in the dedup tree.  The newer entry leaves the dedup tree when
+ *  the newer entry expires.
+ */
+static void test_conflict_tree(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = {};
+	fr_bio_t		*dedup;
+	fr_bio_dedup_entry_t	*older, *newer, *found = NULL;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	same_key = true;
+
+	TEST_CASE("the older request is in the dedup tree");
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	older = saved_item;
+	if (!older) goto done;
+	TEST_CHECK_RET((int) fr_rb_num_elements(dedup_tree), 1);
+
+	TEST_CASE("a newer request with the same key replaces the older entry in the dedup tree");
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	newer = saved_item;
+	if (!newer || (newer == older)) goto done;
+	TEST_CHECK(!fr_rb_node_inline_in_tree(&older->dedup));
+	TEST_CHECK(fr_rb_node_inline_in_tree(&newer->dedup));
+	TEST_CHECK_RET((int) fr_rb_num_elements(dedup_tree), 1);
+	TEST_CHECK_RET(cancelled_count, 0);
+
+	TEST_CASE("the older request finishes, and the dedup bio releases the older entry without writing");
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, older), 0);
+	TEST_CHECK_RET(cancelled_count, 1);
+	TEST_CHECK_RET((int) stub_bytes, 0);
+
+	TEST_CASE("the newer entry is still in the dedup tree");
+	TEST_CHECK_RET((int) fr_rb_num_elements(dedup_tree), 1);
+	TEST_CHECK_RET(fr_rb_find((void **) &found, dedup_tree, newer), 0);
+	TEST_CHECK(found == newer);
+
+	TEST_CASE("the newer entry leaves the dedup tree when the newer entry expires");
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, newer), (int) sizeof(reply));
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(expired_count, 1);
+	TEST_CHECK_RET((int) fr_rb_num_elements(dedup_tree), 0);
+
+done:
+	talloc_free(ctx);
+}
+
+/** Freeing the dedup bio removes every entry from the application's dedup tree.
+ */
+static void test_shutdown_tree(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = {};
+	fr_bio_t		*dedup;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	TEST_CASE("one replied entry and one active entry are in the dedup tree");
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	if (!saved_item) goto done;
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, saved_item), (int) sizeof(reply));
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	TEST_CHECK_RET((int) fr_rb_num_elements(dedup_tree), 2);
+
+	TEST_CASE("freeing the dedup bio empties the dedup tree");
+	talloc_free(dedup);
+	TEST_CHECK_RET(cancelled_count, 2);
+	TEST_CHECK_RET((int) fr_rb_num_elements(dedup_tree), 0);
 
 done:
 	talloc_free(ctx);
@@ -1213,5 +1383,8 @@ TEST_LIST = {
 	{ "cancelled_partial_shutdown",	test_cancelled_partial_shutdown },
 	{ "entries_on_demand",		test_entries_on_demand },
 	{ "free_list_max",		test_free_list_max },
+	{ "free_list_configured",	test_free_list_configured },
+	{ "conflict_tree",		test_conflict_tree },
+	{ "shutdown_tree",		test_shutdown_tree },
 	TEST_TERMINATOR
 };

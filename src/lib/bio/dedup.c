@@ -21,14 +21,18 @@
  *
  * The dedup BIO receives packets from the network, and allows for deduplication of requests, so that
  * duplicate requests are only processed once.  In addition, if a reply is available, a duplicate request will
- * result in a duplicate reply.  The actual deduplication tree / table has to be maintained by the calling
- * application, as packet comparisons for deduplication is very protocol-specific.  The purpose of the dedup
- * BIO is to abstract all of the common support functions around this limitation.
+ * result in a duplicate reply.
  *
- * When packets are read() from the next bio, the #fr_bio_dedup_receive_t callback is run.  It tells the BIO
- * whether or not the packet should be received, and whether or not the packet should be returned to the
- * caller.  The receive callback is also passed a #fr_bio_dedup_entry_t pointer, where the packet_ctx, packet,
- * and size are already filled out.  This entry is used to correlate requests and replies.
+ * The application creates the dedup tree, and sets the compare function.  The compare function has to take
+ * two #fr_bio_dedup_entry_t, and then checks `packet_ctx`.  Each protocol has its own requirements for dedup
+ * :( The application searches the dedup tree, and inserts new entries in the #fr_bio_dedup_receive_t
+ * callback.  Only the dedup bio removes entries from the dedup tree, or when the application calls
+ * fr_bio_dedup_conflict().
+ *
+ * When packets are read() from the next bio, the #fr_bio_dedup_receive_t callback is run.  That callback
+ * tells the dedup BIO whether or not the packet should be received, and whether or not the packet should be
+ * returned to the caller.  The receive callback is also passed a #fr_bio_dedup_entry_t pointer, where the
+ * packet_ctx, packet, and size are already filled out.  This entry is used to correlate requests and replies.
  *
  * When packets are write() to the network, the #fr_bio_dedup_get_item_t callback is called to get the
  * previously cached #fr_bio_dedup_entry_t pointer.  This is because there is no generic way to get an
@@ -83,12 +87,6 @@ typedef struct fr_bio_dedup_list_s	fr_bio_dedup_list_t;
 typedef struct fr_bio_dedup_s	fr_bio_dedup_t;
 
 /*
- *	The maximum number of entries in the free list.  When the free list is full, the dedup bio frees
- *	a released entry, instead of putting the entry into the free list.
- */
-#define FR_BIO_DEDUP_FREE_MAX	(1024)
-
-/*
  *	There is substantial similarity between this code and the
  *	"retry" bio.  Any fixes which are done here should be checked
  *	there, and vice versa.
@@ -122,7 +120,7 @@ struct fr_bio_dedup_entry_s {
 	uint8_t		*reply;			//!< reply cached by the application
 	size_t		reply_size;		//!< size of the cached reply
 
-	fr_rb_node_t	dedup;			//!< user managed dedup node
+	fr_rb_node_t	dedup;			//!< node in #fr_bio_dedup_config_t.dedup
 
 	union {
 		struct {
@@ -150,6 +148,8 @@ struct fr_bio_dedup_s {
 	FR_BIO_COMMON;
 
 	fr_event_list_t		*el;
+
+	fr_rb_tree_t		*dedup;		//!< the application's dedup tree, from #fr_bio_dedup_config_t
 
 	fr_rb_tree_t		rb;		//!< expire list
 
@@ -183,7 +183,7 @@ struct fr_bio_dedup_s {
 
 	FR_DLIST_HEAD(fr_bio_dedup_list) active; //!< received but not yet replied
 	FR_DLIST_HEAD(fr_bio_dedup_pending_list) pending; //!< trying to write when the socket is blocked.
-	FR_DLIST_HEAD(fr_bio_dedup_list) free;	//!< free list, at most #FR_BIO_DEDUP_FREE_MAX entries
+	FR_DLIST_HEAD(fr_bio_dedup_list) free;	//!< free list, at most #fr_bio_dedup_config_t.max_entries entries
 
 	size_t			max_saved;	//!< maximum number of entries in use
 	size_t			num_used;	//!< number of entries in use, i.e. not in the free list
@@ -519,6 +519,12 @@ static int fr_bio_dedup_timer_reset(fr_bio_dedup_t *my)
  */
 static void fr_bio_dedup_release(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *item, fr_bio_dedup_release_reason_t reason)
 {
+	/*
+	 *	Remove the entry from the application's dedup tree by node, and not by key.  After
+	 *	fr_bio_dedup_conflict(), a newer entry with the same key may be in the dedup tree.
+	 */
+	(void) fr_rb_remove_by_inline_node(my->dedup, &item->dedup);
+
 	my->release((fr_bio_t *) my, item, reason);
 
 	switch (item->state) {
@@ -597,7 +603,7 @@ static void fr_bio_dedup_entry_free(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *it
 	fr_assert(my->num_used > 0);
 	my->num_used--;
 
-	if (fr_bio_dedup_list_num_elements(&my->free) >= FR_BIO_DEDUP_FREE_MAX) {
+	if (fr_bio_dedup_list_num_elements(&my->free) >= my->config.max_entries) {
 		talloc_free(item);
 		return;
 	}
@@ -1156,19 +1162,16 @@ static ssize_t fr_bio_dedup_read(fr_bio_t *bio, void *packet_ctx, void *buffer, 
 	};
 
 	/*
-	 *	See if we want to receive this packet.  If this isn't
-	 *	something we need to receive, then we just discard it.
+	 *	See if we want to receive this packet.  If this isn't something we need to receive, then we
+	 *	just discard it.
 	 *
-	 *	The "receive" function is responsible for looking in a local dedup tree to see if there's a
-	 *	cached reply.  It's also responsible for calling the fr_bio_dedup_respond() function to send
-	 *	a duplicate reply, and then return "don't receive" this packet.
+	 *	The "receive" function updates `packet_ctx`, and searches the dedup tree for a previous
+	 *	request.  For a new request, the "receive" function inserts the entry into the dedup tree.
+	 *	For a duplicate request, the "receive" function needs to call fr_bio_dedup_respond() to send a
+	 *	duplicate reply, and then returns `false`, so that the dedup bio stops processing the packet.
 	 *
 	 *	The application can also call fr_bio_dedup_entry_extend() in order to extend the lifetime of a
 	 *	packet which has a cached response.
-	 *
-	 *	If there's an active packet, then the receive() function should do whatever it needs to do in
-	 *	order to update the application for a duplicate packet.  And then return "don't receive" for
-	 *	this packet.
 	 *
 	 *	If we're NOT going to process this packet, then the entry goes back into the free list, or is
 	 *	freed if the free list is full.
@@ -1177,6 +1180,7 @@ static ssize_t fr_bio_dedup_read(fr_bio_t *bio, void *packet_ctx, void *buffer, 
 	 *	that for sanity, we don't re-use the previous #fr_bio_dedup_entry_t.
 	 */
 	if (!my->receive(bio, item, packet_ctx)) {
+		fr_assert(!fr_rb_node_inline_in_tree(&item->dedup));
 		fr_bio_dedup_entry_free(my, item);
 		return 0;
 	}
@@ -1353,9 +1357,9 @@ int fr_bio_dedup_no_reply(UNUSED fr_bio_t *bio, fr_bio_dedup_entry_t *item)
  *    started writing the reply.  The entry is marked #FR_BIO_DEDUP_STATE_CANCELLED, and goes back to the
  *    free list once the write finishes.
  *
- *  Any other state is an application error.  In particular, a cancelled entry has already been released,
- *  so the release callback has already removed the entry from the application's dedup tree, and the
- *  application can't find the entry to call this function.
+ *  Any other state is an application error.  Because the dedup bio has already removed a cancelled,
+ *  cleanup, or free entry from the dedup tree, the application cannot find the entry to pass to this
+ *  function.
  *
  *  @param bio		the binary IO handler
  *  @param item		the older entry, which conflicts with the request passed to #fr_bio_dedup_receive_t
@@ -1368,9 +1372,11 @@ int fr_bio_dedup_conflict(fr_bio_t *bio, fr_bio_dedup_entry_t *item)
 	fr_bio_dedup_t *my = talloc_get_type_abort(bio, fr_bio_dedup_t);
 
 	/*
-	 *	The application should remove the node from it's dedup tree before calling us.
+	 *	Remove the older entry from the dedup tree, so that the application can insert the newer
+	 *	entry, which has the same key.  An entry marked #FR_BIO_DEDUP_STATE_CLEANUP stays in the
+	 *	active list, but is no longer in the dedup tree.
 	 */
-	fr_assert(!fr_rb_node_inline_in_tree(&item->dedup));
+	(void) fr_rb_remove_by_inline_node(my->dedup, &item->dedup);
 
 	switch (item->state) {
 	case FR_BIO_DEDUP_STATE_NO_REPLY:
@@ -1428,12 +1434,14 @@ static int fr_bio_dedup_shutdown(fr_bio_t *bio)
 		if (item->state == FR_BIO_DEDUP_STATE_PENDING) {
 			(void) fr_bio_dedup_pending_list_remove(&my->pending, item);
 		}
+		(void) fr_rb_remove_by_inline_node(my->dedup, &item->dedup);
 		my->release((fr_bio_t *) my, item, FR_BIO_DEDUP_CANCELLED);
 	}
 
 	fr_assert(fr_bio_dedup_pending_list_num_elements(&my->pending) == 0);
 
 	while ((item = fr_bio_dedup_list_pop_head(&my->active)) != NULL) {
+		(void) fr_rb_remove_by_inline_node(my->dedup, &item->dedup);
 		my->release((fr_bio_t *) my, item, FR_BIO_DEDUP_CANCELLED);
 	}
 
@@ -1444,6 +1452,7 @@ static int fr_bio_dedup_shutdown(fr_bio_t *bio)
 	 */
 	if (my->partial) {
 		if (my->partial->state == FR_BIO_DEDUP_STATE_PARTIAL) {
+			(void) fr_rb_remove_by_inline_node(my->dedup, &my->partial->dedup);
 			my->release((fr_bio_t *) my, my->partial, FR_BIO_DEDUP_CANCELLED);
 		}
 		my->partial = NULL;
@@ -1470,6 +1479,8 @@ fr_bio_t *fr_bio_dedup_alloc(TALLOC_CTX *ctx, size_t max_saved,
 	fr_bio_dedup_t *my;
 
 	fr_assert(cfg->el);
+	fr_assert(cfg->dedup);
+	if (!cfg->dedup) return NULL;
 
 	/*
 	 *	Limit to reasonable values.
@@ -1497,7 +1508,11 @@ fr_bio_t *fr_bio_dedup_alloc(TALLOC_CTX *ctx, size_t max_saved,
 	my->get_item = get_item;
 
 	my->el = cfg->el;
+	my->dedup = cfg->dedup;
 	my->config = *cfg;
+
+	if (!my->config.max_entries) my->config.max_entries = 1024;
+	if (my->config.max_entries > (1 << 18)) my->config.max_entries = (1 << 18);
 
 	my->bio.write = fr_bio_dedup_write;
 	my->bio.read = fr_bio_dedup_read;

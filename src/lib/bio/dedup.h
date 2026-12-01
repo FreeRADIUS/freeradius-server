@@ -23,9 +23,10 @@
  * Read packets from a dedup bio.  Once a packet is read, it is checked
  * against a dedup tree.  Duplicate packets are suppressed.
  *
- * The caller has to manage the actual dedup tree and comparisons.
- * Each protocol has its own requirements for dedup, and it is too
- * awkward to make a generic method which works everywhere.
+ * The application creates the dedup tree, and sets the compare function.  The compare function has to take
+ * two #fr_bio_dedup_entry_t, and then checks `packet_ctx`.  Each protocol has its own requirements for dedup.
+ * The application searches the dedup tree, and inserts new entries in the #fr_bio_dedup_receive_t callback.
+ * Only the dedup bio removes entries from the dedup tree.
  *
  * @copyright 2024 Network RADIUS SAS (legal@networkradius.com)
  */
@@ -38,6 +39,13 @@ typedef struct {
 	fr_event_list_t		*el;		//!< event list
 
 	fr_time_delta_t		lifetime;	//!< default lifetime of dedup entry
+
+	fr_rb_tree_t		*dedup;		//!< application-supplied dedup tree, using the inline
+						///< #fr_bio_dedup_entry_t.dedup node.  It MUST be set, and
+						///< must outlive the bio.
+
+	uint32_t		max_entries;	//!< maximum number of entries in the free list.  Zero means
+						///< 1024, and values over (1 << 18) are set to (1 << 18).
 } fr_bio_dedup_config_t;
 
 typedef struct fr_bio_dedup_entry_s fr_bio_dedup_entry_t;
@@ -52,7 +60,7 @@ struct  fr_bio_dedup_entry_s {
 	uint8_t		*reply;			//!< reply cached by the application
 	size_t		reply_size;		//!< size of the cached reply
 
-	fr_rb_node_t	dedup;			//!< user managed dedup node
+	fr_rb_node_t	dedup;			//!< node in #fr_bio_dedup_config_t.dedup
 };
 #endif
 
@@ -81,8 +89,11 @@ typedef bool (*fr_bio_dedup_receive_t)(fr_bio_t *bio, fr_bio_dedup_entry_t *dedu
 
 /** Callback on release the packet (timeout, or cancelled by the application)
  *
- *  The callback function should clean up any resources associated with the packet.  The resources MUST NOT be
- *  released until the data is either "released" or "cancelled".
+ *  The dedup bio has already removed the entry from the dedup tree.  The callback must not remove the
+ *  entry from the dedup tree.
+ *
+ *  The callback function should clean up any additonal resources associated with the packet.  The resources
+ *  MUST NOT be released until the data is either "released" or "cancelled".
  *
  *  The packet will be cancelled after this call returns.  The cancellation callback will NOT be run.
  *
