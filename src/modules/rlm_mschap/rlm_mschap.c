@@ -501,16 +501,19 @@ static xlat_action_t mschap_xlat(TALLOC_CTX *ctx, fr_dcursor_t *out,
 		tainted = response->vp_tainted;
 
 		/*
+		 *	Responses are 50 octets.  Check the length before reading the second octet.
+		 */
+		if (response->vp_length < 50) {
+			REDEBUG("Vendor-Specific.Microsoft.CHAP-Response has the wrong format");
+			return XLAT_ACTION_FAIL;
+		}
+
+		/*
 		 *	For MS-CHAPv1, the NT-Response exists only
 		 *	if the second octet says so.
 		 */
 		if ((response->da == tmpl_attr_tail_da(env_data->chap_response)) && ((response->vp_octets[1] & 0x01) == 0)) {
 			REDEBUG("No NT-Response in MS-CHAP-Response");
-			return XLAT_ACTION_FAIL;
-		}
-
-		if (response->vp_length < 50) {
-			REDEBUG("Vendor-Specific.Microsoft.CHAP-Response has the wrong format");
 			return XLAT_ACTION_FAIL;
 		}
 
