@@ -1,0 +1,21 @@
+#
+#  PRE: foreach
+#
+#  A "foreach" which is the last statement in its section, and whose
+#  body returns an rcode, still loops over every value.
+#
+Filter-Id := { "1", "2", "3" }
+NAS-Port := 0
+
+group {
+	foreach thing (Filter-Id) {
+		NAS-Port += 1
+		ok
+	}
+}
+
+if (NAS-Port != 3) {
+	test_fail
+}
+
+success

@@ -866,6 +866,12 @@ unlang_frame_action_t result_calculate(request_t *request, unlang_stack_frame_t 
 			mod_action_name[result->priority]);
 
 		*frame_result = UNLANG_RESULT_RCODE(result->rcode);
+
+		/*
+		 *	A "foreach" loop stops when its body returns.
+		 */
+		if (is_break_point(frame)) repeatable_clear(frame);
+
 		return UNLANG_FRAME_ACTION_POP;
 
 	/*
@@ -884,6 +890,12 @@ unlang_frame_action_t result_calculate(request_t *request, unlang_stack_frame_t 
 			mod_action_name[result->priority]);
 
 		*frame_result = UNLANG_RESULT_RCODE(RLM_MODULE_REJECT);
+
+		/*
+		 *	A "foreach" loop stops when its body returns.
+		 */
+		if (is_break_point(frame)) repeatable_clear(frame);
+
 		return UNLANG_FRAME_ACTION_POP;
 
 	case MOD_ACTION_RETRY:
