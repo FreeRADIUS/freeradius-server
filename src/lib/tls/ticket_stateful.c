@@ -45,7 +45,17 @@ USES_APPLE_DEPRECATED_API	/* OpenSSL API has been deprecated by Apple */
 #include "ticket.h"
 #include "verify.h"
 
+#include <openssl/rand.h>
 #include <openssl/ssl.h>
+
+/** The first byte of every session ID which the server generates
+ *
+ * We need to clearly separate PSK identities taken from the configuration file or database, and PSK
+ * identities which are only used for session resumption.  The function session_psk_identity_is_safe() checks
+ * configured identities for validity, and rejects 0xff.  We therefore use it here as a marker to distinguish
+ * the two types of identities.
+ */
+#define TLS_SESSION_ID_MARKER	0xff
 
 #define TLS_TICKET_STATEFUL_DISABLED  (!tls_cache || !conf->virtual_server)
 
@@ -1363,6 +1373,34 @@ void fr_tls_ticket_stateful_disable(SSL_CTX *ctx)
 	SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
 }
 
+/** Generate a session ID which is orthogonal to a configured PSK identity.
+ *
+ * A TLS 1.3 stateful ticket is the session ID.  OpenSSL passes each PSK identity from the client as a `char
+ * *` to fr_tls_session_psk_server_cb() before looking the identity up as a ticket.  That callback therefore
+ * only checks the identity up to the first NUL.  A random session ID which starts with a NUL, or with "safe"
+ * bytes and a NUL, passes the check, and `load psk` runs with part of the ticket as the PSK identity.  If
+ * `load psk` returns a key, OpenSSL uses the ticket as an external PSK, and the session isn't resumed.
+ *
+ * The ID is #TLS_SESSION_ID_MARKER, followed by random bytes which fill the rest of the buffer.  OpenSSL
+ * passes a buffer of SSL3_SSL_SESSION_ID_LENGTH (32) bytes.
+ *
+ * @param[in] ssl	session.  Unused.
+ * @param[out] id	where to write the session ID.
+ * @param[in,out] id_len	the length of the id buffer.  The function fills the whole buffer, and leaves
+ *				id_len unchanged.
+ * @return
+ *	- 1 on success.
+ *	- 0 on failure, which makes OpenSSL fail the handshake.
+ */
+static int tls_ticket_stateful_session_id_generate(UNUSED SSL *ssl, unsigned char *id, unsigned int *id_len)
+{
+	if (*id_len < 2) return 0;
+
+	id[0] = TLS_SESSION_ID_MARKER;
+
+	return (RAND_bytes(id + 1, (int) (*id_len - 1)) == 1);
+}
+
 /** Install the stateful session cache callbacks on an SSL_CTX
  *
  * The callbacks run `store session`, `load session` and `clear session`.
@@ -1383,6 +1421,12 @@ void fr_tls_ticket_stateful_ctx_init(SSL_CTX *ctx, fr_tls_ticket_conf_t const *c
 
 	SSL_CTX_set_session_cache_mode(ctx, (client ? SSL_SESS_CACHE_CLIENT : SSL_SESS_CACHE_SERVER) |
 					    SSL_SESS_CACHE_NO_INTERNAL);
+
+	/*
+	 *	Only a server passes PSK identities to fr_tls_session_psk_server_cb(), so a client
+	 *	context doesn't need the marker.
+	 */
+	if (!client) (void) SSL_CTX_set_generate_session_id(ctx, tls_ticket_stateful_session_id_generate);
 
 	/*
 	 *	Controls the validity period of the stateful cache.

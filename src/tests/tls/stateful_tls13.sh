@@ -29,6 +29,11 @@
 #             for one connection.  The second answer has to be the same
 #             session, and `load session` must still run only once.
 #
+#  Every session ID which the server generates starts with the byte 0xff,
+#  followed by 31 random bytes.  tls_ticket_stateful_session_id_generate() in
+#  src/lib/tls/ticket_stateful.c gives the reason.  The test checks that every
+#  session ID in the server log is 32 bytes long and starts with 0xff.
+#
 #  The server sends one byte of application data, 0x00, once each handshake is
 #  done, which is what -P does.  Tickets precede application data, so the byte
 #  tells the client that no ticket is still coming.
@@ -126,6 +131,22 @@ run() {
 
 	count=$(grep -c "# load session" "$server_log")
 	[ "$count" = "1" ] || fail "$name: expected one load session on the server, found $count"
+
+	#
+	#  A TLS 1.3 stateful ticket is the session ID.  Every session ID which the
+	#  server logs must be 32 bytes long and start with 0xff.
+	#  session_psk_identity_is_safe() rejects 0xff, so a ticket never reaches
+	#  `load psk`.
+	#
+	#  Only a server context installs tls_ticket_stateful_session_id_generate(),
+	#  so the test checks only the server log.
+	#
+	count=$(grep -cE "Session-Id = 0x[0-9a-f]+$" "$server_log")
+	[ "$count" -gt "0" ] || fail "$name: expected session IDs in $server_log, found none"
+
+	marked=$(grep -cE "Session-Id = 0xff[0-9a-f]{62}$" "$server_log")
+	[ "$marked" = "$count" ] || \
+		fail "$name: expected all $count session IDs in $server_log to be 32 bytes starting with 0xff, found $marked"
 
 	#
 	#  The client stores the ticket of each connection, because the client keeps
