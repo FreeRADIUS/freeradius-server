@@ -53,7 +53,8 @@
  * reply are in an "active" list.  Packets which have a reply are in an "expired" RB tree, where a timer is
  * set to expire packets.  If a write() call results in a partial write, that packet is put into a "partially
  * written" state.  If multiple calls to write() are done when writing is blocked, the replies are put into a
- * "pending" state.
+ * "pending" state.  A pending reply is added to the expiry tree, so that it's cleaned up if it expires before
+ * the socket becomes writable again.
  *
  * The calling application can always call fr_bio_dedup_cancel() to cancel or expire a packet.  This call is
  * safe, and can be made at any time, no matter what state the packet is in.
@@ -91,11 +92,13 @@ typedef struct fr_bio_dedup_s	fr_bio_dedup_t;
  *	Define type-safe wrappers for head and entry definitions.
  */
 FR_DLIST_TYPES(fr_bio_dedup_list)
+FR_DLIST_TYPES(fr_bio_dedup_pending_list)
 
 typedef enum : uint8_t {
 	FR_BIO_DEDUP_STATE_FREE,
 	FR_BIO_DEDUP_STATE_ACTIVE,		//!< Received, but not replied.
-	FR_BIO_DEDUP_STATE_PENDING,		//!< Have a reply, but we're trying to write it out.
+	FR_BIO_DEDUP_STATE_PENDING,		//!< Have a reply, but we're can't (yet) write it out.  The entry
+						///< is in the expiry tree. and the pending list.
 	FR_BIO_DEDUP_STATE_REPLIED,		//!< Replied, and waiting for it to expire.
 	FR_BIO_DEDUP_STATE_PARTIAL,		//!< Partially written
 	FR_BIO_DEDUP_STATE_CANCELLED,		//!< Partially written, and then cancelled.
@@ -122,6 +125,12 @@ struct fr_bio_dedup_entry_s {
 		FR_DLIST_ENTRY(fr_bio_dedup_list) entry; //!< for the free list
 	};
 
+	/*
+	 *	A pending entry is in the expiry tree through `node`, and in the pending list.  Because `entry`
+	 *	shares memory with `node`, the pending list needs a separate link.
+	 */
+	FR_DLIST_ENTRY(fr_bio_dedup_pending_list) pending_entry; //!< for the pending list
+
 	fr_bio_dedup_t	*my;			//!< so we can get to it from the event timer callback
 
 	fr_time_t	expires;		//!< when this entry expires
@@ -129,6 +138,7 @@ struct fr_bio_dedup_entry_s {
 };
 
 FR_DLIST_FUNCS(fr_bio_dedup_list, fr_bio_dedup_entry_t, entry)
+FR_DLIST_FUNCS(fr_bio_dedup_pending_list, fr_bio_dedup_entry_t, pending_entry)
 
 struct fr_bio_dedup_s {
 	FR_BIO_COMMON;
@@ -166,7 +176,7 @@ struct fr_bio_dedup_s {
 	fr_bio_buf_t		buffer;
 
 	FR_DLIST_HEAD(fr_bio_dedup_list) active; //!< received but not yet replied
-	FR_DLIST_HEAD(fr_bio_dedup_list) pending; //!< trying to write when the socket is blocked.
+	FR_DLIST_HEAD(fr_bio_dedup_pending_list) pending; //!< trying to write when the socket is blocked.
 	FR_DLIST_HEAD(fr_bio_dedup_list) free;	//!< free list
 };
 
@@ -201,11 +211,13 @@ static inline void fr_bio_dedup_timer_reset_item(fr_bio_dedup_t *my, fr_bio_dedu
 	(void) fr_bio_dedup_timer_reset(my);
 }
 
-/** Add an entry to the expiry tree once the reply has been written, or once a "no reply" entry is done.
+/** Add an entry to the expiry tree once the reply has been written, or once a "no reply" entry is done
  *
- *  This is the only function which adds an entry to the expiry tree after fr_bio_dedup_respond().  The
- *  expiry time is always set from now, i.e. from when the reply was written (or for a "no reply" entry,
- *  from when the application called fr_bio_dedup_respond()), and not from when the reply was queued.
+ *  The expiry time is set from now, i.e. from when the reply was written (or for a "no reply" entry, from
+ *  when the application called fr_bio_dedup_respond()), and not from when the reply was queued.
+ *
+ *  Expiration for an entry is the maximum of now + expiry, or now + lifetime.  i.e. The continued reception
+ *  of duplicate requests indicates that we should extend the expiry time.
  *
  *  Also updates the timers, because otherwise all callers have to do that.
  */
@@ -231,26 +243,31 @@ static void fr_bio_dedup_replied(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *item)
 		goto extend;
 
 		/*
-		 *	The whole of a pending or partially written reply has now been written.  For a pending
-		 *	reply, fr_bio_dedup_flush_pending() has already removed the entry from the pending list.
-		 *	For a partial reply, fr_bio_dedup_write_partial() has already cleared my->partial.  So the
-		 *	entry isn't in any list or tree.
+		 *	The partial reply has now been fully written.  fr_bio_dedup_write_partial() has
+		 *	already cleared my->partial.  The entry is not in any list or tree.
 		 */
-	case FR_BIO_DEDUP_STATE_PENDING:
 	case FR_BIO_DEDUP_STATE_PARTIAL:
 		item->state = FR_BIO_DEDUP_STATE_REPLIED;
-		goto extend;
+		goto keep_later;
 
 		/*
-		 *	We wrote a duplicate reply.  The entry keeps the later of its current expiry time, which
-		 *	may have been set by fr_bio_dedup_entry_extend(), and now plus the lifetime.  If the entry
-		 *	is the first one in the tree, then the timer has to be moved, even if the entry is still
-		 *	the first one after the change.
+		 *	The partial reply has now been fully written.  fr_bio_dedup_flush_pending() has
+		 *	already removed the entry from the pending list, but the entry is still in the expiry
+		 *	tree.  We remove and re-insert the entry, because we extend its expiry time.
+		 */
+	case FR_BIO_DEDUP_STATE_PENDING:
+		item->state = FR_BIO_DEDUP_STATE_REPLIED;
+		FALL_THROUGH;
+
+		/*
+		 *	We wrote a duplicate reply.  If the entry is the first one in the tree, then the timer
+		 *	has to be moved, even if the entry is still the first one after the change.
 		 */
 	case FR_BIO_DEDUP_STATE_REPLIED:
 		(void) fr_rb_remove_by_inline_node(&my->rb, &item->node);
 		if (my->first == item) my->first = NULL;
 
+	keep_later:
 		expires = fr_time_add_time_delta(fr_time(), my->config.lifetime);
 		if (fr_time_gt(expires, item->expires)) item->expires = expires;
 		goto insert;
@@ -274,6 +291,38 @@ static void fr_bio_dedup_replied(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *item)
 		fr_assert(0);
 		return;
 	}
+}
+
+/** Add an entry to the pending list, because writes are blocked.
+ *
+ *  A pending entry is also in the expiry tree.  If the next bio stays blocked until the entry expires, the
+ *  expiry timer releases the entry, and the reply is never written.
+ *
+ *  - An active entry moves from the active list to the expiry tree, with an expiry time of now plus the
+ *    configured lifetime.
+ *  - A replied entry is already in the expiry tree, and keeps the expiry time which the entry has.
+ */
+static void fr_bio_dedup_pending_add(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *item)
+{
+	switch (item->state) {
+	case FR_BIO_DEDUP_STATE_ACTIVE:
+		(void) fr_bio_dedup_list_remove(&my->active, item);
+
+		item->expires = fr_time_add_time_delta(fr_time(), my->config.lifetime);
+		(void) fr_rb_insert(&my->rb, item);
+		(void) fr_bio_dedup_timer_reset(my);
+		break;
+
+	case FR_BIO_DEDUP_STATE_REPLIED:
+		break;
+
+	default:
+		fr_assert(0);
+		return;
+	}
+
+	fr_bio_dedup_pending_list_insert_tail(&my->pending, item);
+	item->state = FR_BIO_DEDUP_STATE_PENDING;
 }
 
 /**  Resend a reply when we receive a duplicate request.
@@ -307,11 +356,7 @@ ssize_t fr_bio_dedup_respond(fr_bio_t *bio, fr_bio_dedup_entry_t *item)
 		 *	If we're not writing to the socket, just insert the packet into the pending list.
 		 */
 		if (my->bio.write != fr_bio_dedup_write) {
-			(void) fr_bio_dedup_list_remove(&my->active, item);
-			fr_bio_dedup_list_insert_tail(&my->pending, item);
-
-			item->state = FR_BIO_DEDUP_STATE_PENDING;
-			item->expires = fr_time_add_time_delta(fr_time(), my->config.lifetime);
+			fr_bio_dedup_pending_add(my, item);
 			return item->reply_size;
 		}
 
@@ -335,20 +380,7 @@ ssize_t fr_bio_dedup_respond(fr_bio_t *bio, fr_bio_dedup_entry_t *item)
 		/*
 		 *	The socket is blocked.  Save the packet in the pending queue.
 		 */
-	move_to_pending:
-		fr_rb_remove_by_inline_node(&my->rb, &item->node);
-
-	save_in_pending:
-		/*
-		 *	We could update the timer for pending packets.  However, that's more complicated.
-		 *
-		 *	The packets expire when the pending queue is flushed, OR when the application
-		 *	cancels the pending packet.
-		 */
-		fr_bio_dedup_timer_reset_item(my, item);
-
-		fr_bio_dedup_list_insert_tail(&my->pending, item);
-		item->state = FR_BIO_DEDUP_STATE_PENDING;
+		fr_bio_dedup_pending_add(my, item);
 		return item->reply_size;
 
 		/*
@@ -407,14 +439,10 @@ ssize_t fr_bio_dedup_respond(fr_bio_t *bio, fr_bio_dedup_entry_t *item)
 	 *	Can't write anything, be sad.
 	 */
 	if ((rcode == 0) || (rcode == fr_bio_error(IO_WOULD_BLOCK))) {
-		if (item->state == FR_BIO_DEDUP_STATE_ACTIVE) {
-			(void) fr_bio_dedup_list_remove(&my->active, item);
-			item->expires = fr_time_add_time_delta(fr_time(), my->config.lifetime);
-			goto save_in_pending;
-		}
+		fr_assert((item->state == FR_BIO_DEDUP_STATE_ACTIVE) || (item->state == FR_BIO_DEDUP_STATE_REPLIED));
 
-		fr_assert(item->state == FR_BIO_DEDUP_STATE_REPLIED);
-		goto move_to_pending;
+		fr_bio_dedup_pending_add(my, item);
+		return item->reply_size;
 	}
 
 	/*
@@ -458,8 +486,7 @@ static int fr_bio_dedup_timer_reset(fr_bio_dedup_t *my)
 	 *
 	 *	However, the partially written packet MUST NOT be in the expiry tree.
 	 *
-	 *	We also don't care about the pending list.  The application will either cancel the item, or
-	 *	the socket will become writable, and the item will get handled then.
+	 *	A pending entry is in the expiry tree, and can be the first entry.
 	 */
 	fr_assert(first != my->partial);
 
@@ -507,20 +534,31 @@ static void fr_bio_dedup_release(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *item,
 		/*
 		 *	We already replied, remove it from the expiry tree.
 		 *
-		 *	We only update the timer if the caller isn't already expiring the entry.
+		 *	When reason is #FR_BIO_DEDUP_EXPIRED, we do not reset the timer.  Instead,
+		 *	fr_bio_dedup_timer() and fr_bio_dedup_flush_pending() will release expired entries in
+		 *	a loop, and then reset the timer after the loop has finished.  Clearing my->first
+		 *	ensures that they will reset the timer after the loop.
 		 */
 	case FR_BIO_DEDUP_STATE_REPLIED:
+	expiry_tree:
 		(void) fr_rb_remove_by_inline_node(&my->rb, &item->node);
 
-		if (reason != FR_BIO_DEDUP_EXPIRED) fr_bio_dedup_timer_reset_item(my, item);
+		if (reason != FR_BIO_DEDUP_EXPIRED) {
+			fr_bio_dedup_timer_reset_item(my, item);
+
+		} else if (my->first == item) {
+			my->first = NULL;
+		}
 		break;
 
 		/*
-		 *	It was pending another write, so we just discard the write.
+		 *	It was pending another write, so we just discard the write.  The entry is also in the
+		 *	expiry tree.  When fr_bio_dedup_flush_pending() has already popped the entry from the
+		 *	pending list, fr_bio_dedup_pending_list_remove() does nothing.
 		 */
 	case FR_BIO_DEDUP_STATE_PENDING:
-		fr_bio_dedup_list_remove(&my->pending, item);
-		break;
+		(void) fr_bio_dedup_pending_list_remove(&my->pending, item);
+		goto expiry_tree;
 
 		/*
 		 *	Don't free it.  Just set its state to cancelled.
@@ -565,7 +603,7 @@ static ssize_t fr_bio_dedup_flush_pending(fr_bio_dedup_t *my)
 	/*
 	 *	Nothing in the list, we're done.
 	 */
-	if (fr_bio_dedup_list_num_elements(&my->pending) == 0) return 0;
+	if (fr_bio_dedup_pending_list_num_elements(&my->pending) == 0) return 0;
 
 	/*
 	 *	There must be a next bio.
@@ -579,7 +617,7 @@ static ssize_t fr_bio_dedup_flush_pending(fr_bio_dedup_t *my)
 	/*
 	 *	Write out any pending packets.
 	 */
-	while ((item = fr_bio_dedup_list_pop_head(&my->pending)) != NULL) {
+	while ((item = fr_bio_dedup_pending_list_pop_head(&my->pending)) != NULL) {
 		fr_assert(item->state == FR_BIO_DEDUP_STATE_PENDING);
 
 		/*
@@ -600,7 +638,7 @@ static ssize_t fr_bio_dedup_flush_pending(fr_bio_dedup_t *my)
 		 *	the entry first when writes resume.
 		 */
 		if ((rcode == 0) || (rcode == fr_bio_error(IO_WOULD_BLOCK))) {
-			fr_bio_dedup_list_insert_head(&my->pending, item);
+			fr_bio_dedup_pending_list_insert_head(&my->pending, item);
 			out_rcode = fr_bio_error(IO_WOULD_BLOCK);
 			break;
 		}
@@ -778,8 +816,9 @@ static ssize_t fr_bio_dedup_write_partial(fr_bio_t *bio, void *packet_ctx, const
  *  We couldn't write out the entire packet, the bio is blocked.  Don't write anything else until we become
  *  unblocked!
  *
- *  Do NOT free the timer.  We can still expire old entries.  This newly written entry usually ends up as the
- *  _last_ item in the RB tree.
+ *  Do NOT free the timer.  We can still expire old entries.  The partially written entry is not in the expiry
+ *  tree, because expiring a partially written entry would nuke it's packet.  And then write only a partial
+ *  packet to the socket.
  */
 static ssize_t fr_bio_dedup_blocked(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *item, ssize_t rcode)
 {
@@ -805,9 +844,13 @@ static ssize_t fr_bio_dedup_blocked(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *it
 
 		/*
 		 *	The next bio wrote only part of a pending reply.  fr_bio_dedup_flush_pending() has already
-		 *	removed the entry from the pending list.
+		 *	removed the entry from the pending list.  Because a partially written entry must not be
+		 *	in the expiry tree (see fr_bio_dedup_timer_reset()), we remove the entry from the expiry
+		 *	tree.
 		 */
 	case FR_BIO_DEDUP_STATE_PENDING:
+		(void) fr_rb_remove_by_inline_node(&my->rb, &item->node);
+		fr_bio_dedup_timer_reset_item(my, item);
 		break;
 
 		/*
@@ -873,8 +916,7 @@ static ssize_t fr_bio_dedup_write_data(fr_bio_t *bio, void *packet_ctx, const vo
  *  We couldn't write out the entire packet, the bio is blocked.  Don't write anything else until we become
  *  unblocked!
  *
- *  Do NOT free the timer.  We can still expire old entries.  This newly written entry usually ends up as the
- *  _last_ item in the RB tree.
+ *  Do NOT free the timer.  We can still expire old entries.
  */
 static ssize_t fr_bio_dedup_blocked_data(fr_bio_dedup_t *my, uint8_t const *buffer, size_t size, ssize_t rcode)
 {
@@ -930,12 +972,13 @@ static int fr_bio_dedup_write_resume(fr_bio_t *bio)
 	 */
 	if (my->bio.write != fr_bio_dedup_write) return 0;
 
-	return (fr_bio_dedup_list_num_elements(&my->pending) == 0);
+	return (fr_bio_dedup_pending_list_num_elements(&my->pending) == 0);
 }
 
-/** Expire an entry when its timer fires.
+/** Release every entry which expires within 10ms of now
  *
- *  @todo - expire items from the pending list, too
+ *  Because a pending entry is in the expiry tree, the timer also releases pending entries.  Pending entries
+ *  which expire mean that they were never written, so we can just clean them up.
  */
 static void fr_bio_dedup_timer(UNUSED fr_timer_list_t *tl, fr_time_t now, void *uctx)
 {
@@ -951,8 +994,6 @@ static void fr_bio_dedup_timer(UNUSED fr_timer_list_t *tl, fr_time_t now, void *
 	/*
 	 *	Expire all entries which are within 10ms of "now".  That way we don't reset the event many
 	 *	times in short succession.
-	 *
-	 *	@todo - also expire entries on the pending list?
 	 */
 	expires = fr_time_add(now, fr_time_delta_from_msec(10));
 
@@ -1181,14 +1222,14 @@ int fr_bio_dedup_entry_extend(fr_bio_t *bio, fr_bio_dedup_entry_t *item, fr_time
 		break;
 
 	case FR_BIO_DEDUP_STATE_REPLIED:
+	case FR_BIO_DEDUP_STATE_PENDING:
 		break;
 
-	/*
-	 *	Partially written or pending replies aren't in the expiry tree.  We can just change their
-	 *	expiry time and be done.
-	 */
+		/*
+		 *	A partially written reply is not in the expiry tree, so we can change the expiry time
+		 *	without moving the entry.  When the write finishes, it's added to the expiry tree.
+		 */
 	case FR_BIO_DEDUP_STATE_PARTIAL:
-	case FR_BIO_DEDUP_STATE_PENDING:
 		item->expires = expires;
 		return 0;
 
@@ -1302,6 +1343,11 @@ int fr_bio_dedup_conflict(fr_bio_t *bio, fr_bio_dedup_entry_t *item)
 {
 	fr_bio_dedup_t *my = talloc_get_type_abort(bio, fr_bio_dedup_t);
 
+	/*
+	 *	The application should remove the node from it's dedup tree before calling us.
+	 */
+	fr_assert(!fr_rb_node_inline_in_tree(&item->dedup));
+
 	switch (item->state) {
 	case FR_BIO_DEDUP_STATE_NO_REPLY:
 		if (fr_bio_dedup_no_reply_expiring(item)) goto release;
@@ -1312,10 +1358,10 @@ int fr_bio_dedup_conflict(fr_bio_t *bio, fr_bio_dedup_entry_t *item)
 		return 0;
 
 		/*
-		 *	fr_bio_dedup_release() removes the entry from the expiry tree or from the pending
-		 *	list, and puts the entry on the free list.  For a partially written entry,
-		 *	fr_bio_dedup_release() only changes the state to CANCELLED, and
-		 *	fr_bio_dedup_write_partial() puts the entry on the free list when the write finishes.
+		 *	fr_bio_dedup_release() removes the entry from the expiry tree, removes a pending entry
+		 *	from the pending list, and puts the entry on the free list.  For a partially written
+		 *	entry, fr_bio_dedup_release() only sets the state to #FR_BIO_DEDUP_STATE_CANCELLED.
+		 *	fr_bio_dedup_write_partial() then puts the entry on the free list when the write finishes.
 		 */
 	case FR_BIO_DEDUP_STATE_REPLIED:
 	case FR_BIO_DEDUP_STATE_PENDING:
@@ -1349,18 +1395,34 @@ static int fr_bio_dedup_shutdown(fr_bio_t *bio)
 	/*
 	 *	Cancel all outgoing packets.  Don't bother updating the tree or the free list, as all of the
 	 *	entries will be deleted when the memory is freed.
+	 *
+	 *	Because every pending entry is also in the expiry tree, the loop below removes all pending
+	 *	entries.
 	 */
 	while ((item = fr_rb_iter_init_inorder(&my->rb, &iter)) != NULL) {
 		fr_rb_iter_delete_inorder(&my->rb, &iter);
+		if (item->state == FR_BIO_DEDUP_STATE_PENDING) {
+			(void) fr_bio_dedup_pending_list_remove(&my->pending, item);
+		}
 		my->release((fr_bio_t *) my, item, FR_BIO_DEDUP_CANCELLED);
 	}
+
+	fr_assert(fr_bio_dedup_pending_list_num_elements(&my->pending) == 0);
 
 	while ((item = fr_bio_dedup_list_pop_head(&my->active)) != NULL) {
 		my->release((fr_bio_t *) my, item, FR_BIO_DEDUP_CANCELLED);
 	}
 
-	while ((item = fr_bio_dedup_list_pop_head(&my->pending)) != NULL) {
-		my->release((fr_bio_t *) my, item, FR_BIO_DEDUP_CANCELLED);
+	/*
+	 *	A partially written entry isn't in any tree or list..  For an entry in
+	 *	#FR_BIO_DEDUP_STATE_CANCELLED, fr_bio_dedup_release() has already called the release callback,
+	 *	so we only call the release callback for an entry in #FR_BIO_DEDUP_STATE_PARTIAL.
+	 */
+	if (my->partial) {
+		if (my->partial->state == FR_BIO_DEDUP_STATE_PARTIAL) {
+			my->release((fr_bio_t *) my, my->partial, FR_BIO_DEDUP_CANCELLED);
+		}
+		my->partial = NULL;
 	}
 
 #ifndef NDEBUG
@@ -1418,7 +1480,7 @@ fr_bio_t *fr_bio_dedup_alloc(TALLOC_CTX *ctx, size_t max_saved,
 	}
 
 	fr_bio_dedup_list_init(&my->active);
-	fr_bio_dedup_list_init(&my->pending);
+	fr_bio_dedup_pending_list_init(&my->pending);
 
 	(void) fr_rb_inline_init(&my->rb, fr_bio_dedup_entry_t, node, _entry_cmp, NULL);
 
