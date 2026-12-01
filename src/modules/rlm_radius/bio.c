@@ -1910,14 +1910,10 @@ static fr_radius_decode_fail_t decode(TALLOC_CTX *ctx, fr_pair_list_t *reply, ui
 	u->num_replies++;
 
 	/*
-	 *	Fixup retry times
-	 */
-	if (fr_time_gt(u->retry.start, h->tconn->mrs_time)) h->tconn->mrs_time = u->retry.start;
-
-	/*
 	 *	Sample the round trip time from the start of the retransmission timer to the reply.
 	 */
 	if (!u->status_check && (inst->mode != RLM_RADIUS_MODE_REPLICATE)) {
+		if (fr_time_gt(u->retry.start, h->tconn->mrs_time)) h->tconn->mrs_time = u->retry.start;
 		fr_rtt_update(&h->tconn->rtt, fr_time_sub(fr_time(), u->retry.start));
 	}
 
