@@ -80,6 +80,8 @@ struct fr_schedule_s {
 	CONF_SECTION	*cs;			//!< thread pool configuration section
 	fr_event_list_t	*el;			//!< event list for single-threaded mode.
 	bool		single_threaded;	//!< true if running in single-threaded mode.
+	bool		thread_instantiated;	//!< true if fr_schedule_create() has called
+						///< worker_thread_instantiate for the main thread.
 
 	fr_log_t	*log;			//!< log destination
 	fr_log_lvl_t	lvl;			//!< log level
@@ -599,6 +601,7 @@ fr_schedule_t *fr_schedule_create(TALLOC_CTX *ctx,
 	 *	multi-worker mode the main thread also needs module
 	 *	thread data so that triggers can use module xlats.
 	 */
+	sc->thread_instantiated = true;
 	if (sc->worker_thread_instantiate &&
 	    unlikely((sc->worker_thread_instantiate(sc, el, NULL) < 0))) {
 		PERROR("Main thread instantiation failed");
@@ -684,8 +687,12 @@ int fr_schedule_destroy(fr_schedule_t **sc_to_free)
 		 *	Worker threads handle their own detach, but
 		 *	the main thread was instantiated explicitly
 		 *	by fr_schedule_create.
+		 *
+		 *	Check if the thread was instantiated before detaching it.  fr_schedule_create() calls
+		 *	us if there's an error, even before it instantiates the main thread.  We therefore
+		 *	only detach if the thread was instantiated.
 		 */
-		if (sc->worker_thread_detach) sc->worker_thread_detach(NULL);
+		if (sc->thread_instantiated && sc->worker_thread_detach) sc->worker_thread_detach(NULL);
 	}
 
 	/*
