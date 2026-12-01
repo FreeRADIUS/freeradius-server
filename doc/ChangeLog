@@ -4,6 +4,20 @@ FreeRADIUS 3.0.30 Thu 26 Nov 2026 12:00:00 UTC urgency=low
 	Feature improvements
 
 	Bug fixes
+	* In order to mimimize changes in the 3.0 release, we are NOT
+	  addressing some known issues.  Fixing them requires substantial
+	  changes to the code.  We recommend either not using the following
+	  functionality in 3.0, or upgrading to 3.2.  The 3.2 releases are
+	  compatible with 3.0, and require no configuration changes when
+	  upgrading.
+	  * Dynamic clients - has internal race conditions
+	  * RadSec (both inbound and outbound) - has internal race
+	    conditions, and corner cases where normal socket behavior
+	    is not handled, leading to failed RadSec connections.
+	  * Zombie timeouts for home servers - the proxy code is too
+	    aggressive at marking home servers as down or zombie.
+	    This causes an increased rate of proxy failures.
+	    v3.2.x has substantially fewer failures, and higher throughput.
 
 FreeRADIUS 3.0.29 Thu 26 Nov 2026 12:00:00 UTC urgency=high
 	Configuration changes
