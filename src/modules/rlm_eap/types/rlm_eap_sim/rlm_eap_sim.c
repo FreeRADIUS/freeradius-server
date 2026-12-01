@@ -153,6 +153,7 @@ static int eap_sim_get_challenge(eap_handler_t *handler, VALUE_PAIR *vps, int id
 
 		default:
 			REDEBUG("Unknown/unsupported algorithm Comp128-%i", algo_version->vp_integer);
+			return 0;
 		}
 
 		if (RDEBUG_ENABLED2) {
