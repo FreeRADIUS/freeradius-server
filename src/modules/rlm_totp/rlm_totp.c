@@ -245,6 +245,7 @@ static int dedup_cmp(void const *one, void const *two)
 static void dedup_free(void *data)
 {
 	totp_dedup_t *dedup = data;
+	void *tmp;
 #ifdef HAVE_PTHREAD_H
 	rlm_totp_t *inst = dedup->instance;
 #endif
@@ -255,8 +256,11 @@ static void dedup_free(void *data)
 		PTHREAD_MUTEX_UNLOCK(inst);
 	}
 
-	rad_const_free(dedup->key);
-	rad_const_free(dedup->passwd);
+	/* allocated with malloc() / strdup() in totp_reused() */
+	memcpy(&tmp, &dedup->key, sizeof(tmp));
+	free(tmp);
+	memcpy(&tmp, &dedup->passwd, sizeof(tmp));
+	free(tmp);
 	free(dedup);
 }
 
