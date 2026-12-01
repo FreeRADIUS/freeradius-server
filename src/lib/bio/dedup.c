@@ -83,6 +83,12 @@ typedef struct fr_bio_dedup_list_s	fr_bio_dedup_list_t;
 typedef struct fr_bio_dedup_s	fr_bio_dedup_t;
 
 /*
+ *	The maximum number of entries in the free list.  When the free list is full, the dedup bio frees
+ *	a released entry, instead of putting the entry into the free list.
+ */
+#define FR_BIO_DEDUP_FREE_MAX	(1024)
+
+/*
  *	There is substantial similarity between this code and the
  *	"retry" bio.  Any fixes which are done here should be checked
  *	there, and vice versa.
@@ -177,7 +183,10 @@ struct fr_bio_dedup_s {
 
 	FR_DLIST_HEAD(fr_bio_dedup_list) active; //!< received but not yet replied
 	FR_DLIST_HEAD(fr_bio_dedup_pending_list) pending; //!< trying to write when the socket is blocked.
-	FR_DLIST_HEAD(fr_bio_dedup_list) free;	//!< free list
+	FR_DLIST_HEAD(fr_bio_dedup_list) free;	//!< free list, at most #FR_BIO_DEDUP_FREE_MAX entries
+
+	size_t			max_saved;	//!< maximum number of entries in use
+	size_t			num_used;	//!< number of entries in use, i.e. not in the free list
 };
 
 static void fr_bio_dedup_timer(UNUSED fr_timer_list_t *el, fr_time_t now, void *uctx);
@@ -185,6 +194,7 @@ static ssize_t fr_bio_dedup_write(fr_bio_t *bio, void *packet_ctx, void const *b
 static ssize_t fr_bio_dedup_blocked(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *item, ssize_t rcode);
 static void fr_bio_dedup_release(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *item, fr_bio_dedup_release_reason_t reason);
 static int fr_bio_dedup_timer_reset(fr_bio_dedup_t *my);
+static void fr_bio_dedup_entry_free(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *item);
 
 /** Return true if an entry in state #FR_BIO_DEDUP_STATE_NO_REPLY is in the expiry tree
  *
@@ -574,13 +584,30 @@ static void fr_bio_dedup_release(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *item,
 		return;
 	}
 
+	fr_assert(my->first != item);
+	fr_bio_dedup_entry_free(my, item);
+}
+
+/** Put an entry which is no longer in use into the free list, or free the entry if the free list is full.
+ *
+ *  The caller must not use the entry after this function returns.
+ */
+static void fr_bio_dedup_entry_free(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *item)
+{
+	fr_assert(my->num_used > 0);
+	my->num_used--;
+
+	if (fr_bio_dedup_list_num_elements(&my->free) >= FR_BIO_DEDUP_FREE_MAX) {
+		talloc_free(item);
+		return;
+	}
+
 #ifndef NDEBUG
 	item->packet = NULL;
 #endif
 	item->uctx = NULL;
 	item->packet_ctx = NULL;
 
-	fr_assert(my->first != item);
 	item->state = FR_BIO_DEDUP_STATE_FREE;
 	fr_bio_dedup_list_insert_head(&my->free, item);
 }
@@ -777,14 +804,7 @@ static ssize_t fr_bio_dedup_write_partial(fr_bio_t *bio, void *packet_ctx, const
 		/*
 		 *	The item was cancelled, add it to the free list.
 		 */
-#ifndef NDEBUG
-		item->packet = NULL;
-#endif
-		item->uctx = NULL;
-		item->packet_ctx = NULL;
-
-		item->state = FR_BIO_DEDUP_STATE_FREE;
-		fr_bio_dedup_list_insert_head(&my->free, item);
+		fr_bio_dedup_entry_free(my, item);
 	}
 
 	/*
@@ -1116,12 +1136,17 @@ static ssize_t fr_bio_dedup_read(fr_bio_t *bio, void *packet_ctx, void *buffer, 
 	if (rcode <= 0) return rcode;
 
 	/*
-	 *	Get a free item
+	 *	Get an entry from the free list, or allocate a new entry if the free list is empty.
 	 */
-	item = fr_bio_dedup_list_pop_head(&my->free);
-	if (!item) return fr_bio_error(OOM);
+	if (my->num_used >= my->max_saved) return fr_bio_error(OOM);
 
-	fr_assert(item->my == my);
+	item = fr_bio_dedup_list_pop_head(&my->free);
+	if (!item) {
+		item = talloc_zero(my, fr_bio_dedup_entry_t);
+		if (!item) return fr_bio_error(OOM);
+	}
+	my->num_used++;
+
 	*item = (fr_bio_dedup_entry_t) {
 		.my = my,
 		.packet_ctx = packet_ctx,
@@ -1145,15 +1170,14 @@ static ssize_t fr_bio_dedup_read(fr_bio_t *bio, void *packet_ctx, void *buffer, 
 	 *	order to update the application for a duplicate packet.  And then return "don't receive" for
 	 *	this packet.
 	 *
-	 *	If we're NOT going to process this packet, then the item we just popped needs to get inserted
-	 *	back into the free list.
+	 *	If we're NOT going to process this packet, then the entry goes back into the free list, or is
+	 *	freed if the free list is full.
 	 *
 	 *	The caller should mark any older conflicting packets by calling fr_bio_dedup_conflict().  Note
 	 *	that for sanity, we don't re-use the previous #fr_bio_dedup_entry_t.
 	 */
 	if (!my->receive(bio, item, packet_ctx)) {
-		item->state = FR_BIO_DEDUP_STATE_FREE;
-		fr_bio_dedup_list_insert_head(&my->free, item);
+		fr_bio_dedup_entry_free(my, item);
 		return 0;
 	}
 
@@ -1443,9 +1467,7 @@ fr_bio_t *fr_bio_dedup_alloc(TALLOC_CTX *ctx, size_t max_saved,
 			     fr_bio_dedup_config_t const *cfg,
 			     fr_bio_t *next)
 {
-	size_t i;
 	fr_bio_dedup_t *my;
-	fr_bio_dedup_entry_t *items;
 
 	fr_assert(cfg->el);
 
@@ -1459,25 +1481,11 @@ fr_bio_t *fr_bio_dedup_alloc(TALLOC_CTX *ctx, size_t max_saved,
 	if (!my) return NULL;
 
 	/*
-	 *	Allocate everything up front, to get better locality of reference, less memory fragmentation,
-	 *	and better reuse of data structures.
+	 *	The dedup bio starts with no entries.  fr_bio_dedup_read() allocates each entry with
+	 *	talloc_zero() when the free list is empty.
 	 */
-	items = talloc_array(my, fr_bio_dedup_entry_t, max_saved);
-	if (!items) {
-		talloc_free(my);
-		return NULL;
-	}
-
-	/*
-	 *	Insert the entries into the free list in order.
-	 */
+	my->max_saved = max_saved;
 	fr_bio_dedup_list_init(&my->free);
-
-	for (i = 0; i < max_saved; i++) {
-		items[i].my = my;
-		items[i].state = FR_BIO_DEDUP_STATE_FREE;
-		fr_bio_dedup_list_insert_tail(&my->free, &items[i]);
-	}
 
 	fr_bio_dedup_list_init(&my->active);
 	fr_bio_dedup_pending_list_init(&my->pending);

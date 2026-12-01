@@ -119,9 +119,10 @@ static fr_bio_t *stub_alloc(TALLOC_CTX *ctx)
 	return &my->bio;
 }
 
-/** Allocate a dedup bio with two entries and a one-second lifetime, in front of the stub transport.
+/** Allocate a dedup bio with at most max_saved entries in use, and a one-second lifetime, in front of the
+ *  stub transport.
  */
-static fr_bio_t *test_dedup_alloc(TALLOC_CTX *ctx, fr_bio_dedup_config_t *cfg)
+static fr_bio_t *test_dedup_alloc_max(TALLOC_CTX *ctx, fr_bio_dedup_config_t *cfg, size_t max_saved)
 {
 	fr_bio_t *stub;
 
@@ -139,7 +140,29 @@ static fr_bio_t *test_dedup_alloc(TALLOC_CTX *ctx, fr_bio_dedup_config_t *cfg)
 	stub = stub_alloc(ctx);
 	if (!stub) return NULL;
 
-	return fr_bio_dedup_alloc(ctx, 2, dedup_receive, dedup_release, dedup_get_item, cfg, stub);
+	return fr_bio_dedup_alloc(ctx, max_saved, dedup_receive, dedup_release, dedup_get_item, cfg, stub);
+}
+
+/** Allocate a dedup bio with at most two entries in use, and a one-second lifetime.
+ */
+static fr_bio_t *test_dedup_alloc(TALLOC_CTX *ctx, fr_bio_dedup_config_t *cfg)
+{
+	return test_dedup_alloc_max(ctx, cfg, 2);
+}
+
+static void count_entry(void const *ptr, int depth, UNUSED int max_depth, UNUSED int is_ref, void *uctx)
+{
+	if ((depth == 1) && (strcmp(talloc_get_name(ptr), "fr_bio_dedup_entry_t") == 0)) (*(int *) uctx)++;
+}
+
+/** Count the entries which the dedup bio has allocated, both in use, and in the free list.
+ */
+static int test_count_entries(fr_bio_t *dedup)
+{
+	int count = 0;
+
+	talloc_report_depth_cb(dedup, 0, 1, count_entry, &count);
+	return count;
 }
 
 /** Read one request through the dedup bio, and attach reply to the dedup entry of the request.
@@ -1082,6 +1105,84 @@ done:
 	talloc_free(ctx);
 }
 
+/** The dedup bio starts with no entries, allocates an entry when the free list is empty, and reuses an
+ *  entry from the free list.
+ */
+static void test_entries_on_demand(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg;
+	fr_bio_t		*dedup;
+	fr_bio_dedup_entry_t	*first;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	TEST_CASE("a new dedup bio has no entries");
+	TEST_CHECK_RET(test_count_entries(dedup), 0);
+
+	TEST_CASE("reading a request allocates one entry");
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	first = saved_item;
+	if (!first) goto done;
+	TEST_CHECK_RET(test_count_entries(dedup), 1);
+
+	TEST_CASE("an expired entry goes into the free list, and is not freed");
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, first), (int) sizeof(reply));
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(expired_count, 1);
+	TEST_CHECK_RET(test_count_entries(dedup), 1);
+
+	TEST_CASE("the next request reuses the entry from the free list");
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	TEST_CHECK(saved_item == first);
+	TEST_CHECK_RET(test_count_entries(dedup), 1);
+
+done:
+	talloc_free(ctx);
+}
+
+/** The free list holds at most 1024 entries.  The dedup bio frees each released entry after that.
+ */
+#define TEST_NUM_ENTRIES (1100)
+static void test_free_list_max(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg;
+	fr_bio_t		*dedup;
+	uint8_t			buffer[64];
+	int			i;
+
+	dedup = test_dedup_alloc_max(ctx, &cfg, TEST_NUM_ENTRIES);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	TEST_CASE("each request which is in use has its own entry");
+	for (i = 0; i < TEST_NUM_ENTRIES; i++) {
+		if (!test_read_request(dedup, buffer, sizeof(buffer))) break;
+		if (fr_bio_dedup_respond(dedup, saved_item) != (ssize_t) sizeof(reply)) break;
+	}
+	TEST_CHECK_RET(i, TEST_NUM_ENTRIES);
+	TEST_CHECK_RET(test_count_entries(dedup), TEST_NUM_ENTRIES);
+
+	TEST_CASE("when all of the entries expire, the free list keeps 1024 entries, and the rest are freed");
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(expired_count, TEST_NUM_ENTRIES);
+	TEST_CHECK_RET(test_count_entries(dedup), 1024);
+
+	TEST_CASE("the dedup bio can still allocate entries up to max_saved");
+	for (i = 0; i < TEST_NUM_ENTRIES; i++) {
+		if (!test_read_request(dedup, buffer, sizeof(buffer))) break;
+	}
+	TEST_CHECK_RET(i, TEST_NUM_ENTRIES);
+	TEST_CHECK_RET(test_count_entries(dedup), TEST_NUM_ENTRIES);
+
+done:
+	talloc_free(ctx);
+}
+
 TEST_LIST = {
 	{ "respond_expires",		test_respond_expires },
 	{ "write_expires",		test_write_expires },
@@ -1110,5 +1211,7 @@ TEST_LIST = {
 	{ "pending_shutdown",		test_pending_shutdown },
 	{ "partial_shutdown",		test_partial_shutdown },
 	{ "cancelled_partial_shutdown",	test_cancelled_partial_shutdown },
+	{ "entries_on_demand",		test_entries_on_demand },
+	{ "free_list_max",		test_free_list_max },
 	TEST_TERMINATOR
 };
