@@ -134,9 +134,9 @@ run() {
 
 	#
 	#  A TLS 1.3 stateful ticket is the session ID.  Every session ID which the
-	#  server logs must be 32 bytes long and start with 0xff.
-	#  session_psk_identity_is_safe() rejects 0xff, so a ticket never reaches
-	#  `load psk`.
+	#  server logs must be 32 bytes long and start with 0xff.  When the client
+	#  presents a ticket, fr_tls_session_psk_server_cb() returns early on the
+	#  0xff, and a ticket never reaches `load psk`.
 	#
 	#  Only a server context installs tls_ticket_stateful_session_id_generate(),
 	#  so the test checks only the server log.
@@ -147,6 +147,20 @@ run() {
 	marked=$(grep -cE "Session-Id = 0xff[0-9a-f]{62}$" "$server_log")
 	[ "$marked" = "$count" ] || \
 		fail "$name: expected all $count session IDs in $server_log to be 32 bytes starting with 0xff, found $marked"
+
+	#
+	#  The server has a `load psk` section, which `common.conf` defines.  Without
+	#  that section, fr_tls_session_psk_server_cb() never checks the identity, and
+	#  this check would pass whether or not the 0xff marker works.
+	#
+	#  When the client presents the stateful ticket as the PSK identity,
+	#  fr_tls_session_psk_server_cb() returns 0 before checking the identity,
+	#  because the identity starts with 0xff.  Because of that early return, a
+	#  resumption must not log an invalid PSK identity, and must not add
+	#  PSK-Identity-Invalid to `Error`.
+	#
+	count=$(grep -cE "Invalid characters in PSK identity|PSK-Identity-Invalid" "$server_log")
+	[ "$count" = "0" ] || fail "$name: expected no errors for an invalid PSK identity in $server_log, found $count"
 
 	#
 	#  The client stores the ticket of each connection, because the client keeps

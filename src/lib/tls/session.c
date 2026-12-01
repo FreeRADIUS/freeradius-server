@@ -303,8 +303,20 @@ unsigned int fr_tls_session_psk_server_cb(SSL *ssl, const char *identity,
 	fr_tls_conf_t	*conf;
 	request_t	*request;
 
+	if (!identity) return 0;
+
 	conf = (fr_tls_conf_t *)SSL_get_ex_data(ssl, FR_TLS_EX_INDEX_CONF);
 	if (!conf) return 0;
+
+	/*
+	 *	TLS_SESSION_ID_MARKER indicates that the identity is a stateful ticket which we issued, so we
+	 *	return "no, it's not a configured PSK identity".  OpenSSL then checks if the PSK is a session
+	 *	ticket.
+	 *
+	 *	Since a session ticket is not an invalid identity, we don't log an error, and we don't add
+	 *	PSK-Identity-Invalid to the request.
+	 */
+	if ((uint8_t) identity[0] == TLS_SESSION_ID_MARKER) return 0;
 
 	request = fr_tls_session_request(ssl);
 	if (request && conf->load_psk) {

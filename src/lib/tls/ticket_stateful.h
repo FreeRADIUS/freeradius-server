@@ -34,6 +34,18 @@ RCSIDH(ticket_stateful_h, "$Id$")
 extern "C" {
 #endif
 
+/** The first byte of every session ID which the server generates
+ *
+ * We need to clearly separate PSK identities taken from the configuration file or database, and PSK
+ * identities which are only used for session resumption.  The function session_psk_identity_is_safe() checks
+ * configured identities for validity, and rejects 0xff.  We therefore use it here as a marker to distinguish
+ * the two types of identities.
+ *
+ * When an identity starts with TLS_SESSION_ID_MARKER, fr_tls_session_psk_server_cb() returns 0.  OpenSSL
+ * then tries the identity as a ticket.
+ */
+#define TLS_SESSION_ID_MARKER	0xff
+
 /** State of one cache operation
  *
  * All policy operations are run the same way.  OpenSSL asks us for

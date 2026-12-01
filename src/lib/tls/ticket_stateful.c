@@ -48,15 +48,6 @@ USES_APPLE_DEPRECATED_API	/* OpenSSL API has been deprecated by Apple */
 #include <openssl/rand.h>
 #include <openssl/ssl.h>
 
-/** The first byte of every session ID which the server generates
- *
- * We need to clearly separate PSK identities taken from the configuration file or database, and PSK
- * identities which are only used for session resumption.  The function session_psk_identity_is_safe() checks
- * configured identities for validity, and rejects 0xff.  We therefore use it here as a marker to distinguish
- * the two types of identities.
- */
-#define TLS_SESSION_ID_MARKER	0xff
-
 #define TLS_TICKET_STATEFUL_DISABLED  (!tls_cache || !conf->virtual_server)
 
 static inline CC_HINT(always_inline, nonnull(2))
