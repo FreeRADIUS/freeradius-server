@@ -100,7 +100,7 @@ endif
 #  which says nothing about ports, so the count is checked below rather than
 #  left to be discovered.
 #
-TLS_PORT_COUNT := 64
+TLS_PORT_COUNT := 80
 TLS_PORT_FIRST := $(unique-port $(PORT_FILE),$(TLS_TEST),$(TLS_PORT_COUNT),$(PORT_FIRST))
 TLS_PORTS := $(shell seq $(TLS_PORT_FIRST) $$(($(TLS_PORT_FIRST) + $(TLS_PORT_COUNT) - 1)))
 

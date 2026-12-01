@@ -928,10 +928,21 @@ int fr_tls_connection_push(fr_tls_connection_t *conn)
 	 */
 	TLS_CONNECTION_FUNC_SET(conn, tls_connection_new_session);
 
+	/*
+	 *	When the stack of the request is empty, the connection frame is the final frame, and is marked
+	 *	up as a TOP_FRAME.  When that frame is popped, the interpreter frees the request.
+	 *
+	 *	An application which passes the request to a worker thread pushes it's own application frame
+	 *	before calling fr_tls_connection_push().  The worker then owns the request, and the connection
+	 *	frame needs to be a sub-frame.  Then when the application cancels the request, the interpreter
+	 *	pops the connection frame, and can then proceed to pop and clear the application frame.
+	 */
 	return unlang_function_push(conn->request,
 				    tls_connection_frame_process,
 				    tls_connection_frame_process,
-				    NULL, FR_SIGNAL_NONE, UNLANG_TOP_FRAME, conn);
+				    NULL, FR_SIGNAL_NONE,
+				    (unlang_interpret_stack_depth(conn->request) == 0) ? UNLANG_TOP_FRAME : UNLANG_SUB_FRAME,
+				    conn);
 }
 
 /** A TLS record is available, so wake up the connection to process it.

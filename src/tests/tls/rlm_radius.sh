@@ -101,7 +101,12 @@ wait "$pid" 2> /dev/null
 exit 0
 EOF
 
-export OUTPUT FIFO RADIUSD RADIUSD_LOG CONFDIR DICT_PATH PORT
+#
+#  radiusd.conf reads the path of the control socket from CONTROL_SOCKET.
+#
+CONTROL_SOCKET="$OUTPUT/rlm_radius.sock"
+
+export OUTPUT FIFO RADIUSD RADIUSD_LOG CONFDIR DICT_PATH PORT CONTROL_SOCKET
 
 $UNIT_TEST_TLS -d "$CONFDIR" -D "$DICT_PATH" -n unit_test_tls -xx -r "$SERVER_RECEIPT" \
 	-e 'sh "$OUTPUT/rlm_radius_radiusd.sh"' \
