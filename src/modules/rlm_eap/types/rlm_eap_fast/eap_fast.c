@@ -509,6 +509,7 @@ static ssize_t eap_fast_decode_vp(TALLOC_CTX *request, DICT_ATTR const *parent,
 		RERROR("eap_fast_decode_vp: Invalid arguments");
 		return -1;
 	}
+	*out = NULL;
 
 	/*
 	 *	Silently ignore zero-length attributes.
@@ -711,6 +712,12 @@ VALUE_PAIR *eap_fast_fast2vp(REQUEST *request, SSL *ssl, uint8_t const *data, si
 			RERROR("Failed decoding %s: %s", da->name, fr_strerror());
 			goto next_attr;
 		}
+
+		/*
+		 *	Zero-length TLVs are ignored, and do not create a VP.  Merging
+		 *	the VP from the previous TLV would link that VP to itself.
+		 */
+		if (!decoded) goto next_attr;
 
 		fr_cursor_merge(out, vp);
 
