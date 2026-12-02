@@ -28,6 +28,14 @@
  * The application searches the dedup tree, and inserts new entries in the #fr_bio_dedup_receive_t callback.
  * Only the dedup bio removes entries from the dedup tree.
  *
+ * When `max_saved` entries are in use, the dedup bio pauses reads, and calls the `read_blocked` callback.
+ * While reads are paused, fr_bio_read() on the dedup bio returns 0, and any unread packet stays in the next
+ * bio.  When an entry is freed, the dedup bio resumes reads, and calls the `read_resume` callback.  The
+ * application sets the callbacks on the dedup bio with fr_bio_cb_set().  The dedup bio can free an entry
+ * from inside the expiry timer, or while writing a reply.  The expiry timer or the write is then still
+ * running when the `read_resume` callback runs.  Because of that, the `read_resume` callback should only
+ * re-enable read events, and should not read from the dedup bio.
+ *
  * @copyright 2024 Network RADIUS SAS (legal@networkradius.com)
  */
 RCSIDH(lib_bio_dedup_h, "$Id$")

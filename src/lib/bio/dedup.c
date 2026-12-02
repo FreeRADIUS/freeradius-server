@@ -187,6 +187,7 @@ struct fr_bio_dedup_s {
 
 	size_t			max_saved;	//!< maximum number of entries in use
 	size_t			num_used;	//!< number of entries in use, i.e. not in the free list
+	bool			read_paused;	//!< reads are paused because `max_saved` entries are in use
 };
 
 static void fr_bio_dedup_timer(UNUSED fr_timer_list_t *el, fr_time_t now, void *uctx);
@@ -605,17 +606,28 @@ static void fr_bio_dedup_entry_free(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *it
 
 	if (fr_bio_dedup_list_num_elements(&my->free) >= my->config.max_entries) {
 		talloc_free(item);
-		return;
+
+	} else {
+#ifndef NDEBUG
+		item->packet = NULL;
+#endif
+		item->uctx = NULL;
+		item->packet_ctx = NULL;
+
+		item->state = FR_BIO_DEDUP_STATE_FREE;
+		fr_bio_dedup_list_insert_head(&my->free, item);
 	}
 
-#ifndef NDEBUG
-	item->packet = NULL;
-#endif
-	item->uctx = NULL;
-	item->packet_ctx = NULL;
+	/*
+	 *	If reads are paused, then resume reads after freeing an entry.
+	 */
+	if (my->read_paused) {
+		fr_assert(my->num_used < my->max_saved);
 
-	item->state = FR_BIO_DEDUP_STATE_FREE;
-	fr_bio_dedup_list_insert_head(&my->free, item);
+		my->read_paused = false;
+
+		if (my->cb.read_resume) (void) my->cb.read_resume(&my->bio);
+	}
 }
 
 /** Flush any packets in the pending queue.
@@ -1130,6 +1142,13 @@ static ssize_t fr_bio_dedup_read(fr_bio_t *bio, void *packet_ctx, void *buffer, 
 	fr_bio_t *next;
 
 	/*
+	 *	Be safe if reads are paused.  The application shouldn't call us.
+	 */
+	if (my->read_paused) return fr_bio_error(IO_WOULD_BLOCK);
+
+	fr_assert(my->num_used < my->max_saved);
+
+	/*
 	 *	There must be a next bio.
 	 */
 	next = fr_bio_next(&my->bio);
@@ -1144,8 +1163,6 @@ static ssize_t fr_bio_dedup_read(fr_bio_t *bio, void *packet_ctx, void *buffer, 
 	/*
 	 *	Get an entry from the free list, or allocate a new entry if the free list is empty.
 	 */
-	if (my->num_used >= my->max_saved) return fr_bio_error(OOM);
-
 	item = fr_bio_dedup_list_pop_head(&my->free);
 	if (!item) {
 		item = talloc_zero(my, fr_bio_dedup_entry_t);
@@ -1186,6 +1203,17 @@ static ssize_t fr_bio_dedup_read(fr_bio_t *bio, void *packet_ctx, void *buffer, 
 	}
 
 	fr_bio_dedup_list_insert_tail(&my->active, item);
+
+	/*
+	 *	We've hit our limit of packets to process.  Pause reads until an entry is freed.
+	 *
+	 *	fr_bio_dedup_entry_free() will then resumes reads.
+	 */
+	if (my->num_used >= my->max_saved) {
+		my->read_paused = true;
+
+		if (my->cb.read_blocked) (void) my->cb.read_blocked(&my->bio);
+	}
 
 	return rcode;
 }

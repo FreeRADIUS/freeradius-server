@@ -106,10 +106,14 @@ static fr_bio_dedup_entry_t *dedup_get_item(UNUSED fr_bio_t *bio, UNUSED void *p
 	return saved_item;
 }
 
+static int			stub_reads;		//!< number of times the dedup bio has read from the stub transport
+
 /** The stub transport returns a copy of request on every read, and reports every write as complete.
  */
 static ssize_t stub_read(UNUSED fr_bio_t *bio, UNUSED void *pctx, void *buffer, size_t size)
 {
+	stub_reads++;
+
 	if (size < sizeof(request)) return fr_bio_error(BUFFER_TOO_SMALL);
 
 	memcpy(buffer, request, sizeof(request));
@@ -168,6 +172,7 @@ static fr_bio_t *test_dedup_alloc_max(TALLOC_CTX *ctx, fr_bio_dedup_config_t *cf
 	no_reply_count = 0;
 	saved_item = NULL;
 	stub_bytes = 0;
+	stub_reads = 0;
 
 	cfg->el = fr_event_list_alloc(ctx, NULL, NULL);
 	if (!cfg->el) return NULL;
@@ -1011,8 +1016,8 @@ static void test_pending_entries_reused(void)
 	TEST_CHECK(test_pending_reply(dedup, stub, buffer, sizeof(buffer)));
 	TEST_CHECK(test_pending_reply(dedup, stub, buffer, sizeof(buffer)));
 
-	TEST_CASE("the dedup bio has no free entry for a third request");
-	TEST_CHECK_RET((int) fr_bio_read(dedup, &packet_ctx, buffer, sizeof(buffer)), fr_bio_error(OOM));
+	TEST_CASE("the dedup bio has no free entry for a third request, so reads are paused");
+	TEST_CHECK_RET((int) fr_bio_read(dedup, &packet_ctx, buffer, sizeof(buffer)), -2);
 
 	TEST_CASE("both pending entries expire while writes are still blocked");
 	test_run_timers(&cfg);
@@ -1353,6 +1358,77 @@ done:
 	talloc_free(ctx);
 }
 
+static int read_blocked_count;
+static int read_resume_count;
+
+static int test_read_blocked(UNUSED fr_bio_t *bio)
+{
+	read_blocked_count++;
+	return 1;
+}
+
+static int test_read_resume(UNUSED fr_bio_t *bio)
+{
+	read_resume_count++;
+	return 1;
+}
+
+/** When `max_saved` entries are in use, the dedup bio pauses reads, and calls the `read_blocked` callback.
+ *  When an entry is freed, the dedup bio resumes reads, and calls the `read_resume` callback.
+ */
+static void test_max_saved_pauses_reads(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = {};
+	fr_bio_t		*dedup;
+	fr_bio_dedup_entry_t	*first;
+	uint8_t			buffer[64];
+
+	read_blocked_count = 0;
+	read_resume_count = 0;
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	fr_bio_cb_set(dedup, &(fr_bio_cb_funcs_t) {
+			.read_blocked = test_read_blocked,
+			.read_resume = test_read_resume,
+		});
+
+	TEST_CASE("reading the first request does not pause reads");
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	first = saved_item;
+	if (!first) goto done;
+	TEST_CHECK_RET(read_blocked_count, 0);
+
+	TEST_CASE("reading the second request uses the last entry, and pauses reads");
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	TEST_CHECK_RET(read_blocked_count, 1);
+	TEST_CHECK_RET(read_resume_count, 0);
+	TEST_CHECK_RET(stub_reads, 2);
+
+	TEST_CASE("a read while reads are paused returns nothing, and does not read from the next bio");
+	TEST_CHECK_RET((int) fr_bio_read(dedup, &packet_ctx, buffer, sizeof(buffer)), -2);
+	TEST_CHECK_RET(stub_reads, 2);
+	TEST_CHECK_RET(read_blocked_count, 1);
+
+	TEST_CASE("freeing an entry resumes reads");
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, first), (int) sizeof(reply));
+	TEST_CHECK_RET(read_resume_count, 0);
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(expired_count, 1);
+	TEST_CHECK_RET(read_resume_count, 1);
+
+	TEST_CASE("the dedup bio reads into the freed entry, and pauses reads again");
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	TEST_CHECK_RET(stub_reads, 3);
+	TEST_CHECK_RET(read_blocked_count, 2);
+
+done:
+	talloc_free(ctx);
+}
+
 TEST_LIST = {
 	{ "respond_expires",		test_respond_expires },
 	{ "write_expires",		test_write_expires },
@@ -1386,5 +1462,6 @@ TEST_LIST = {
 	{ "free_list_configured",	test_free_list_configured },
 	{ "conflict_tree",		test_conflict_tree },
 	{ "shutdown_tree",		test_shutdown_tree },
+	{ "max_saved_pauses_reads",	test_max_saved_pauses_reads },
 	TEST_TERMINATOR
 };
