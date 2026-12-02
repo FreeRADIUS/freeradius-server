@@ -25,6 +25,7 @@
 RCSID("$Id$")
 
 #include <freeradius-devel/radius/bio.h>
+#include <freeradius-devel/bio/dedup.h>
 
 /** Callback for RADIUS packet verification.
  *
@@ -113,4 +114,65 @@ fr_bio_verify_action_t fr_radius_bio_verify_datagram(UNUSED fr_bio_t *bio, void 
 	 *	On input, *size is how much data we have.  On output, *size is how much data we want.
 	 */
 	return (in_buffer >= *size) ? FR_BIO_VERIFY_OK : FR_BIO_VERIFY_DISCARD;
+}
+
+/** Create the RADIUS dedup context of a packet
+ *
+ *  The dedup context is a copy of the RADIUS header.  The packet has already been validated.
+ *
+ *  @param ctx		talloc ctx for the dedup context.  The dedup bio passes the entry.
+ *  @param packet	the packet that the dedup bio read
+ *  @param packet_len	length of the packet
+ *  @param uctx		unused
+ *  @return
+ *	- NULL to discard the packet
+ *	- the dedup context, a #fr_radius_bio_dedup_ctx_t
+ */
+void *fr_radius_bio_dedup_ctx(TALLOC_CTX *ctx, uint8_t const *packet, size_t packet_len, UNUSED void *uctx)
+{
+	fr_radius_bio_dedup_ctx_t *dedup_ctx;
+
+	if (packet_len < RADIUS_HEADER_LENGTH) return NULL;
+
+	dedup_ctx = talloc(ctx, fr_radius_bio_dedup_ctx_t);
+	if (!dedup_ctx) return NULL;
+
+	memcpy(dedup_ctx->header, packet, RADIUS_HEADER_LENGTH);
+
+	return dedup_ctx;
+}
+
+/** Compare the RADIUS dedup contexts of two entries, for the dedup tree
+ *
+ *  The tree is ordered by ID, which is (hopefully) pseudo-randomly distributed, and then by Code.
+ */
+fr_cmp_ret_t fr_radius_bio_dedup_cmp(void const *one, void const *two)
+{
+	fr_bio_dedup_entry_t const *a = one, *b = two;
+	fr_radius_bio_dedup_ctx_t const *a_ctx = talloc_get_type_abort_const(a->dedup_ctx, fr_radius_bio_dedup_ctx_t);
+	fr_radius_bio_dedup_ctx_t const *b_ctx = talloc_get_type_abort_const(b->dedup_ctx, fr_radius_bio_dedup_ctx_t);
+	fr_cmp_ret_t ret;
+
+	ret = CMP(a_ctx->header[1], b_ctx->header[1]);
+	if (ret != 0) return ret;
+
+	return CMP(a_ctx->header[0], b_ctx->header[0]);
+}
+
+/** Check whether two entries with the same key hold the same packet
+ *
+ *  A packet with the same Code and ID, but a different Length or Authenticator, is a conflicting
+ *  packet, and not a duplicate.
+ *
+ *  @return
+ *	- 0 the entries hold the same packet
+ *	- non-zero the new packet conflicts with the old packet
+ */
+fr_cmp_ret_t fr_radius_bio_duplicate_cmp(void const *one, void const *two)
+{
+	fr_bio_dedup_entry_t const *a = one, *b = two;
+	fr_radius_bio_dedup_ctx_t const *a_ctx = talloc_get_type_abort_const(a->dedup_ctx, fr_radius_bio_dedup_ctx_t);
+	fr_radius_bio_dedup_ctx_t const *b_ctx = talloc_get_type_abort_const(b->dedup_ctx, fr_radius_bio_dedup_ctx_t);
+
+	return CMP(memcmp(a_ctx->header, b_ctx->header, sizeof(a_ctx->header)), 0);
 }

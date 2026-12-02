@@ -46,3 +46,18 @@ typedef struct {
 fr_bio_verify_action_t fr_radius_bio_verify(fr_bio_t *bio, void *verify_ctx, void *packet_ctx, const void *data, size_t *size) CC_HINT(nonnull(1,2,4));
 
 fr_bio_verify_action_t fr_radius_bio_verify_datagram(fr_bio_t *bio, void *verify_ctx , void *packet_ctx, const void *data, size_t *size) CC_HINT(nonnull(1,2,4));
+
+/** The RADIUS dedup context, which holds the protocol part of the key for the dedup tree
+ *
+ *  The dedup context holds only RADIUS data.  For an unconnected socket, the dedup bio compares the
+ *  addresses itself.
+ */
+typedef struct {
+	uint8_t		header[RADIUS_HEADER_LENGTH];	//!< Code, ID, Length, and Authenticator
+} fr_radius_bio_dedup_ctx_t;
+
+void		*fr_radius_bio_dedup_ctx(TALLOC_CTX *ctx, uint8_t const *packet, size_t packet_len, void *uctx) CC_HINT(nonnull(1,2));
+
+fr_cmp_ret_t	fr_radius_bio_dedup_cmp(void const *one, void const *two) CC_HINT(nonnull);
+
+fr_cmp_ret_t	fr_radius_bio_duplicate_cmp(void const *one, void const *two) CC_HINT(nonnull);
