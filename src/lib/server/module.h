@@ -38,6 +38,7 @@ typedef struct module_instance_s		module_instance_t;
 typedef struct module_thread_instance_s		module_thread_instance_t;
 typedef struct module_list_type_s		module_list_type_t;
 typedef struct module_list_s			module_list_t;
+typedef struct module_list_filter_s		module_list_filter_t;
 
 #include <freeradius-devel/server/module_ctx.h>
 #include <freeradius-devel/server/rcode.h>
@@ -600,6 +601,12 @@ bool			module_instance_skip_thread_instantiate(module_instance_t *mi);
 
 void			module_list_mask_set(module_list_t *ml, module_instance_state_t mask);
 /** @} */
+
+module_list_filter_t	*module_list_filter_alloc(TALLOC_CTX *ctx);
+
+int			module_list_filter_add(module_list_filter_t *filter, module_instance_t const *mi);
+
+bool			module_list_filter_contains(module_list_filter_t *filter, module_instance_t const *mi);
 
 module_list_t 		*module_list_alloc(TALLOC_CTX *ctx, module_list_type_t const *type,
 					   char const *name, bool write_protect)

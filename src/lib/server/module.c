@@ -49,6 +49,24 @@ static fr_heap_t *mlg_index;
 */
 static _Thread_local module_thread_instance_t **mlg_thread_inst_list;
 
+/** A module list filter
+ *
+ * Intended for use when performing operations against a module list
+ * such as thread instantiation so that only a subset of modules in a
+ * list are worked on.
+ */
+struct module_list_filter_s {
+	fr_rb_tree_t			tree;			//!< Module instances indexed by instance.
+};
+
+/** An entry in a module list filter
+ *
+ */
+typedef struct {
+	module_instance_t const		*mi;			//!< A module instance that should be included.
+	fr_rb_node_t			node;			//!< In the module list filter.
+} module_list_filter_entry_t;
+
 static int cmd_show_module_config(FILE *fp, UNUSED FILE *fp_err, void *ctx, UNUSED fr_cmd_info_t const *info);
 static int module_name_tab_expand(UNUSED TALLOC_CTX *talloc_ctx, UNUSED void *uctx, fr_cmd_info_t *info, int max_expansions, char const **expansions);
 static int cmd_show_module_list(FILE *fp, UNUSED FILE *fp_err, UNUSED void *uctx, UNUSED fr_cmd_info_t const *info);
@@ -1952,6 +1970,71 @@ module_list_t *module_list_alloc(TALLOC_CTX *ctx, module_list_type_t const *type
 	ml->write_protect = write_protect;
 
 	return ml;
+}
+
+static fr_cmp_ret_t module_filter_entry_cmp(void const *one, void const *two)
+{
+	module_list_filter_entry_t const *a = one, *b = two;
+	return CMP(a->mi, b->mi);
+}
+
+/** Allocate a module list filter
+ *
+ * @param ctx	to allocate the filter in
+ * @return A new module list filter
+ */
+module_list_filter_t *module_list_filter_alloc(TALLOC_CTX *ctx)
+{
+	module_list_filter_t *filter;
+
+	MEM(filter = talloc_zero(ctx, module_list_filter_t));
+	fr_rb_inline_init(&filter->tree, module_list_filter_entry_t, node, module_filter_entry_cmp, NULL);
+
+	return filter;
+}
+
+/** Add a module instance to a list filter.
+ *
+ * @param filter	to add the module instance to.
+ * @param mi		Module instance to add
+ *
+ * @return
+ * 	- 0 on success
+ * 	- 1 if the module instance is already in the filter
+ * 	- -1 on failure
+ */
+int module_list_filter_add(module_list_filter_t *filter, module_instance_t const *mi)
+{
+	module_list_filter_entry_t find = {.mi = mi};
+	module_list_filter_entry_t *entry;
+
+	if (fr_rb_find((void **)&entry, &filter->tree, &find) < 0) return -1;
+	if (entry) return 1;
+	MEM(entry = talloc_zero(filter, module_list_filter_entry_t));
+
+	entry->mi = mi;
+	if (fr_rb_insert(&filter->tree, entry) < 0) {
+		talloc_free(entry);
+		return -1;
+	}
+	return 0;
+}
+
+/** Does a module filter contain a given module instance
+ *
+ * @param filter	to check
+ * @param mi		module instance to look for
+ * @return
+ * 	- true if the module is in the filter.
+ * 	- false if the module is not in the filter.
+ */
+bool module_list_filter_contains(module_list_filter_t *filter, module_instance_t const *mi)
+{
+	module_list_filter_entry_t	find = { .mi = mi };
+	module_list_filter_entry_t	*found;
+
+	if (fr_rb_find((void **)&found, &filter->tree, &find) < 0) return false;
+	return found ? true : false;
 }
 
 static int _module_dl_loader_init(void *uctx)
