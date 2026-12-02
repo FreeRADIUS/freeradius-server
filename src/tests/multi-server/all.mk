@@ -31,7 +31,7 @@
 # <tool> is one of PROFILING_TOOLS (valgrind, gperftools).
 #
 
-SHELL := /bin/bash
+SHELL := /bin/sh
 
 #
 #  Allow for stand-alone builds from the local directory.
