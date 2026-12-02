@@ -27,6 +27,7 @@
 #include <freeradius-devel/bio/bio_priv.h>
 #include <freeradius-devel/util/rb.h>
 #include <freeradius-devel/bio/dedup.h>
+#include <freeradius-devel/bio/fd.h>
 
 static int			expired_count;
 static int			cancelled_count;
@@ -50,7 +51,6 @@ typedef struct {
 	uintptr_t		contents;	//!< the `duplicate_cmp` callback compares the contents
 } test_dedup_ctx_t;
 
-static fr_rb_tree_t		*dedup_tree;
 static uintptr_t		next_key;
 static bool			same_key;
 static uintptr_t		next_contents;
@@ -197,8 +197,12 @@ static fr_bio_t *stub_alloc(TALLOC_CTX *ctx)
 
 /** Allocate a dedup bio with at most max_active entries in use, and a one-second lifetime, in front of the
  *  stub transport.
+ *
+ *  When `offset` is zero, the dedup bio is for a connected socket.  Otherwise, the dedup bio is for an
+ *  unconnected socket, and finds the #fr_bio_fd_packet_ctx_t at `offset` in the `packet_ctx` of each read.
  */
-static fr_bio_t *test_dedup_alloc_max(TALLOC_CTX *ctx, fr_bio_dedup_config_t *cfg, uint32_t max_active)
+static fr_bio_t *test_dedup_alloc_offset(TALLOC_CTX *ctx, fr_bio_dedup_config_t *cfg, uint32_t max_active,
+					 size_t offset)
 {
 	fr_bio_t *stub;
 
@@ -214,13 +218,6 @@ static fr_bio_t *test_dedup_alloc_max(TALLOC_CTX *ctx, fr_bio_dedup_config_t *cf
 
 	cfg->lifetime = fr_time_delta_from_sec(1);
 
-	/*
-	 *	Allocate the dedup tree before the dedup bio.  Because talloc frees the newest child first,
-	 *	the dedup bio is freed before the dedup tree.  fr_bio_dedup_shutdown() can then still remove
-	 *	entries from the dedup tree.
-	 *
-	 *	The tree checks that each entry is a talloc chunk of type fr_bio_dedup_entry_t.
-	 */
 	next_key = 1;
 	same_key = false;
 	next_contents = 1;
@@ -229,22 +226,32 @@ static fr_bio_t *test_dedup_alloc_max(TALLOC_CTX *ctx, fr_bio_dedup_config_t *cf
 	dedup_ctx_parent = NULL;
 	receive_count = 0;
 
-	dedup_tree = fr_rb_inline_talloc_alloc(ctx, fr_bio_dedup_entry_t, dedup, dedup_key_cmp, NULL);
-	if (!dedup_tree) return NULL;
-
-	cfg->dedup = dedup_tree;
+	/*
+	 *	The stub transport does not put an #fr_bio_fd_packet_ctx_t into the `packet_ctx` of the read.
+	 *	A test which passes a non-zero `offset` passes its own `packet_ctx` to fr_bio_read().
+	 */
+	cfg->connected = (offset == 0);
+	cfg->offset = offset;
 
 	stub = stub_alloc(ctx);
 	if (!stub) return NULL;
 
 	cfg->max_active = max_active;
 	cfg->dedup_ctx = dedup_ctx_alloc;
+	cfg->dedup_cmp = dedup_key_cmp;
 	cfg->duplicate_cmp = dedup_duplicate_cmp;
 	cfg->receive = dedup_receive;
 	cfg->release = dedup_release;
 	cfg->get_item = dedup_get_item;
 
 	return fr_bio_dedup_alloc(ctx, cfg, stub);
+}
+
+/** Allocate a dedup bio for a connected socket, with at most max_active entries in use.
+ */
+static fr_bio_t *test_dedup_alloc_max(TALLOC_CTX *ctx, fr_bio_dedup_config_t *cfg, uint32_t max_active)
+{
+	return test_dedup_alloc_offset(ctx, cfg, max_active, 0);
 }
 
 /** Allocate a dedup bio with at most two entries in use, and a one-second lifetime.
@@ -1331,7 +1338,7 @@ static void test_conflict_tree(void)
 	TALLOC_CTX		*ctx = talloc_init_const("test");
 	fr_bio_dedup_config_t	cfg = {};
 	fr_bio_t		*dedup;
-	fr_bio_dedup_entry_t	*older, *newer, *found = NULL;
+	fr_bio_dedup_entry_t	*older, *newer;
 	uint8_t			buffer[64];
 
 	dedup = test_dedup_alloc(ctx, &cfg);
@@ -1344,7 +1351,7 @@ static void test_conflict_tree(void)
 	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
 	older = saved_item;
 	if (!older) goto done;
-	TEST_CHECK_RET((int) fr_rb_num_elements(dedup_tree), 1);
+	TEST_CHECK(fr_rb_node_inline_in_tree(&older->dedup));
 
 	TEST_CASE("a newer request with the same key replaces the older entry in the dedup tree");
 	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
@@ -1352,7 +1359,6 @@ static void test_conflict_tree(void)
 	if (!newer || (newer == older)) goto done;
 	TEST_CHECK(!fr_rb_node_inline_in_tree(&older->dedup));
 	TEST_CHECK(fr_rb_node_inline_in_tree(&newer->dedup));
-	TEST_CHECK_RET((int) fr_rb_num_elements(dedup_tree), 1);
 	TEST_CHECK_RET(cancelled_count, 0);
 
 	TEST_CASE("the older request finishes, and the dedup bio releases the older entry without writing");
@@ -1361,21 +1367,20 @@ static void test_conflict_tree(void)
 	TEST_CHECK_RET((int) stub_bytes, 0);
 
 	TEST_CASE("the newer entry is still in the dedup tree");
-	TEST_CHECK_RET((int) fr_rb_num_elements(dedup_tree), 1);
-	TEST_CHECK_RET(fr_rb_find((void **) &found, dedup_tree, newer), 0);
-	TEST_CHECK(found == newer);
+	TEST_CHECK(fr_rb_node_inline_in_tree(&newer->dedup));
 
 	TEST_CASE("the newer entry leaves the dedup tree when the newer entry expires");
 	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, newer), (int) sizeof(reply));
 	test_run_timers(&cfg);
 	TEST_CHECK_RET(expired_count, 1);
-	TEST_CHECK_RET((int) fr_rb_num_elements(dedup_tree), 0);
+	TEST_CHECK(!fr_rb_node_inline_in_tree(&newer->dedup));
 
 done:
 	talloc_free(ctx);
 }
 
-/** Freeing the dedup bio removes every entry from the application's dedup tree.
+/** Freeing the dedup bio releases every entry.  The release callback checks that the dedup bio has
+ *  removed each entry from the dedup tree.
  */
 static void test_shutdown_tree(void)
 {
@@ -1392,13 +1397,13 @@ static void test_shutdown_tree(void)
 	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
 	if (!saved_item) goto done;
 	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, saved_item), (int) sizeof(reply));
+	TEST_CHECK(fr_rb_node_inline_in_tree(&saved_item->dedup));
 	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
-	TEST_CHECK_RET((int) fr_rb_num_elements(dedup_tree), 2);
+	TEST_CHECK(fr_rb_node_inline_in_tree(&saved_item->dedup));
 
-	TEST_CASE("freeing the dedup bio empties the dedup tree");
+	TEST_CASE("freeing the dedup bio releases both entries");
 	talloc_free(dedup);
 	TEST_CHECK_RET(cancelled_count, 2);
-	TEST_CHECK_RET((int) fr_rb_num_elements(dedup_tree), 0);
 
 done:
 	talloc_free(ctx);
@@ -1589,7 +1594,122 @@ static void test_conflict_replied(void)
 	TEST_CHECK_RET(receive_count, 2);
 	TEST_CHECK_RET(cancelled_count, 1);
 	TEST_CHECK_RET((int) stub_bytes, (int) sizeof(reply));
-	TEST_CHECK_RET((int) fr_rb_num_elements(dedup_tree), 1);
+	TEST_CHECK(saved_item != older);
+	TEST_CHECK(fr_rb_node_inline_in_tree(&saved_item->dedup));
+	TEST_CHECK(!fr_rb_node_inline_in_tree(&older->dedup));
+
+done:
+	talloc_free(ctx);
+}
+
+/*
+ *	The `packet_ctx` of the reads in the unconnected tests.  The #fr_bio_fd_packet_ctx_t is not at the
+ *	start of the structure, so that the tests check that the dedup bio uses `offset`.
+ */
+typedef struct {
+	int			other;		//!< application data before the fd packet ctx
+	fr_bio_fd_packet_ctx_t	fd;		//!< what the fd bio would fill in
+} test_packet_ctx_t;
+
+static test_packet_ctx_t	unconnected_ctx;
+
+/** Allocate a dedup bio for an unconnected socket, with at most two entries in use.
+ */
+static fr_bio_t *test_dedup_alloc_unconnected(TALLOC_CTX *ctx, fr_bio_dedup_config_t *cfg)
+{
+	return test_dedup_alloc_offset(ctx, cfg, 2, offsetof(test_packet_ctx_t, fd));
+}
+
+/** Set the source address of the next read in the unconnected tests.
+ */
+static void test_set_src(char const *src, uint16_t src_port)
+{
+	unconnected_ctx.fd.socket = (fr_socket_t) {
+		.af = AF_INET,
+		.type = SOCK_DGRAM,
+		.fd = -1,
+	};
+
+	TEST_CHECK(fr_inet_pton(&unconnected_ctx.fd.socket.inet.src_ipaddr, src, -1, AF_INET, false, false) == 0);
+	TEST_CHECK(fr_inet_pton(&unconnected_ctx.fd.socket.inet.dst_ipaddr, "192.0.2.100", -1, AF_INET,
+				false, false) == 0);
+	unconnected_ctx.fd.socket.inet.src_port = src_port;
+	unconnected_ctx.fd.socket.inet.dst_port = 1812;
+}
+
+/** Read one request with the `packet_ctx` of the unconnected tests.
+ */
+static ssize_t test_read_unconnected(fr_bio_t *dedup, uint8_t *buffer, size_t size)
+{
+	saved_item = NULL;
+
+	return fr_bio_read(dedup, &unconnected_ctx, buffer, size);
+}
+
+/** For an unconnected socket, two packets with the same key from different addresses have two entries.
+ */
+static void test_unconnected_different_addr(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = {};
+	fr_bio_t		*dedup;
+	fr_bio_dedup_entry_t	*first;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc_unconnected(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	same_key = true;
+	same_contents = true;
+
+	TEST_CASE("the first packet is received");
+	test_set_src("192.0.2.1", 1000);
+	TEST_CHECK_RET((int) test_read_unconnected(dedup, buffer, sizeof(buffer)), (int) sizeof(request));
+	first = saved_item;
+	if (!first) goto done;
+
+	TEST_CASE("the same key from a different source port is a new request, and does not conflict");
+	test_set_src("192.0.2.1", 1001);
+	TEST_CHECK_RET((int) test_read_unconnected(dedup, buffer, sizeof(buffer)), (int) sizeof(request));
+	TEST_CHECK(saved_item != NULL);
+	TEST_CHECK(saved_item != first);
+	TEST_CHECK_RET(receive_count, 2);
+	TEST_CHECK_RET(cancelled_count, 0);
+	TEST_CHECK(fr_rb_node_inline_in_tree(&first->dedup));
+
+done:
+	talloc_free(ctx);
+}
+
+/** For an unconnected socket, two packets with the same key from the same address are duplicates.
+ */
+static void test_unconnected_same_addr(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = {};
+	fr_bio_t		*dedup;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc_unconnected(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	same_key = true;
+	same_contents = true;
+
+	TEST_CASE("the first packet is received");
+	test_set_src("192.0.2.1", 1000);
+	TEST_CHECK_RET((int) test_read_unconnected(dedup, buffer, sizeof(buffer)), (int) sizeof(request));
+	if (!saved_item) goto done;
+
+	TEST_CASE("the same key from the same address is a duplicate, even when the caller changes other fields");
+	unconnected_ctx.other++;
+	unconnected_ctx.fd.socket.fd = 7;
+	TEST_CHECK_RET((int) test_read_unconnected(dedup, buffer, sizeof(buffer)), 0);
+	TEST_CHECK(saved_item == NULL);
+	TEST_CHECK_RET(receive_count, 1);
+	TEST_CHECK_RET(cancelled_count, 0);
 
 done:
 	talloc_free(ctx);
@@ -1720,5 +1840,7 @@ TEST_LIST = {
 	{ "duplicate_no_reply",		test_duplicate_no_reply },
 	{ "duplicate_replied",		test_duplicate_replied },
 	{ "conflict_replied",		test_conflict_replied },
+	{ "unconnected_different_addr",	test_unconnected_different_addr },
+	{ "unconnected_same_addr",	test_unconnected_same_addr },
 	TEST_TERMINATOR
 };

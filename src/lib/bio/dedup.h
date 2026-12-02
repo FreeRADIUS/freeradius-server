@@ -23,8 +23,10 @@
  * Read packets from a dedup bio.  Once a packet is read, it is checked
  * against a dedup tree.  Duplicate packets are suppressed.
  *
- * The application creates the dedup tree, and sets the compare function.  The compare function has to take
- * two #fr_bio_dedup_entry_t, and then checks `dedup_ctx`.  Each protocol has its own requirements for dedup.
+ * The dedup bio creates the dedup tree.  The application sets the `dedup_cmp` function, which compares the
+ * `dedup_ctx` of two #fr_bio_dedup_entry_t.  Each protocol has its own requirements for dedup.  For an
+ * unconnected socket, the dedup bio compares the addresses of the two entries before calling `dedup_cmp`.
+ *
  * The dedup bio creates the dedup context of each packet with the `dedup_ctx` callback, searches the dedup
  * tree, and inserts new entries.  Only the dedup bio inserts entries into the dedup tree, or removes
  * entries from the dedup tree.
@@ -57,7 +59,7 @@ struct  fr_bio_dedup_entry_s {
 	uint8_t		*reply;			//!< reply cached by the application
 	size_t		reply_size;		//!< size of the cached reply
 
-	fr_rb_node_t	dedup;			//!< node in #fr_bio_dedup_config_t.dedup
+	fr_rb_node_t	dedup;			//!< node in the dedup tree of the dedup bio
 };
 #endif
 
@@ -104,11 +106,9 @@ typedef struct {
 
 	fr_time_delta_t		lifetime;	//!< default lifetime of dedup entry
 
-	fr_rb_tree_t		*dedup;		//!< application-supplied dedup tree, using the inline
-						///< #fr_bio_dedup_entry_t.dedup node.  It MUST be set, and
-						///< must outlive the bio.
-
 	fr_protocol_dedup_ctx_t	dedup_ctx;	//!< create the dedup context of a packet.  It MUST be set.
+	fr_cmp_t		dedup_cmp;	//!< compare the dedup contexts of two #fr_bio_dedup_entry_t.
+						///< It MUST be set.
 	fr_cmp_t		duplicate_cmp;	//!< returns 0 when two entries with the same key hold the same
 						///< packet, i.e. the newer packet is a duplicate.  Non-zero
 						///< means that the newer packet conflicts with the older
@@ -119,6 +119,14 @@ typedef struct {
 	fr_bio_dedup_release_t	release;	//!< called to release a packet.  It MUST be set.
 	fr_bio_dedup_get_item_t	get_item;	//!< turn a packet_ctx into a #fr_bio_dedup_entry_t.
 						///< May be NULL.
+
+	bool			connected;	//!< this BIO is for a connected socket, where all packets
+						///< have the same address.
+
+	size_t			offset;		//!< where #fr_bio_fd_packet_ctx_t is stored in `packet_ctx`.
+						///< MUST be the `offset` passed to fr_bio_fd_alloc().  Only used
+						///< when `connected` is false.  Only used for unconnected sockets,
+						///< and even then, only for AF_INET and AF_INET6.
 
 	uint32_t		max_active;	//!< maximum number of entries in use.  At the limit, the dedup
 						///< bio pauses reads.  Zero means 1024.  The maximum is (1 << 18).

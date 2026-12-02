@@ -23,9 +23,11 @@
  * duplicate requests are only processed once.  In addition, if a reply is available, a duplicate request will
  * result in a duplicate reply.
  *
- * The application creates the dedup tree, and sets the compare function.  The compare function has to take
- * two #fr_bio_dedup_entry_t, and then checks `dedup_ctx`.  Each protocol has its own requirements for dedup
- * :( Only the dedup bio inserts entries into the dedup tree, or removes entries from the dedup tree.
+ * The dedup bio creates the dedup tree.  The application sets the `dedup_cmp` function, which compares the
+ * `dedup_ctx` of two #fr_bio_dedup_entry_t.  Each protocol has its own requirements for dedup :( For an
+ * unconnected socket, the dedup bio compares the addresses of the two entries before calling
+ * `dedup_cmp`.  Only the dedup bio inserts entries into the dedup tree, or removes entries from the dedup
+ * tree.
  *
  * After a packet is read() from the next bio, the `dedup_ctx` callback is run to create a dedup context for
  * this packet.  If the callback fails, the packet is discarded.  The dedup bio then looks the dedup_ctx up on
@@ -92,6 +94,7 @@
 #include <freeradius-devel/bio/bio_priv.h>
 #include <freeradius-devel/bio/null.h>
 #include <freeradius-devel/bio/buf.h>
+#include <freeradius-devel/bio/fd.h>
 
 #define _BIO_DEDUP_PRIVATE
 #include <freeradius-devel/bio/dedup.h>
@@ -133,7 +136,13 @@ struct fr_bio_dedup_entry_s {
 	uint8_t		*reply;			//!< reply cached by the application
 	size_t		reply_size;		//!< size of the cached reply
 
-	fr_rb_node_t	dedup;			//!< node in #fr_bio_dedup_config_t.dedup
+	fr_rb_node_t	dedup;			//!< node in #fr_bio_dedup_t.dedup
+
+	/*
+	 *	The address of the packet, copied from the #fr_bio_fd_packet_ctx_t of the read.  The dedup bio
+	 *	allocates `addr` as a child of the entry, and only when #fr_bio_dedup_config_t.connected is false.
+	 */
+	fr_socket_t	*addr;
 
 	union {
 		struct {
@@ -162,7 +171,7 @@ struct fr_bio_dedup_s {
 
 	fr_event_list_t		*el;
 
-	fr_rb_tree_t		*dedup;		//!< the application's dedup tree, from #fr_bio_dedup_config_t
+	fr_rb_tree_t		dedup;		//!< dedup tree, using the inline #fr_bio_dedup_entry_t.dedup node
 
 	fr_rb_tree_t		rb;		//!< expire list
 
@@ -528,10 +537,10 @@ static int fr_bio_dedup_timer_reset(fr_bio_dedup_t *my)
 static void fr_bio_dedup_release(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *item, fr_bio_dedup_release_reason_t reason)
 {
 	/*
-	 *	Remove the entry from the application's dedup tree by node, and not by key.  After
+	 *	Remove the entry from the dedup tree by node, and not by key.  After
 	 *	fr_bio_dedup_conflict(), a newer entry with the same key may be in the dedup tree.
 	 */
-	(void) fr_rb_remove_by_inline_node(my->dedup, &item->dedup);
+	(void) fr_rb_remove_by_inline_node(&my->dedup, &item->dedup);
 
 	my->config.release((fr_bio_t *) my, item, reason);
 
@@ -1150,6 +1159,21 @@ static ssize_t fr_bio_dedup_write(fr_bio_t *bio, void *packet_ctx, void const *b
 	return fr_bio_dedup_blocked_data(my, buffer, size, rcode);
 }
 
+/** Compare two entries of the dedup tree for an unconnected socket
+ *
+ *  Sort first by address, then by dedup key.
+ */
+static fr_cmp_ret_t fr_bio_dedup_addr_cmp(void const *one, void const *two)
+{
+	fr_bio_dedup_entry_t const *a = one, *b = two;
+	fr_cmp_ret_t ret;
+
+	ret = fr_socket_cmp(a->addr, b->addr);
+	if (ret != 0) return ret;
+
+	return a->my->config.dedup_cmp(a, b);
+}
+
 /** Search the dedup tree for a new packet, and insert the entry for a new request
  *
  *  For a duplicate request, the dedup bio writes the cached reply again if the reply was already written.
@@ -1172,7 +1196,7 @@ static bool fr_bio_dedup_check(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *item, v
 	/*
 	 *	There's no matching item by key, we're done.
 	 */
-	if (fr_rb_find((void **) &old, my->dedup, item) < 0) return false;
+	if (fr_rb_find((void **) &old, &my->dedup, item) < 0) return false;
 
 	/*
 	 *	There is a pre-existing item by key.  It could be the same packet, or a different one.
@@ -1198,7 +1222,7 @@ static bool fr_bio_dedup_check(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *item, v
 		if (fr_bio_dedup_conflict(&my->bio, old) < 0) return false;
 	}
 
-	return (fr_rb_insert(my->dedup, item) == 0);
+	return (fr_rb_insert(&my->dedup, item) == 0);
 }
 
 static ssize_t fr_bio_dedup_read(fr_bio_t *bio, void *packet_ctx, void *buffer, size_t size)
@@ -1243,6 +1267,24 @@ static ssize_t fr_bio_dedup_read(fr_bio_t *bio, void *packet_ctx, void *buffer, 
 		.packet_size = (size_t) rcode,
 		.state = FR_BIO_DEDUP_STATE_ACTIVE,
 	};
+
+	/*
+	 *	Unconnected sockets track and compare addresses.  Since the addresses may go away, we need to keep a local copy.
+	 */
+	if (!my->config.connected) {
+		fr_bio_fd_packet_ctx_t *fd_ctx;
+
+		fd_ctx = (fr_bio_fd_packet_ctx_t *) (((uint8_t *) packet_ctx) + my->config.offset);
+
+		fr_assert((fd_ctx->socket.af == AF_INET) || (fd_ctx->socket.af == AF_INET6));
+
+		item->addr = talloc(item, fr_socket_t);
+		if (!item->addr) {
+			fr_bio_dedup_entry_free(my, item);
+			return fr_bio_error(OOM);
+		}
+		*item->addr = fd_ctx->socket;
+	}
 
 	/*
 	 *	Do we receive this packet?  If not, put it back into the free list.
@@ -1460,7 +1502,7 @@ int fr_bio_dedup_conflict(fr_bio_t *bio, fr_bio_dedup_entry_t *item)
 	 *	newer entry, which has the same key.  An entry marked #FR_BIO_DEDUP_STATE_CLEANUP stays in the
 	 *	active list, but is no longer in the dedup tree.
 	 */
-	(void) fr_rb_remove_by_inline_node(my->dedup, &item->dedup);
+	(void) fr_rb_remove_by_inline_node(&my->dedup, &item->dedup);
 
 	switch (item->state) {
 	case FR_BIO_DEDUP_STATE_NO_REPLY:
@@ -1518,14 +1560,14 @@ static int fr_bio_dedup_shutdown(fr_bio_t *bio)
 		if (item->state == FR_BIO_DEDUP_STATE_PENDING) {
 			(void) fr_bio_dedup_pending_list_remove(&my->pending, item);
 		}
-		(void) fr_rb_remove_by_inline_node(my->dedup, &item->dedup);
+		(void) fr_rb_remove_by_inline_node(&my->dedup, &item->dedup);
 		my->config.release((fr_bio_t *) my, item, FR_BIO_DEDUP_CANCELLED);
 	}
 
 	fr_assert(fr_bio_dedup_pending_list_num_elements(&my->pending) == 0);
 
 	while ((item = fr_bio_dedup_list_pop_head(&my->active)) != NULL) {
-		(void) fr_rb_remove_by_inline_node(my->dedup, &item->dedup);
+		(void) fr_rb_remove_by_inline_node(&my->dedup, &item->dedup);
 		my->config.release((fr_bio_t *) my, item, FR_BIO_DEDUP_CANCELLED);
 	}
 
@@ -1536,7 +1578,7 @@ static int fr_bio_dedup_shutdown(fr_bio_t *bio)
 	 */
 	if (my->partial) {
 		if (my->partial->state == FR_BIO_DEDUP_STATE_PARTIAL) {
-			(void) fr_rb_remove_by_inline_node(my->dedup, &my->partial->dedup);
+			(void) fr_rb_remove_by_inline_node(&my->dedup, &my->partial->dedup);
 			my->config.release((fr_bio_t *) my, my->partial, FR_BIO_DEDUP_CANCELLED);
 		}
 		my->partial = NULL;
@@ -1558,14 +1600,13 @@ fr_bio_t *fr_bio_dedup_alloc(TALLOC_CTX *ctx, fr_bio_dedup_config_t const *cfg, 
 	fr_bio_dedup_t *my;
 
 	fr_assert(cfg->el);
-	fr_assert(cfg->dedup);
-	if (!cfg->dedup) return NULL;
 
 	fr_assert(cfg->dedup_ctx);
+	fr_assert(cfg->dedup_cmp);
 	fr_assert(cfg->duplicate_cmp);
 	fr_assert(cfg->receive);
 	fr_assert(cfg->release);
-	if (!cfg->dedup_ctx || !cfg->duplicate_cmp || !cfg->receive || !cfg->release) return NULL;
+	if (!cfg->dedup_ctx || !cfg->dedup_cmp || !cfg->duplicate_cmp || !cfg->receive || !cfg->release) return NULL;
 
 	my = talloc_zero(ctx, fr_bio_dedup_t);
 	if (!my) return NULL;
@@ -1581,8 +1622,14 @@ fr_bio_t *fr_bio_dedup_alloc(TALLOC_CTX *ctx, fr_bio_dedup_config_t const *cfg, 
 
 	(void) fr_rb_inline_init(&my->rb, fr_bio_dedup_entry_t, node, _entry_cmp, NULL);
 
+	/*
+	 *	For connected sockets, we compare by packet keys only.  For connected sockets, we compare by
+	 *	addresses, too.
+	 */
+	(void) fr_rb_inline_init(&my->dedup, fr_bio_dedup_entry_t, dedup,
+				 cfg->connected ? cfg->dedup_cmp : fr_bio_dedup_addr_cmp, NULL);
+
 	my->el = cfg->el;
-	my->dedup = cfg->dedup;
 	my->config = *cfg;
 
 	/*
