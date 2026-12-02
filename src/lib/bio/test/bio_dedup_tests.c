@@ -160,10 +160,10 @@ static fr_bio_t *stub_alloc(TALLOC_CTX *ctx)
 	return &my->bio;
 }
 
-/** Allocate a dedup bio with at most max_saved entries in use, and a one-second lifetime, in front of the
+/** Allocate a dedup bio with at most max_active entries in use, and a one-second lifetime, in front of the
  *  stub transport.
  */
-static fr_bio_t *test_dedup_alloc_max(TALLOC_CTX *ctx, fr_bio_dedup_config_t *cfg, size_t max_saved)
+static fr_bio_t *test_dedup_alloc_max(TALLOC_CTX *ctx, fr_bio_dedup_config_t *cfg, uint32_t max_active)
 {
 	fr_bio_t *stub;
 
@@ -197,7 +197,9 @@ static fr_bio_t *test_dedup_alloc_max(TALLOC_CTX *ctx, fr_bio_dedup_config_t *cf
 	stub = stub_alloc(ctx);
 	if (!stub) return NULL;
 
-	return fr_bio_dedup_alloc(ctx, max_saved, dedup_receive, dedup_release, dedup_get_item, cfg, stub);
+	cfg->max_active = max_active;
+
+	return fr_bio_dedup_alloc(ctx, dedup_receive, dedup_release, dedup_get_item, cfg, stub);
 }
 
 /** Allocate a dedup bio with at most two entries in use, and a one-second lifetime.
@@ -1201,7 +1203,7 @@ done:
 	talloc_free(ctx);
 }
 
-/** With max_entries set to zero, the free list holds at most 1024 entries.  The dedup bio frees each
+/** With max_free set to zero, the free list holds at most 1024 entries.  The dedup bio frees each
  *  released entry after that.
  */
 #define TEST_NUM_ENTRIES (1100)
@@ -1230,7 +1232,7 @@ static void test_free_list_max(void)
 	TEST_CHECK_RET(expired_count, TEST_NUM_ENTRIES);
 	TEST_CHECK_RET(test_count_entries(dedup), 1024);
 
-	TEST_CASE("the dedup bio can still allocate entries up to max_saved");
+	TEST_CASE("the dedup bio can still allocate entries up to max_active");
 	for (i = 0; i < TEST_NUM_ENTRIES; i++) {
 		if (!test_read_request(dedup, buffer, sizeof(buffer))) break;
 	}
@@ -1241,12 +1243,12 @@ done:
 	talloc_free(ctx);
 }
 
-/** The free list holds at most max_entries entries.
+/** The free list holds at most max_free entries.
  */
 static void test_free_list_configured(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_bio_dedup_config_t	cfg = { .max_entries = 3 };
+	fr_bio_dedup_config_t	cfg = { .max_free = 3 };
 	fr_bio_t		*dedup;
 	uint8_t			buffer[64];
 	int			i;
@@ -1263,7 +1265,7 @@ static void test_free_list_configured(void)
 	TEST_CHECK_RET(i, 10);
 	TEST_CHECK_RET(test_count_entries(dedup), 10);
 
-	TEST_CASE("when all of the entries expire, the free list keeps max_entries entries");
+	TEST_CASE("when all of the entries expire, the free list keeps max_free entries");
 	test_run_timers(&cfg);
 	TEST_CHECK_RET(expired_count, 10);
 	TEST_CHECK_RET(test_count_entries(dedup), 3);
@@ -1373,10 +1375,10 @@ static int test_read_resume(UNUSED fr_bio_t *bio)
 	return 1;
 }
 
-/** When `max_saved` entries are in use, the dedup bio pauses reads, and calls the `read_blocked` callback.
+/** When `max_active` entries are in use, the dedup bio pauses reads, and calls the `read_blocked` callback.
  *  When an entry is freed, the dedup bio resumes reads, and calls the `read_resume` callback.
  */
-static void test_max_saved_pauses_reads(void)
+static void test_max_active_pauses_reads(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
 	fr_bio_dedup_config_t	cfg = {};
@@ -1408,7 +1410,7 @@ static void test_max_saved_pauses_reads(void)
 	TEST_CHECK_RET(read_resume_count, 0);
 	TEST_CHECK_RET(stub_reads, 2);
 
-	TEST_CASE("a read while reads are paused returns nothing, and does not read from the next bio");
+	TEST_CASE("a read while reads are paused would block, and does not read from the next bio");
 	TEST_CHECK_RET((int) fr_bio_read(dedup, &packet_ctx, buffer, sizeof(buffer)), -2);
 	TEST_CHECK_RET(stub_reads, 2);
 	TEST_CHECK_RET(read_blocked_count, 1);
@@ -1462,6 +1464,6 @@ TEST_LIST = {
 	{ "free_list_configured",	test_free_list_configured },
 	{ "conflict_tree",		test_conflict_tree },
 	{ "shutdown_tree",		test_shutdown_tree },
-	{ "max_saved_pauses_reads",	test_max_saved_pauses_reads },
+	{ "max_active_pauses_reads",	test_max_active_pauses_reads },
 	TEST_TERMINATOR
 };

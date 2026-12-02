@@ -183,11 +183,10 @@ struct fr_bio_dedup_s {
 
 	FR_DLIST_HEAD(fr_bio_dedup_list) active; //!< received but not yet replied
 	FR_DLIST_HEAD(fr_bio_dedup_pending_list) pending; //!< trying to write when the socket is blocked.
-	FR_DLIST_HEAD(fr_bio_dedup_list) free;	//!< free list, at most #fr_bio_dedup_config_t.max_entries entries
+	FR_DLIST_HEAD(fr_bio_dedup_list) free;	//!< free list, at most #fr_bio_dedup_config_t.max_free entries
 
-	size_t			max_saved;	//!< maximum number of entries in use
 	size_t			num_used;	//!< number of entries in use, i.e. not in the free list
-	bool			read_paused;	//!< reads are paused because `max_saved` entries are in use
+	bool			read_paused;	//!< reads are paused because #fr_bio_dedup_config_t.max_active entries are in use
 };
 
 static void fr_bio_dedup_timer(UNUSED fr_timer_list_t *el, fr_time_t now, void *uctx);
@@ -604,7 +603,7 @@ static void fr_bio_dedup_entry_free(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *it
 	fr_assert(my->num_used > 0);
 	my->num_used--;
 
-	if (fr_bio_dedup_list_num_elements(&my->free) >= my->config.max_entries) {
+	if (fr_bio_dedup_list_num_elements(&my->free) >= my->config.max_free) {
 		talloc_free(item);
 
 	} else {
@@ -622,7 +621,7 @@ static void fr_bio_dedup_entry_free(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *it
 	 *	If reads are paused, then resume reads after freeing an entry.
 	 */
 	if (my->read_paused) {
-		fr_assert(my->num_used < my->max_saved);
+		fr_assert(my->num_used < my->config.max_active);
 
 		my->read_paused = false;
 
@@ -1146,7 +1145,7 @@ static ssize_t fr_bio_dedup_read(fr_bio_t *bio, void *packet_ctx, void *buffer, 
 	 */
 	if (my->read_paused) return fr_bio_error(IO_WOULD_BLOCK);
 
-	fr_assert(my->num_used < my->max_saved);
+	fr_assert(my->num_used < my->config.max_active);
 
 	/*
 	 *	There must be a next bio.
@@ -1207,9 +1206,9 @@ static ssize_t fr_bio_dedup_read(fr_bio_t *bio, void *packet_ctx, void *buffer, 
 	/*
 	 *	We've hit our limit of packets to process.  Pause reads until an entry is freed.
 	 *
-	 *	fr_bio_dedup_entry_free() will then resumes reads.
+	 *	fr_bio_dedup_entry_free() then resumes reads.
 	 */
-	if (my->num_used >= my->max_saved) {
+	if (my->num_used >= my->config.max_active) {
 		my->read_paused = true;
 
 		if (my->cb.read_blocked) (void) my->cb.read_blocked(&my->bio);
@@ -1497,7 +1496,7 @@ static int fr_bio_dedup_shutdown(fr_bio_t *bio)
 /**  Allocate a #fr_bio_dedup_t
  *
  */
-fr_bio_t *fr_bio_dedup_alloc(TALLOC_CTX *ctx, size_t max_saved,
+fr_bio_t *fr_bio_dedup_alloc(TALLOC_CTX *ctx,
 			     fr_bio_dedup_receive_t receive,
 			     fr_bio_dedup_release_t release,
 			     fr_bio_dedup_get_item_t get_item,
@@ -1510,12 +1509,6 @@ fr_bio_t *fr_bio_dedup_alloc(TALLOC_CTX *ctx, size_t max_saved,
 	fr_assert(cfg->dedup);
 	if (!cfg->dedup) return NULL;
 
-	/*
-	 *	Limit to reasonable values.
-	 */
-	if (!max_saved) return NULL;
-	if (max_saved > 65536) return NULL;
-
 	my = talloc_zero(ctx, fr_bio_dedup_t);
 	if (!my) return NULL;
 
@@ -1523,7 +1516,6 @@ fr_bio_t *fr_bio_dedup_alloc(TALLOC_CTX *ctx, size_t max_saved,
 	 *	The dedup bio starts with no entries.  fr_bio_dedup_read() allocates each entry with
 	 *	talloc_zero() when the free list is empty.
 	 */
-	my->max_saved = max_saved;
 	fr_bio_dedup_list_init(&my->free);
 
 	fr_bio_dedup_list_init(&my->active);
@@ -1539,8 +1531,14 @@ fr_bio_t *fr_bio_dedup_alloc(TALLOC_CTX *ctx, size_t max_saved,
 	my->dedup = cfg->dedup;
 	my->config = *cfg;
 
-	if (!my->config.max_entries) my->config.max_entries = 1024;
-	if (my->config.max_entries > (1 << 18)) my->config.max_entries = (1 << 18);
+	/*
+	 *	Limit to reasonable values.
+	 */
+	if (!my->config.max_active) my->config.max_active = 1024;
+	if (my->config.max_active > (1 << 18)) my->config.max_active = (1 << 18);
+
+	if (!my->config.max_free) my->config.max_free = 1024;
+	if (my->config.max_free > (1 << 18)) my->config.max_free = (1 << 18);
 
 	my->bio.write = fr_bio_dedup_write;
 	my->bio.read = fr_bio_dedup_read;

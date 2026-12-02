@@ -28,13 +28,13 @@
  * The application searches the dedup tree, and inserts new entries in the #fr_bio_dedup_receive_t callback.
  * Only the dedup bio removes entries from the dedup tree.
  *
- * When `max_saved` entries are in use, the dedup bio pauses reads, and calls the `read_blocked` callback.
- * While reads are paused, fr_bio_read() on the dedup bio returns 0, and any unread packet stays in the next
- * bio.  When an entry is freed, the dedup bio resumes reads, and calls the `read_resume` callback.  The
- * application sets the callbacks on the dedup bio with fr_bio_cb_set().  The dedup bio can free an entry
- * from inside the expiry timer, or while writing a reply.  The expiry timer or the write is then still
- * running when the `read_resume` callback runs.  Because of that, the `read_resume` callback should only
- * re-enable read events, and should not read from the dedup bio.
+ * When `max_active` entries are in use, the dedup bio pauses reads, and calls the `read_blocked` callback.
+ * While reads are paused, fr_bio_read() on the dedup bio returns IO_WOULD_BLOCK, and any unread packet
+ * stays in the next bio.  When an entry stops being in use, the dedup bio resumes reads, and calls the
+ * `read_resume` callback.  The application sets the callbacks on the dedup bio with fr_bio_cb_set().  The
+ * dedup bio can release an entry from inside the expiry timer, or while writing a reply.  Because the
+ * expiry timer or the write is still running when the `read_resume` callback runs, the `read_resume`
+ * callback should only re-enable read events, and should not read from the dedup bio.
  *
  * @copyright 2024 Network RADIUS SAS (legal@networkradius.com)
  */
@@ -52,8 +52,12 @@ typedef struct {
 						///< #fr_bio_dedup_entry_t.dedup node.  It MUST be set, and
 						///< must outlive the bio.
 
-	uint32_t		max_entries;	//!< maximum number of entries in the free list.  Zero means
-						///< 1024, and values over (1 << 18) are set to (1 << 18).
+	uint32_t		max_active;	//!< maximum number of entries in use.  At the limit, the dedup
+						///< bio pauses reads.  Zero means 1024.  The maximum is (1 << 18).
+
+	uint32_t		max_free;	//!< maximum number of entries in the free list.  The dedup bio
+						///< frees any entry over the limit.  Zero means 1024.  The
+						///< maximum is (1 << 18).
 } fr_bio_dedup_config_t;
 
 typedef struct fr_bio_dedup_entry_s fr_bio_dedup_entry_t;
@@ -113,12 +117,12 @@ typedef void	(*fr_bio_dedup_release_t)(fr_bio_t *bio, fr_bio_dedup_entry_t *dedu
 
 typedef fr_bio_dedup_entry_t *(*fr_bio_dedup_get_item_t)(fr_bio_t *bio, void *packet_ctx);
 
-fr_bio_t	*fr_bio_dedup_alloc(TALLOC_CTX *ctx, size_t max_saved,
+fr_bio_t	*fr_bio_dedup_alloc(TALLOC_CTX *ctx,
 				    fr_bio_dedup_receive_t receive,
 				    fr_bio_dedup_release_t release,
 				    fr_bio_dedup_get_item_t get_item,
 				    fr_bio_dedup_config_t const *cfg,
-				    fr_bio_t *next) CC_HINT(nonnull(1,3,4,6,7));
+				    fr_bio_t *next) CC_HINT(nonnull(1,2,3,5,6));
 
 void		fr_bio_dedup_entry_cancel(fr_bio_t *bio, fr_bio_dedup_entry_t *dedup_ctx) CC_HINT(nonnull);
 

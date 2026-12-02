@@ -120,7 +120,7 @@ fr_bio_packet_t *fr_radius_server_udp_bio_alloc(TALLOC_CTX *ctx, fr_radius_serve
 	/*
 	 *	Once we've allocated a FD and memory BIO, UDP needs de-duping.
 	 */
-	my->dedup = fr_bio_dedup_alloc(my, 256, radius_server_dedup_receive, radius_server_dedup_release,
+	my->dedup = fr_bio_dedup_alloc(my, radius_server_dedup_receive, radius_server_dedup_release,
 				       radius_server_dedup_get_item, &cfg->dedup_cfg, my->mem);
 	if (!my->dedup) goto fail;
 	my->dedup->uctx = my;
