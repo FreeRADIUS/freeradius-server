@@ -1937,8 +1937,8 @@ void virtual_servers_thread_detach(void)
  */
 int virtual_servers_thread_instantiate(TALLOC_CTX *ctx, fr_event_list_t *el)
 {
-	if (modules_thread_instantiate(ctx, process_modules, el) < 0) return -1;
-	if (modules_thread_instantiate(ctx, proto_modules, el) < 0) {
+	if (modules_thread_instantiate(ctx, process_modules, el, NULL) < 0) return -1;
+	if (modules_thread_instantiate(ctx, proto_modules, el, NULL) < 0) {
 		modules_thread_detach(process_modules);
 		return -1;
 	}

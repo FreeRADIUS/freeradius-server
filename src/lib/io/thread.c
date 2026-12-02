@@ -170,11 +170,12 @@ int fr_thread_setup(fr_thread_t *out, char const *name)
  *
  * @param[in] ctx	to allocate thread-specific data in.
  * @param[in] el	event list for this thread.
+ * @param[in] filter	to apply to the list of modules to create thread-specific data for.
  * @return
  *	- 0 on success.
  *	- -1 on failure.
  */
-int fr_thread_instantiate(TALLOC_CTX *ctx, fr_event_list_t *el)
+int fr_thread_instantiate(TALLOC_CTX *ctx, fr_event_list_t *el, module_list_filter_t *filter)
 {
 #ifdef WITH_TLS
 	/*
@@ -184,11 +185,11 @@ int fr_thread_instantiate(TALLOC_CTX *ctx, fr_event_list_t *el)
 				   main_config->openssl_async_pool_max) < 0) return -1;
 #endif
 
-	if (modules_rlm_thread_instantiate(ctx, el) < 0) return -1;
+	if (modules_rlm_thread_instantiate(ctx, el, filter) < 0) return -1;
 
 	if (virtual_servers_thread_instantiate(ctx, el) < 0) return -1;
 
-	if (xlat_thread_instantiate(ctx, el) < 0) return -1;
+	if (xlat_thread_instantiate(ctx, el, filter) < 0) return -1;
 
 	if (unlang_thread_instantiate(ctx) < 0) return -1;
 

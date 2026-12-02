@@ -4769,7 +4769,7 @@ int main(int argc, char *argv[])
 		 *	Simulate thread specific instantiation
 		 */
 		if (xlat_instantiate() < 0) EXIT_WITH_FAILURE;
-		if (xlat_thread_instantiate(thread_ctx, el) < 0) EXIT_WITH_FAILURE;
+		if (xlat_thread_instantiate(thread_ctx, el, NULL) < 0) EXIT_WITH_FAILURE;
 	}
 
 	unlang_thread_instantiate(thread_ctx);

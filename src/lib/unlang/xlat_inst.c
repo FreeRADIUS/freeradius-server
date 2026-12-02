@@ -434,11 +434,12 @@ xlat_thread_inst_t *xlat_thread_instance_find(xlat_exp_t const *node)
  * @param[in] ctx	to bind instance tree lifetime to.  Must not be
  *			shared between multiple threads.
  * @param[in] el	Event list to pass to all thread instantiation functions.
+ * @param[in] filter	to apply to the list of module xlats to create thread specific data for.
  * @return
  *	- 0 on success.
  *	- -1 on failure.
  */
-int xlat_thread_instantiate(TALLOC_CTX *ctx, fr_event_list_t *el)
+int xlat_thread_instantiate(TALLOC_CTX *ctx, fr_event_list_t *el, module_list_filter_t *filter)
 {
 	fr_assert(xlat_inst_tree);
 
@@ -453,7 +454,12 @@ int xlat_thread_instantiate(TALLOC_CTX *ctx, fr_event_list_t *el)
 	fr_heap_foreach(xlat_inst_tree, xlat_inst_t, xi) {
 		int			ret;
 	     	xlat_call_t const	*call = &xi->node->call;
-	     	xlat_thread_inst_t	*xt = xlat_thread_inst_alloc(xlat_thread_inst_tree, el, xi);
+	     	xlat_thread_inst_t	*xt;
+
+		if (filter && call->func->mctx &&
+		    !module_list_filter_contains(filter, call->func->mctx->mi)) continue;
+
+		xt = xlat_thread_inst_alloc(xlat_thread_inst_tree, el, xi);
 		if (unlikely(!xt)) return -1;
 
 		DEBUG3("Instantiating xlat \"%s\" node %p, instance %p, new thread instance %p",

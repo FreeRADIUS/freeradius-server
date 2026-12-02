@@ -526,7 +526,7 @@ static void *fr_coordinate_thread(void *arg)
 	/*
 	 *	Create all the thread specific data for the coordinator thread
 	 */
-	if (fr_thread_instantiate(sc->thread.ctx, sc->thread.el) < 0) goto fail;
+	if (fr_thread_instantiate(sc->thread.ctx, sc->thread.el, NULL) < 0) goto fail;
 
 	/*
 	 *	Tell the originator that the thread has started.

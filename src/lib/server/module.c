@@ -1174,7 +1174,8 @@ int module_thread_instantiate(TALLOC_CTX *ctx, module_instance_t *mi, fr_event_l
  *	- 0 on success.
  *	- -1 on failure.
  */
-int modules_thread_instantiate(TALLOC_CTX *ctx, module_list_t const *ml, fr_event_list_t *el)
+int modules_thread_instantiate(TALLOC_CTX *ctx, module_list_t const *ml, fr_event_list_t *el,
+			       module_list_filter_t *filter)
 {
 	void			*inst;
 	fr_rb_iter_inorder_t	iter;
@@ -1192,6 +1193,8 @@ int modules_thread_instantiate(TALLOC_CTX *ctx, module_list_t const *ml, fr_even
 	     inst;
 	     inst = fr_rb_iter_next_inorder(ml->name_tree, &iter)) {
 		module_instance_t		*mi = talloc_get_type_abort(inst, module_instance_t); /* Sanity check*/
+
+		if (filter && !module_list_filter_contains(filter, mi)) continue;
 
 		if (module_thread_instantiate(ctx, mi, el) < 0) {
 			modules_thread_detach(UNCONST(module_list_t *, ml));

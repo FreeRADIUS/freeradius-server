@@ -1937,7 +1937,7 @@ int main(int argc, char *argv[])
 	 *	Simulate thread-specific instantiation
 	 */
 	fr_schedule_worker_id_set(0);
-	if (fr_thread_instantiate(thread_ctx, utt->el) < 0) {
+	if (fr_thread_instantiate(thread_ctx, utt->el, NULL) < 0) {
 		fr_perror("%s", config->name);
 		EXIT_WITH_FAILURE;
 	}

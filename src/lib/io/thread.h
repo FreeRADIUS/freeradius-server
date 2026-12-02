@@ -28,6 +28,7 @@ RCSIDH(thread_h, "$Id$")
 #include <freeradius-devel/util/event.h>
 #include <freeradius-devel/util/semaphore.h>
 #include <freeradius-devel/util/dlist.h>
+#include <freeradius-devel/server/module.h>
 
 #include <pthread.h>
 
@@ -65,7 +66,7 @@ int	fr_thread_wait_list(fr_sem_t *sem, fr_dlist_head_t *head) CC_HINT(nonnull);
 
 int	fr_thread_setup(fr_thread_t *out, char const *name) CC_HINT(nonnull);
 
-int	fr_thread_instantiate(TALLOC_CTX *ctx, fr_event_list_t *el) CC_HINT(nonnull);
+int	fr_thread_instantiate(TALLOC_CTX *ctx, fr_event_list_t *el, module_list_filter_t *filter) CC_HINT(nonnull(1,2));
 
 void	fr_thread_detach(void);
 

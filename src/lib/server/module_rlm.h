@@ -148,7 +148,8 @@ int			module_rlm_submodule_parse(TALLOC_CTX *ctx, void *out, void *parent,
  */
 void			modules_rlm_thread_detach(void);
 
-int			modules_rlm_thread_instantiate(TALLOC_CTX *ctx, fr_event_list_t *el) CC_HINT(nonnull(2));
+int			modules_rlm_thread_instantiate(TALLOC_CTX *ctx, fr_event_list_t *el,
+						       module_list_filter_t *filter) CC_HINT(nonnull(2));
 
 int			modules_rlm_coord_attach(fr_event_list_t *el) CC_HINT(nonnull);
 

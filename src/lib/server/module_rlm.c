@@ -977,9 +977,9 @@ void modules_rlm_thread_detach(void)
  *	- 0 if all modules were instantiated successfully.
  *	- -1 if a module failed instantiation.
  */
-int modules_rlm_thread_instantiate(TALLOC_CTX *ctx, fr_event_list_t *el)
+int modules_rlm_thread_instantiate(TALLOC_CTX *ctx, fr_event_list_t *el, module_list_filter_t *filter)
 {
-	return modules_thread_instantiate(ctx, rlm_modules_static, el);
+	return modules_thread_instantiate(ctx, rlm_modules_static, el, filter);
 }
 
 /** Runs the coord_attach method of all registered backend modules

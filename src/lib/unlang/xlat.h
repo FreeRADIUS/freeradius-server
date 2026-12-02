@@ -461,7 +461,7 @@ void		xlat_exp_head_verify(xlat_exp_head_t const *head);
  */
 xlat_thread_inst_t *xlat_thread_instance_find(xlat_exp_t const *node);
 
-int		xlat_thread_instantiate(TALLOC_CTX *ctx, fr_event_list_t *el);
+int		xlat_thread_instantiate(TALLOC_CTX *ctx, fr_event_list_t *el, module_list_filter_t *filter);
 
 int		xlat_instantiate(void);
 

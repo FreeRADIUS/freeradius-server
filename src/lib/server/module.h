@@ -543,8 +543,9 @@ void 			modules_thread_detach(module_list_t *ml);
 int 			module_thread_instantiate(TALLOC_CTX *ctx, module_instance_t *mi, fr_event_list_t *el)
 			CC_HINT(nonnull) CC_HINT(warn_unused_result);
 
-int			modules_thread_instantiate(TALLOC_CTX *ctx, module_list_t const *ml, fr_event_list_t *el)
-			CC_HINT(nonnull) CC_HINT(warn_unused_result);
+int			modules_thread_instantiate(TALLOC_CTX *ctx, module_list_t const *ml, fr_event_list_t *el,
+						   module_list_filter_t *filter)
+			CC_HINT(nonnull(1,2,3)) CC_HINT(warn_unused_result);
 
 int			modules_coord_attach(module_list_t const *ml, fr_event_list_t *el)
 			CC_HINT(nonnull) CC_HINT(warn_unused_result);
