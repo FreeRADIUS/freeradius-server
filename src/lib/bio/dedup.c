@@ -24,7 +24,7 @@
  * result in a duplicate reply.
  *
  * The application creates the dedup tree, and sets the compare function.  The compare function has to take
- * two #fr_bio_dedup_entry_t, and then checks `packet_ctx`.  Each protocol has its own requirements for dedup
+ * two #fr_bio_dedup_entry_t, and then checks `dedup_ctx`.  Each protocol has its own requirements for dedup
  * :( The application searches the dedup tree, and inserts new entries in the #fr_bio_dedup_receive_t
  * callback.  Only the dedup bio removes entries from the dedup tree, or when the application calls
  * fr_bio_dedup_conflict().
@@ -32,7 +32,7 @@
  * When packets are read() from the next bio, the #fr_bio_dedup_receive_t callback is run.  That callback
  * tells the dedup BIO whether or not the packet should be received, and whether or not the packet should be
  * returned to the caller.  The receive callback is also passed a #fr_bio_dedup_entry_t pointer, where the
- * packet_ctx, packet, and size are already filled out.  This entry is used to correlate requests and replies.
+ * dedup_ctx, packet, and size are already filled out.  This entry is used to correlate requests and replies.
  *
  * When packets are write() to the network, the #fr_bio_dedup_get_item_t callback is called to get the
  * previously cached #fr_bio_dedup_entry_t pointer.  This is because there is no generic way to get an
@@ -113,7 +113,7 @@ typedef enum : uint8_t {
 
 struct fr_bio_dedup_entry_s {
 	void		*uctx;
-	void		*packet_ctx;
+	void		*dedup_ctx;
 	uint8_t		*packet;	       	//!< cached packet data for finding duplicates
 	size_t		packet_size;		//!< size of the cached packet data
 	void		*reply_ctx;		//!< reply ctx
@@ -173,11 +173,6 @@ struct fr_bio_dedup_s {
 	 *	because we're not resending packets, we're just cleaning up *sent* packets when they expire.
 	 */
 	fr_bio_dedup_entry_t	*partial;
-
-	fr_bio_dedup_receive_t	receive;	//!< called when we receive a potentially new packet
-	fr_bio_dedup_release_t	release;	//!< called to release a packet
-
-	fr_bio_dedup_get_item_t	get_item;	//!< turn a packet_ctx into a #fr_bio_dedup_entry_t
 
 	fr_bio_buf_t		buffer;
 
@@ -525,7 +520,7 @@ static void fr_bio_dedup_release(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *item,
 	 */
 	(void) fr_rb_remove_by_inline_node(my->dedup, &item->dedup);
 
-	my->release((fr_bio_t *) my, item, reason);
+	my->config.release((fr_bio_t *) my, item, reason);
 
 	switch (item->state) {
 		/*
@@ -611,7 +606,7 @@ static void fr_bio_dedup_entry_free(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *it
 		item->packet = NULL;
 #endif
 		item->uctx = NULL;
-		item->packet_ctx = NULL;
+		item->dedup_ctx = NULL;
 
 		item->state = FR_BIO_DEDUP_STATE_FREE;
 		fr_bio_dedup_list_insert_head(&my->free, item);
@@ -1087,7 +1082,7 @@ static ssize_t fr_bio_dedup_write(fr_bio_t *bio, void *packet_ctx, void const *b
 	 *	really hard to write out the un-tracked data.
 	 */
 	item = NULL;
-	if (my->get_item) item = my->get_item(bio, packet_ctx);
+	if (my->config.get_item) item = my->config.get_item(bio, packet_ctx);
 
 	if (item) {
 		switch (item->state) {
@@ -1173,7 +1168,7 @@ static ssize_t fr_bio_dedup_read(fr_bio_t *bio, void *packet_ctx, void *buffer, 
 
 	*item = (fr_bio_dedup_entry_t) {
 		.my = my,
-		.packet_ctx = packet_ctx,
+		.dedup_ctx = packet_ctx,
 		.packet = buffer,
 		.packet_size = (size_t) rcode,
 		.state = FR_BIO_DEDUP_STATE_ACTIVE,
@@ -1197,7 +1192,7 @@ static ssize_t fr_bio_dedup_read(fr_bio_t *bio, void *packet_ctx, void *buffer, 
 	 *	The caller should mark any older conflicting packets by calling fr_bio_dedup_conflict().  Note
 	 *	that for sanity, we don't re-use the previous #fr_bio_dedup_entry_t.
 	 */
-	if (!my->receive(bio, item, packet_ctx)) {
+	if (!my->config.receive(bio, item, packet_ctx)) {
 		fr_assert(!fr_rb_node_inline_in_tree(&item->dedup));
 		fr_bio_dedup_entry_free(my, item);
 		return 0;
@@ -1464,14 +1459,14 @@ static int fr_bio_dedup_shutdown(fr_bio_t *bio)
 			(void) fr_bio_dedup_pending_list_remove(&my->pending, item);
 		}
 		(void) fr_rb_remove_by_inline_node(my->dedup, &item->dedup);
-		my->release((fr_bio_t *) my, item, FR_BIO_DEDUP_CANCELLED);
+		my->config.release((fr_bio_t *) my, item, FR_BIO_DEDUP_CANCELLED);
 	}
 
 	fr_assert(fr_bio_dedup_pending_list_num_elements(&my->pending) == 0);
 
 	while ((item = fr_bio_dedup_list_pop_head(&my->active)) != NULL) {
 		(void) fr_rb_remove_by_inline_node(my->dedup, &item->dedup);
-		my->release((fr_bio_t *) my, item, FR_BIO_DEDUP_CANCELLED);
+		my->config.release((fr_bio_t *) my, item, FR_BIO_DEDUP_CANCELLED);
 	}
 
 	/*
@@ -1482,7 +1477,7 @@ static int fr_bio_dedup_shutdown(fr_bio_t *bio)
 	if (my->partial) {
 		if (my->partial->state == FR_BIO_DEDUP_STATE_PARTIAL) {
 			(void) fr_rb_remove_by_inline_node(my->dedup, &my->partial->dedup);
-			my->release((fr_bio_t *) my, my->partial, FR_BIO_DEDUP_CANCELLED);
+			my->config.release((fr_bio_t *) my, my->partial, FR_BIO_DEDUP_CANCELLED);
 		}
 		my->partial = NULL;
 	}
@@ -1498,18 +1493,17 @@ static int fr_bio_dedup_shutdown(fr_bio_t *bio)
 /**  Allocate a #fr_bio_dedup_t
  *
  */
-fr_bio_t *fr_bio_dedup_alloc(TALLOC_CTX *ctx,
-			     fr_bio_dedup_receive_t receive,
-			     fr_bio_dedup_release_t release,
-			     fr_bio_dedup_get_item_t get_item,
-			     fr_bio_dedup_config_t const *cfg,
-			     fr_bio_t *next)
+fr_bio_t *fr_bio_dedup_alloc(TALLOC_CTX *ctx, fr_bio_dedup_config_t const *cfg, fr_bio_t *next)
 {
 	fr_bio_dedup_t *my;
 
 	fr_assert(cfg->el);
 	fr_assert(cfg->dedup);
 	if (!cfg->dedup) return NULL;
+
+	fr_assert(cfg->receive);
+	fr_assert(cfg->release);
+	if (!cfg->receive || !cfg->release) return NULL;
 
 	my = talloc_zero(ctx, fr_bio_dedup_t);
 	if (!my) return NULL;
@@ -1524,10 +1518,6 @@ fr_bio_t *fr_bio_dedup_alloc(TALLOC_CTX *ctx,
 	fr_bio_dedup_pending_list_init(&my->pending);
 
 	(void) fr_rb_inline_init(&my->rb, fr_bio_dedup_entry_t, node, _entry_cmp, NULL);
-
-	my->receive = receive;
-	my->release = release;
-	my->get_item = get_item;
 
 	my->el = cfg->el;
 	my->dedup = cfg->dedup;

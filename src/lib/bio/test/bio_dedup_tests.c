@@ -198,8 +198,11 @@ static fr_bio_t *test_dedup_alloc_max(TALLOC_CTX *ctx, fr_bio_dedup_config_t *cf
 	if (!stub) return NULL;
 
 	cfg->max_active = max_active;
+	cfg->receive = dedup_receive;
+	cfg->release = dedup_release;
+	cfg->get_item = dedup_get_item;
 
-	return fr_bio_dedup_alloc(ctx, dedup_receive, dedup_release, dedup_get_item, cfg, stub);
+	return fr_bio_dedup_alloc(ctx, cfg, stub);
 }
 
 /** Allocate a dedup bio with at most two entries in use, and a one-second lifetime.

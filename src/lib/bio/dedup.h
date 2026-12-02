@@ -24,7 +24,7 @@
  * against a dedup tree.  Duplicate packets are suppressed.
  *
  * The application creates the dedup tree, and sets the compare function.  The compare function has to take
- * two #fr_bio_dedup_entry_t, and then checks `packet_ctx`.  Each protocol has its own requirements for dedup.
+ * two #fr_bio_dedup_entry_t, and then checks `dedup_ctx`.  Each protocol has its own requirements for dedup.
  * The application searches the dedup tree, and inserts new entries in the #fr_bio_dedup_receive_t callback.
  * Only the dedup bio removes entries from the dedup tree.
  *
@@ -43,29 +43,12 @@ RCSIDH(lib_bio_dedup_h, "$Id$")
 #include <freeradius-devel/util/event.h>
 #include <freeradius-devel/util/rb.h>
 
-typedef struct {
-	fr_event_list_t		*el;		//!< event list
-
-	fr_time_delta_t		lifetime;	//!< default lifetime of dedup entry
-
-	fr_rb_tree_t		*dedup;		//!< application-supplied dedup tree, using the inline
-						///< #fr_bio_dedup_entry_t.dedup node.  It MUST be set, and
-						///< must outlive the bio.
-
-	uint32_t		max_active;	//!< maximum number of entries in use.  At the limit, the dedup
-						///< bio pauses reads.  Zero means 1024.  The maximum is (1 << 18).
-
-	uint32_t		max_free;	//!< maximum number of entries in the free list.  The dedup bio
-						///< frees any entry over the limit.  Zero means 1024.  The
-						///< maximum is (1 << 18).
-} fr_bio_dedup_config_t;
-
 typedef struct fr_bio_dedup_entry_s fr_bio_dedup_entry_t;
 
 #ifndef _BIO_DEDUP_PRIVATE
 struct  fr_bio_dedup_entry_s {
 	void		*uctx;			//!< user-writable context
-	void		*packet_ctx;		//!< packet_ctx for dedup purposes
+	void		*dedup_ctx;		//!< context for dedup purposes
 	uint8_t		*packet;	       	//!< cached packet data.
 	size_t		packet_size;		//!< size of the cached packet data
 	void		*reply_ctx;		//!< reply ctx
@@ -117,12 +100,30 @@ typedef void	(*fr_bio_dedup_release_t)(fr_bio_t *bio, fr_bio_dedup_entry_t *item
 
 typedef fr_bio_dedup_entry_t *(*fr_bio_dedup_get_item_t)(fr_bio_t *bio, void *packet_ctx);
 
-fr_bio_t	*fr_bio_dedup_alloc(TALLOC_CTX *ctx,
-				    fr_bio_dedup_receive_t receive,
-				    fr_bio_dedup_release_t release,
-				    fr_bio_dedup_get_item_t get_item,
-				    fr_bio_dedup_config_t const *cfg,
-				    fr_bio_t *next) CC_HINT(nonnull(1,2,3,5,6));
+typedef struct {
+	fr_event_list_t		*el;		//!< event list
+
+	fr_time_delta_t		lifetime;	//!< default lifetime of dedup entry
+
+	fr_rb_tree_t		*dedup;		//!< application-supplied dedup tree, using the inline
+						///< #fr_bio_dedup_entry_t.dedup node.  It MUST be set, and
+						///< must outlive the bio.
+
+	fr_bio_dedup_receive_t	receive;	//!< called when we receive a potentially new packet.
+						///< It MUST be set.
+	fr_bio_dedup_release_t	release;	//!< called to release a packet.  It MUST be set.
+	fr_bio_dedup_get_item_t	get_item;	//!< turn a packet_ctx into a #fr_bio_dedup_entry_t.
+						///< May be NULL.
+
+	uint32_t		max_active;	//!< maximum number of entries in use.  At the limit, the dedup
+						///< bio pauses reads.  Zero means 1024.  The maximum is (1 << 18).
+
+	uint32_t		max_free;	//!< maximum number of entries in the free list.  The dedup bio
+						///< frees any entry over the limit.  Zero means 1024.  The
+						///< maximum is (1 << 18).
+} fr_bio_dedup_config_t;
+
+fr_bio_t	*fr_bio_dedup_alloc(TALLOC_CTX *ctx, fr_bio_dedup_config_t const *cfg, fr_bio_t *next) CC_HINT(nonnull);
 
 void		fr_bio_dedup_entry_cancel(fr_bio_t *bio, fr_bio_dedup_entry_t *item) CC_HINT(nonnull);
 
