@@ -25,8 +25,9 @@
  *
  * The application creates the dedup tree, and sets the compare function.  The compare function has to take
  * two #fr_bio_dedup_entry_t, and then checks `dedup_ctx`.  Each protocol has its own requirements for dedup.
- * The application searches the dedup tree, and inserts new entries in the #fr_bio_dedup_receive_t callback.
- * Only the dedup bio removes entries from the dedup tree.
+ * The dedup bio creates the dedup context of each packet with the `dedup_ctx` callback, searches the dedup
+ * tree, and inserts new entries.  Only the dedup bio inserts entries into the dedup tree, or removes
+ * entries from the dedup tree.
  *
  * When `max_active` entries are in use, the dedup bio pauses reads, and calls the `read_blocked` callback.
  * While reads are paused, fr_bio_read() on the dedup bio returns IO_WOULD_BLOCK, and any unread packet
@@ -42,6 +43,7 @@ RCSIDH(lib_bio_dedup_h, "$Id$")
 
 #include <freeradius-devel/util/event.h>
 #include <freeradius-devel/util/rb.h>
+#include <freeradius-devel/bio/protocol.h>
 
 typedef struct fr_bio_dedup_entry_s fr_bio_dedup_entry_t;
 
@@ -67,20 +69,17 @@ typedef enum : uint8_t {
 	FR_BIO_DEDUP_NO_REPLY,			//!< We're not replying to this item.
 } fr_bio_dedup_release_reason_t;
 
-/** Callback on read to see if we should receive the packet.
+/** Tell the application that the packet of the current read has the entry `item`
  *
- *  The caller should cache item, unless it's a duplicate request.
- *
- *  If it's a duplicate request, the caller should call fr_bio_dedup_respond() to write out the reply.
+ *  The dedup bio calls `receive` for a new packet only, and after the dedup bio has put `item` into the dedup
+ *  tree and the active list.  The application should store `item` in a field of `packet_ctx`, so that it can
+ *  find the entry later.  The callback MUST NOT call any other dedup function.
  *
  *  @param bio		the binary IO handler
- *  @param item		new item assigned to this potential packet
- *  @param packet_ctx	per-packet context for the response
- *  @return
- *	- false - discard the packet
- *	- true - create a new entry for the packet
+ *  @param item		the entry for the packet
+ *  @param packet_ctx	the `packet_ctx` passed to fr_bio_read()
  */
-typedef bool (*fr_bio_dedup_receive_t)(fr_bio_t *bio, fr_bio_dedup_entry_t *item, void *packet_ctx);
+typedef void (*fr_bio_dedup_receive_t)(fr_bio_t *bio, fr_bio_dedup_entry_t *item, void *packet_ctx);
 
 /** Callback on release the packet (timeout, or cancelled by the application)
  *
@@ -109,8 +108,14 @@ typedef struct {
 						///< #fr_bio_dedup_entry_t.dedup node.  It MUST be set, and
 						///< must outlive the bio.
 
-	fr_bio_dedup_receive_t	receive;	//!< called when we receive a potentially new packet.
-						///< It MUST be set.
+	fr_protocol_dedup_ctx_t	dedup_ctx;	//!< create the dedup context of a packet.  It MUST be set.
+	fr_cmp_t		duplicate_cmp;	//!< returns 0 when two entries with the same key hold the same
+						///< packet, i.e. the newer packet is a duplicate.  Non-zero
+						///< means that the newer packet conflicts with the older
+						///< packet.  It MUST be set.
+
+	fr_bio_dedup_receive_t	receive;	//!< tell the application which entry the dedup bio created
+						///< for a new packet.  It MUST be set.
 	fr_bio_dedup_release_t	release;	//!< called to release a packet.  It MUST be set.
 	fr_bio_dedup_get_item_t	get_item;	//!< turn a packet_ctx into a #fr_bio_dedup_entry_t.
 						///< May be NULL.

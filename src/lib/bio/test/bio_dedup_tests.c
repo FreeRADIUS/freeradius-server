@@ -38,40 +38,75 @@ static uint8_t			reply[4] = { 5, 6, 7, 8 };
 static int			packet_ctx;		//!< the tests pass only the address of packet_ctx
 
 /*
- *	The application's dedup tree.  The stub transport returns the same request on every read, so the
- *	tests use a key in `uctx` instead of the packet contents.  Each request gets a new key, unless
- *	`same_key` is set.  Because every request has the same key when `same_key` is set, each request
- *	conflicts with the previous request.
+ *	The stub transport returns the same request on every read, so the tests do not compare the packet
+ *	data.  Instead, the `dedup_ctx` callback creates a dedup context which holds a key and a fake
+ *	contents value.  Each request gets a new key, unless `same_key` is set.  Each request gets a new
+ *	contents value, unless `same_contents` is set.  With `same_key` set, a request is a duplicate when
+ *	`same_contents` is also set, and conflicts with the previous request when `same_contents` is not
+ *	set.
  */
+typedef struct {
+	uintptr_t		key;		//!< the key for the dedup tree
+	uintptr_t		contents;	//!< the `duplicate_cmp` callback compares the contents
+} test_dedup_ctx_t;
+
 static fr_rb_tree_t		*dedup_tree;
 static uintptr_t		next_key;
 static bool			same_key;
+static uintptr_t		next_contents;
+static bool			same_contents;
+static bool			discard_packet;		//!< the `dedup_ctx` callback returns NULL
+static void			*dedup_ctx_parent;	//!< the ctx passed to the last `dedup_ctx` callback
+static int			receive_count;		//!< number of calls to the receive callback
+
+static void *dedup_ctx_alloc(TALLOC_CTX *ctx, UNUSED uint8_t const *packet, UNUSED size_t packet_len,
+			     UNUSED void *uctx)
+{
+	test_dedup_ctx_t *dctx;
+
+	dedup_ctx_parent = ctx;
+
+	if (discard_packet) return NULL;
+
+	dctx = talloc(ctx, test_dedup_ctx_t);
+	if (!dctx) return NULL;
+
+	dctx->key = next_key;
+	if (!same_key) next_key++;
+
+	dctx->contents = next_contents;
+	if (!same_contents) next_contents++;
+
+	return dctx;
+}
 
 static fr_cmp_ret_t dedup_key_cmp(void const *one, void const *two)
 {
 	fr_bio_dedup_entry_t const *a = one, *b = two;
+	test_dedup_ctx_t const *dctx_a = talloc_get_type_abort_const(a->dedup_ctx, test_dedup_ctx_t);
+	test_dedup_ctx_t const *dctx_b = talloc_get_type_abort_const(b->dedup_ctx, test_dedup_ctx_t);
 
-	return CMP((uintptr_t) a->uctx, (uintptr_t) b->uctx);
+	return CMP(dctx_a->key, dctx_b->key);
 }
 
-/** Search the dedup tree for an entry with the same key.  Mark the old entry as conflicting, and insert
- *  the new entry.  The application never removes entries from the dedup tree.  Only the dedup bio
- *  removes entries from the dedup tree.
- */
-static bool dedup_receive(fr_bio_t *bio, fr_bio_dedup_entry_t *dedup_ctx, UNUSED void *pctx)
+static fr_cmp_ret_t dedup_duplicate_cmp(void const *one, void const *two)
 {
-	fr_bio_dedup_entry_t *old = NULL;
+	fr_bio_dedup_entry_t const *a = one, *b = two;
+	test_dedup_ctx_t const *dctx_a = talloc_get_type_abort_const(a->dedup_ctx, test_dedup_ctx_t);
+	test_dedup_ctx_t const *dctx_b = talloc_get_type_abort_const(b->dedup_ctx, test_dedup_ctx_t);
 
-	dedup_ctx->uctx = (void *) next_key;
-	if (!same_key) next_key++;
+	return CMP(dctx_a->contents, dctx_b->contents);
+}
 
-	if (fr_rb_find((void **) &old, dedup_tree, dedup_ctx) < 0) return false;
-	if (old && (fr_bio_dedup_conflict(bio, old) < 0)) return false;
+/** Save the entry of the new packet.  The dedup bio has already put the entry into the dedup tree.
+ */
+static void dedup_receive(UNUSED fr_bio_t *bio, fr_bio_dedup_entry_t *item, UNUSED void *pctx)
+{
+	TEST_MSG("received entry is not in the dedup tree");
+	TEST_CHECK(fr_rb_node_inline_in_tree(&item->dedup));
 
-	if (fr_rb_insert(dedup_tree, dedup_ctx) != 0) return false;
-
-	saved_item = dedup_ctx;
-	return true;
+	receive_count++;
+	saved_item = item;
 }
 
 static void dedup_release(UNUSED fr_bio_t *bio, fr_bio_dedup_entry_t *dedup_ctx,
@@ -188,6 +223,11 @@ static fr_bio_t *test_dedup_alloc_max(TALLOC_CTX *ctx, fr_bio_dedup_config_t *cf
 	 */
 	next_key = 1;
 	same_key = false;
+	next_contents = 1;
+	same_contents = false;
+	discard_packet = false;
+	dedup_ctx_parent = NULL;
+	receive_count = 0;
 
 	dedup_tree = fr_rb_inline_talloc_alloc(ctx, fr_bio_dedup_entry_t, dedup, dedup_key_cmp, NULL);
 	if (!dedup_tree) return NULL;
@@ -198,6 +238,8 @@ static fr_bio_t *test_dedup_alloc_max(TALLOC_CTX *ctx, fr_bio_dedup_config_t *cf
 	if (!stub) return NULL;
 
 	cfg->max_active = max_active;
+	cfg->dedup_ctx = dedup_ctx_alloc;
+	cfg->duplicate_cmp = dedup_duplicate_cmp;
 	cfg->receive = dedup_receive;
 	cfg->release = dedup_release;
 	cfg->get_item = dedup_get_item;
@@ -1279,11 +1321,10 @@ done:
 
 /** The dedup bio removes entries from the application's dedup tree.
  *
- *  Two requests have the same key.  The receive callback calls fr_bio_dedup_conflict() on the older
- *  entry.  fr_bio_dedup_conflict() removes the older entry from the dedup tree, so that the receive
- *  callback can insert the newer entry.  When the older request finishes, the dedup bio releases the
- *  older entry, and the newer entry stays in the dedup tree.  The newer entry leaves the dedup tree when
- *  the newer entry expires.
+ *  Two requests have the same key.  The dedup bio calls fr_bio_dedup_conflict() on the older entry,
+ *  which removes the older entry from the dedup tree.  The dedup bio then inserts the newer entry.
+ *  When the older request finishes, the dedup bio releases the older entry, and the newer entry stays in
+ *  the dedup tree.  The newer entry leaves the dedup tree when the newer entry expires.
  */
 static void test_conflict_tree(void)
 {
@@ -1358,6 +1399,197 @@ static void test_shutdown_tree(void)
 	talloc_free(dedup);
 	TEST_CHECK_RET(cancelled_count, 2);
 	TEST_CHECK_RET((int) fr_rb_num_elements(dedup_tree), 0);
+
+done:
+	talloc_free(ctx);
+}
+
+/** Read a request which the dedup bio discards.  fr_bio_read() returns 0, and the dedup bio does not call
+ *  the receive callback.
+ */
+static bool test_read_discarded(fr_bio_t *dedup, uint8_t *buffer, size_t size)
+{
+	int count = receive_count;
+
+	saved_item = NULL;
+
+	if (fr_bio_read(dedup, &packet_ctx, buffer, size) != 0) return false;
+
+	return (receive_count == count) && !saved_item;
+}
+
+/** When the `dedup_ctx` callback returns NULL, the dedup bio discards the packet, and the entry goes back to
+ *  the free list.
+ */
+static void test_dedup_ctx_discard(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = {};
+	fr_bio_t		*dedup;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	TEST_CASE("the dedup bio discards a packet with no dedup context, and does not call receive");
+	discard_packet = true;
+	TEST_CHECK(test_read_discarded(dedup, buffer, sizeof(buffer)));
+	TEST_CHECK_RET(receive_count, 0);
+
+	TEST_CASE("the entry is on the free list, and the next read uses the same entry");
+	TEST_CHECK_RET(test_count_entries(dedup), 1);
+	discard_packet = false;
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	TEST_CHECK_RET(test_count_entries(dedup), 1);
+	TEST_CHECK_RET(receive_count, 1);
+
+done:
+	talloc_free(ctx);
+}
+
+/** The dedup bio discards a duplicate of an entry which the application has not replied to.  The dedup bio
+ *  does not write the reply, even when the application has set the `reply` field of the entry.
+ */
+static void test_duplicate_active(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = {};
+	fr_bio_t		*dedup;
+	fr_bio_dedup_entry_t	*item;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	same_key = true;
+	same_contents = true;
+
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	item = saved_item;
+	if (!item) goto done;
+
+	TEST_CASE("the duplicate is discarded, and the reply is not written");
+	TEST_CHECK(test_read_discarded(dedup, buffer, sizeof(buffer)));
+	TEST_CHECK_RET(receive_count, 1);
+	TEST_CHECK_RET((int) stub_bytes, 0);
+
+	TEST_CASE("the dedup context of the duplicate is freed with the discarded entry");
+	TEST_CHECK(dedup_ctx_parent != item);
+	TEST_CHECK_RET((int) talloc_total_blocks(dedup_ctx_parent), 1);
+
+	TEST_CASE("the original entry is still in the dedup tree, and is still active");
+	TEST_CHECK(fr_rb_node_inline_in_tree(&item->dedup));
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, item), (int) sizeof(reply));
+	TEST_CHECK_RET((int) stub_bytes, (int) sizeof(reply));
+
+done:
+	talloc_free(ctx);
+}
+
+/** The dedup bio discards a duplicate of an entry in #FR_BIO_DEDUP_STATE_NO_REPLY, and the entry stays in
+ *  the active list.
+ */
+static void test_duplicate_no_reply(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = {};
+	fr_bio_t		*dedup;
+	fr_bio_dedup_entry_t	*item;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	same_key = true;
+	same_contents = true;
+
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	item = saved_item;
+	if (!item) goto done;
+	TEST_CHECK_RET(fr_bio_dedup_no_reply(dedup, item), 0);
+
+	TEST_CASE("the duplicate is discarded, and nothing is written");
+	TEST_CHECK(test_read_discarded(dedup, buffer, sizeof(buffer)));
+	TEST_CHECK_RET((int) stub_bytes, 0);
+
+	TEST_CASE("the entry is still active, so the entry does not expire");
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(expired_count + no_reply_count, 0);
+
+	TEST_CASE("the entry expires after the application finishes the request");
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, item), 0);
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(expired_count + no_reply_count, 1);
+	TEST_CHECK_RET((int) stub_bytes, 0);
+
+done:
+	talloc_free(ctx);
+}
+
+/** The dedup bio discards a duplicate of a replied entry, and writes the reply again.
+ */
+static void test_duplicate_replied(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = {};
+	fr_bio_t		*dedup;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	same_key = true;
+	same_contents = true;
+
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	if (!saved_item) goto done;
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, saved_item), (int) sizeof(reply));
+
+	TEST_CASE("the duplicate is discarded, and the reply is written again");
+	TEST_CHECK(test_read_discarded(dedup, buffer, sizeof(buffer)));
+	TEST_CHECK_RET((int) stub_bytes, (int) (2 * sizeof(reply)));
+	TEST_CHECK_RET(receive_count, 1);
+
+	TEST_CASE("the entry expires once");
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(expired_count, 1);
+
+done:
+	talloc_free(ctx);
+}
+
+/** A newer request with the same key, for which the `duplicate_cmp` callback returns non-zero, conflicts
+ *  with the older request.  The dedup bio releases an older entry which has a reply immediately.
+ */
+static void test_conflict_replied(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = {};
+	fr_bio_t		*dedup;
+	fr_bio_dedup_entry_t	*older;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	same_key = true;
+
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	older = saved_item;
+	if (!older) goto done;
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, older), (int) sizeof(reply));
+
+	TEST_CASE("the newer request is received, and the older entry is released");
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	TEST_CHECK_RET(receive_count, 2);
+	TEST_CHECK_RET(cancelled_count, 1);
+	TEST_CHECK_RET((int) stub_bytes, (int) sizeof(reply));
+	TEST_CHECK_RET((int) fr_rb_num_elements(dedup_tree), 1);
 
 done:
 	talloc_free(ctx);
@@ -1483,5 +1715,10 @@ TEST_LIST = {
 	{ "conflict_tree",		test_conflict_tree },
 	{ "shutdown_tree",		test_shutdown_tree },
 	{ "max_active_pauses_reads",	test_max_active_pauses_reads },
+	{ "dedup_ctx_discard",		test_dedup_ctx_discard },
+	{ "duplicate_active",		test_duplicate_active },
+	{ "duplicate_no_reply",		test_duplicate_no_reply },
+	{ "duplicate_replied",		test_duplicate_replied },
+	{ "conflict_replied",		test_conflict_replied },
 	TEST_TERMINATOR
 };

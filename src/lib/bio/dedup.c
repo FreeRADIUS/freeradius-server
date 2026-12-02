@@ -25,14 +25,26 @@
  *
  * The application creates the dedup tree, and sets the compare function.  The compare function has to take
  * two #fr_bio_dedup_entry_t, and then checks `dedup_ctx`.  Each protocol has its own requirements for dedup
- * :( The application searches the dedup tree, and inserts new entries in the #fr_bio_dedup_receive_t
- * callback.  Only the dedup bio removes entries from the dedup tree, or when the application calls
- * fr_bio_dedup_conflict().
+ * :( Only the dedup bio inserts entries into the dedup tree, or removes entries from the dedup tree.
  *
- * When packets are read() from the next bio, the #fr_bio_dedup_receive_t callback is run.  That callback
- * tells the dedup BIO whether or not the packet should be received, and whether or not the packet should be
- * returned to the caller.  The receive callback is also passed a #fr_bio_dedup_entry_t pointer, where the
- * dedup_ctx, packet, and size are already filled out.  This entry is used to correlate requests and replies.
+ * After a packet is read() from the next bio, the `dedup_ctx` callback is run to create a dedup context for
+ * this packet.  If the callback fails, the packet is discarded.  The dedup bio then looks the dedup_ctx up on
+ * the dedup tree.  If it finds an existing request, it checks what to do:
+ *
+ * - the packet is an exact duplicate (duplicate_cmp() == 0), then check for a reply.
+ *   - If there's no reply, we just discard the packet.  @todo - inform the application that there's a duplicate
+ *     retransmission
+ *   - If there is a cached reply, we try to resend that reply.  If the socket is blocked, we don't do anything.
+ *      @todo - double check this and what to do here!
+
+ * - if the new packet is different (duplicate_cmp() != 0), then the new packet conflicts with the old one.
+ *   cancel the only one (if it's running), or free if (if it's replied).  Replace the old item with the new
+ *   one via fr_bio_dedup_conflict(), and receive the new packet.
+ *
+ * For a new request, the dedup bio inserts the entry into the dedup tree and the active list, and then calls
+ * the #fr_bio_dedup_receive_t callback.  The application's receive callback should store the
+ * #fr_bio_dedup_entry_t pointer in the `packet_ctx` of the read.  The application can then use the entry to
+ * correlate requests and replies.
  *
  * When packets are write() to the network, the #fr_bio_dedup_get_item_t callback is called to get the
  * previously cached #fr_bio_dedup_entry_t pointer.  This is because there is no generic way to get an
@@ -45,10 +57,10 @@
  *
  * The entry needs to be cached in order to maintain the internal tracking used by the dedup BIO.
  *
- * On client retransmit, the #fr_bio_dedup_receive_t callback is run, just as if it is a new packet.  The
- * dedup BIO does not know if the received data is a new packet until the #fr_bio_dedup_receive_t callback
- * says so.  On duplicate client request, the #fr_bio_dedup_receive_t callback can call fr_bio_dedup_respond()
- * to send a duplicate reply.  That call bypasses the normal dedup stack, and writes directly to the next bio.
+ * When a client retransmits a request, the dedup bio finds the older entry in the dedup tree, and the
+ * `duplicate_cmp` callback returns 0.  The dedup bio writes the cached reply directly to the next bio, and
+ * does not go through the write() function of the dedup bio.  The dedup bio does not call the
+ * #fr_bio_dedup_receive_t callback for a duplicate request.
  *
  * The calling application can also call fr_bio_dedup_respond() as soon as it has a reply.  i.e. skip the BIO
  * write() call.  That works, and is safe.
@@ -69,9 +81,10 @@
  *    entry stays in the dedup BIO until it expires.  Retransmitted requests see the cached entry, and don't
  *    send a reply.
  *
- * 2. A newer request conflicts with an older request.  The application calls fr_bio_dedup_conflict() for the
- *    old request, but is likely to still be running the old request.  When the old request is done, the
- *    application calls fr_bio_dedup_respond() which notices that the entry is done, and releases it.
+ * 2. A newer request conflicts with an older request.  The dedup bio calls fr_bio_dedup_conflict() for the
+ *    older entry, but the application is likely to still be running the older request.  When the older
+ *    request finishes, the application calls fr_bio_dedup_respond(), which sees that the entry is in
+ *    #FR_BIO_DEDUP_STATE_CLEANUP, and releases the entry without writing the reply.
  *
  * @copyright 2026 Network RADIUS SAS (legal@networkradius.com)
  */
@@ -606,6 +619,13 @@ static void fr_bio_dedup_entry_free(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *it
 		item->packet = NULL;
 #endif
 		item->uctx = NULL;
+
+		/*
+		 *	The dedup bio passes the entry as the talloc ctx of the `dedup_ctx` callback, so that
+		 *	the application can allocate things off of the `item`, such as the dedup_ctx.
+		 *	However, there is no requirement that dedup_ctx is talloc'd.
+		 */
+		talloc_free_children(item);
 		item->dedup_ctx = NULL;
 
 		item->state = FR_BIO_DEDUP_STATE_FREE;
@@ -1130,6 +1150,57 @@ static ssize_t fr_bio_dedup_write(fr_bio_t *bio, void *packet_ctx, void const *b
 	return fr_bio_dedup_blocked_data(my, buffer, size, rcode);
 }
 
+/** Search the dedup tree for a new packet, and insert the entry for a new request
+ *
+ *  For a duplicate request, the dedup bio writes the cached reply again if the reply was already written.
+ *  For a conflicting request, the dedup bio calls fr_bio_dedup_conflict() on the older entry.
+ *
+ *  @param my		the dedup bio
+ *  @param item		the entry for the packet which was just read
+ *  @param packet_ctx	the `packet_ctx` of the read
+ *  @return
+ *	- false - discard the packet.  The entry is not in the dedup tree.
+ *	- true - the packet is a new request, and the entry is in the dedup tree.
+ */
+static bool fr_bio_dedup_check(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *item, void *packet_ctx)
+{
+	fr_bio_dedup_entry_t *old;
+
+	item->dedup_ctx = my->config.dedup_ctx(item, item->packet, item->packet_size, packet_ctx);
+	if (!item->dedup_ctx) return false;
+
+	/*
+	 *	There's no matching item by key, we're done.
+	 */
+	if (fr_rb_find((void **) &old, my->dedup, item) < 0) return false;
+
+	/*
+	 *	There is a pre-existing item by key.  It could be the same packet, or a different one.
+	 *
+	 *	Do a more complete packet comparison.  If it's the same packet, then reply (or not), depending
+	 *	on if we had a reply.
+	 *
+	 *	Otherwise, mark the old packet as conflicting, and accept the new packet.
+	 */
+	if (old) {
+		if (my->config.duplicate_cmp(old, item) == 0) {
+			/*
+			 *	Skip NO_REPLY, PENDING, and PARTIAL states.
+			 */
+			if (old->state == FR_BIO_DEDUP_STATE_REPLIED) (void) fr_bio_dedup_respond(&my->bio, old);
+
+			/*
+			 *	@todo - ping the application that there's a duplicate packet.
+			 */
+			return false;
+		}
+
+		if (fr_bio_dedup_conflict(&my->bio, old) < 0) return false;
+	}
+
+	return (fr_rb_insert(my->dedup, item) == 0);
+}
+
 static ssize_t fr_bio_dedup_read(fr_bio_t *bio, void *packet_ctx, void *buffer, size_t size)
 {
 	ssize_t rcode;
@@ -1168,37 +1239,26 @@ static ssize_t fr_bio_dedup_read(fr_bio_t *bio, void *packet_ctx, void *buffer, 
 
 	*item = (fr_bio_dedup_entry_t) {
 		.my = my,
-		.dedup_ctx = packet_ctx,
 		.packet = buffer,
 		.packet_size = (size_t) rcode,
 		.state = FR_BIO_DEDUP_STATE_ACTIVE,
 	};
 
 	/*
-	 *	See if we want to receive this packet.  If this isn't something we need to receive, then we
-	 *	just discard it.
-	 *
-	 *	The "receive" function updates `packet_ctx`, and searches the dedup tree for a previous
-	 *	request.  For a new request, the "receive" function inserts the entry into the dedup tree.
-	 *	For a duplicate request, the "receive" function needs to call fr_bio_dedup_respond() to send a
-	 *	duplicate reply, and then returns `false`, so that the dedup bio stops processing the packet.
-	 *
-	 *	The application can also call fr_bio_dedup_entry_extend() in order to extend the lifetime of a
-	 *	packet which has a cached response.
-	 *
-	 *	If we're NOT going to process this packet, then the entry goes back into the free list, or is
-	 *	freed if the free list is full.
-	 *
-	 *	The caller should mark any older conflicting packets by calling fr_bio_dedup_conflict().  Note
-	 *	that for sanity, we don't re-use the previous #fr_bio_dedup_entry_t.
+	 *	Do we receive this packet?  If not, put it back into the free list.
 	 */
-	if (!my->config.receive(bio, item, packet_ctx)) {
+	if (!fr_bio_dedup_check(my, item, packet_ctx)) {
 		fr_assert(!fr_rb_node_inline_in_tree(&item->dedup));
 		fr_bio_dedup_entry_free(my, item);
 		return 0;
 	}
 
 	fr_bio_dedup_list_insert_tail(&my->active, item);
+
+	/*
+	 *	Tell the application that we've received a packet.
+	 */
+	my->config.receive(bio, item, packet_ctx);
 
 	/*
 	 *	We've hit our limit of packets to process.  Pause reads until an entry is freed.
@@ -1367,26 +1427,26 @@ int fr_bio_dedup_no_reply(UNUSED fr_bio_t *bio, fr_bio_dedup_entry_t *item)
 
 /** Mark an entry as conflicting with a newer request
  *
- *  The application calls this function from the #fr_bio_dedup_receive_t callback, when a newer request is
- *  found to conflict with an older request which the application is still processing.  The old entry stays in
- *  the active list, but is marked as #FR_BIO_DEDUP_STATE_CLEANUP.  The entry is then released when the
- *  application finishes processing the older request, and calls fr_bio_dedup_respond().
+ *  The dedup bio calls this function when a newer request is found to conflict with an older request which
+ *  the application may still be processing.  The old entry stays in the active list, but is marked as
+ *  #FR_BIO_DEDUP_STATE_CLEANUP.  The entry is then released when the application finishes processing the
+ *  older request, and calls fr_bio_dedup_respond().
  *
  *  If the application has already finished processing the older request, the entry is released now, with
  *  reason #FR_BIO_DEDUP_CANCELLED.
  *
  *  - Replied, or "no reply" and waiting to expire.  The entry is released.
- *  - Pending reply.  The reply is removed from the write queue (so we don't write it), and the entry is released.
+ *  - Pending reply.  The dedup bio removes the entry from the pending list, and releases the entry.
  *  - Reply partially written.  The rest of the reply is still written, as the next bio has already
  *    started writing the reply.  The entry is marked #FR_BIO_DEDUP_STATE_CANCELLED, and goes back to the
  *    free list once the write finishes.
  *
- *  Any other state is an application error.  Because the dedup bio has already removed a cancelled,
- *  cleanup, or free entry from the dedup tree, the application cannot find the entry to pass to this
- *  function.
+ *  Any other state is a programming error.  Because the dedup bio has already removed a cancelled,
+ *  cleanup, or free entry from the dedup tree, neither fr_bio_dedup_check() nor the application can find
+ *  the entry to pass to this function.
  *
  *  @param bio		the binary IO handler
- *  @param item		the older entry, which conflicts with the request passed to #fr_bio_dedup_receive_t
+ *  @param item		the older entry, which conflicts with a newer request
  *  @return
  *	- <0 error, the entry is unchanged
  *	- 0 success
@@ -1396,8 +1456,8 @@ int fr_bio_dedup_conflict(fr_bio_t *bio, fr_bio_dedup_entry_t *item)
 	fr_bio_dedup_t *my = talloc_get_type_abort(bio, fr_bio_dedup_t);
 
 	/*
-	 *	Remove the older entry from the dedup tree, so that the application can insert the newer
-	 *	entry, which has the same key.  An entry marked #FR_BIO_DEDUP_STATE_CLEANUP stays in the
+	 *	Remove the older entry from the dedup tree, so that fr_bio_dedup_check() can insert the
+	 *	newer entry, which has the same key.  An entry marked #FR_BIO_DEDUP_STATE_CLEANUP stays in the
 	 *	active list, but is no longer in the dedup tree.
 	 */
 	(void) fr_rb_remove_by_inline_node(my->dedup, &item->dedup);
@@ -1501,9 +1561,11 @@ fr_bio_t *fr_bio_dedup_alloc(TALLOC_CTX *ctx, fr_bio_dedup_config_t const *cfg, 
 	fr_assert(cfg->dedup);
 	if (!cfg->dedup) return NULL;
 
+	fr_assert(cfg->dedup_ctx);
+	fr_assert(cfg->duplicate_cmp);
 	fr_assert(cfg->receive);
 	fr_assert(cfg->release);
-	if (!cfg->receive || !cfg->release) return NULL;
+	if (!cfg->dedup_ctx || !cfg->duplicate_cmp || !cfg->receive || !cfg->release) return NULL;
 
 	my = talloc_zero(ctx, fr_bio_dedup_t);
 	if (!my) return NULL;
