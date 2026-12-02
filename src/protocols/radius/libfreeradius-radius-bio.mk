@@ -10,8 +10,6 @@ SOURCES		:= client.c \
 		   client_udp.c \
 		   client_tcp.c \
 		   id.c \
-		   bio.c \
-		   server.c \
-		   server_udp.c
+		   bio.c
 
 TGT_PREREQS	:= $(LIBFREERADIUS_UTIL) libfreeradius-radius$(L) libfreeradius-bio$(L)
