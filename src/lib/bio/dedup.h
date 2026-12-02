@@ -31,10 +31,10 @@
  * When `max_active` entries are in use, the dedup bio pauses reads, and calls the `read_blocked` callback.
  * While reads are paused, fr_bio_read() on the dedup bio returns IO_WOULD_BLOCK, and any unread packet
  * stays in the next bio.  When an entry stops being in use, the dedup bio resumes reads, and calls the
- * `read_resume` callback.  The application sets the callbacks on the dedup bio with fr_bio_cb_set().  The
- * dedup bio can release an entry from inside the expiry timer, or while writing a reply.  Because the
- * expiry timer or the write is still running when the `read_resume` callback runs, the `read_resume`
- * callback should only re-enable read events, and should not read from the dedup bio.
+ * `read_resume` callback.  The application sets the callbacks on the dedup bio with fr_bio_cb_set().
+ * Because reads stay paused until the `read_resume` callback returns, a read from inside the
+ * `read_resume` callback returns IO_WOULD_BLOCK.  The `read_resume` callback should only mark the file
+ * descriptor (FD) as readable, and should not read from the dedup bio.
  *
  * @copyright 2024 Network RADIUS SAS (legal@networkradius.com)
  */

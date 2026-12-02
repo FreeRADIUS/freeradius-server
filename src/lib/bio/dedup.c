@@ -618,14 +618,16 @@ static void fr_bio_dedup_entry_free(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *it
 	}
 
 	/*
-	 *	If reads are paused, then resume reads after freeing an entry.
+	 *	If reads are paused, then tell the application to resume reads after freeing an entry, but
+	 *	don't allow reads to resume until this function returns.  The `read_resume` callback should
+	 *	only mark the file descriptor (FD) as readable.
 	 */
 	if (my->read_paused) {
 		fr_assert(my->num_used < my->config.max_active);
 
-		my->read_paused = false;
-
 		if (my->cb.read_resume) (void) my->cb.read_resume(&my->bio);
+
+		my->read_paused = false;
 	}
 }
 

@@ -1369,9 +1369,19 @@ static int test_read_blocked(UNUSED fr_bio_t *bio)
 	return 1;
 }
 
-static int test_read_resume(UNUSED fr_bio_t *bio)
+static ssize_t read_resume_rcode;	//!< what a read from inside the read_resume callback returned
+
+/** Count the calls to the `read_resume` callback, and call fr_bio_read() from inside the callback
+ *
+ *  Because reads stay paused until the `read_resume` callback returns, fr_bio_read() returns
+ *  `IO_WOULD_BLOCK`.
+ */
+static int test_read_resume(fr_bio_t *bio)
 {
+	uint8_t buffer[64];
+
 	read_resume_count++;
+	read_resume_rcode = fr_bio_read(bio, &packet_ctx, buffer, sizeof(buffer));
 	return 1;
 }
 
@@ -1388,6 +1398,7 @@ static void test_max_active_pauses_reads(void)
 
 	read_blocked_count = 0;
 	read_resume_count = 0;
+	read_resume_rcode = 0;
 
 	dedup = test_dedup_alloc(ctx, &cfg);
 	TEST_CHECK(dedup != NULL);
@@ -1410,7 +1421,7 @@ static void test_max_active_pauses_reads(void)
 	TEST_CHECK_RET(read_resume_count, 0);
 	TEST_CHECK_RET(stub_reads, 2);
 
-	TEST_CASE("a read while reads are paused would block, and does not read from the next bio");
+	TEST_CASE("a read while reads are paused returns IO_WOULD_BLOCK, and does not read from the next bio");
 	TEST_CHECK_RET((int) fr_bio_read(dedup, &packet_ctx, buffer, sizeof(buffer)), -2);
 	TEST_CHECK_RET(stub_reads, 2);
 	TEST_CHECK_RET(read_blocked_count, 1);
@@ -1421,6 +1432,10 @@ static void test_max_active_pauses_reads(void)
 	test_run_timers(&cfg);
 	TEST_CHECK_RET(expired_count, 1);
 	TEST_CHECK_RET(read_resume_count, 1);
+
+	TEST_CASE("a read from inside the read_resume callback returns IO_WOULD_BLOCK, and does not read from the next bio");
+	TEST_CHECK_RET((int) read_resume_rcode, fr_bio_error(IO_WOULD_BLOCK));
+	TEST_CHECK_RET(stub_reads, 2);
 
 	TEST_CASE("the dedup bio reads into the freed entry, and pauses reads again");
 	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
