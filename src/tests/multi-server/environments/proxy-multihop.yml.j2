@@ -19,6 +19,7 @@ services:
     image: ${FREERADIUS_IMAGE}
     volumes:
     - ${DATA_PATH}/freeradius/homeserver/radiusd.conf:/etc/freeradius/radiusd.conf
+    - ${DATA_PATH}/freeradius/env-setup.sh:/tmp/env-setup.sh
     - ${LISTENER_DIR}/:/var/run/multi-server/
     restart: unless-stopped
     healthcheck:
@@ -27,6 +28,17 @@ services:
       timeout: 5s
       retries: 10
       start_period: 30s
+    #  `env-setup.sh` exports `TEST_SUBNET`, the subnet of the container
+    #  address, because Docker may assign a subnet outside the default
+    #  above.  The `client` ipaddr in `radiusd.conf` reads
+    #  `$ENV{TEST_SUBNET}`.
+    entrypoint:
+    - bash
+    - -c
+    - |
+      source /tmp/env-setup.sh && \
+      exec /docker-entrypoint.sh "$@"
+    - --
     command: ["freeradius", "-f", "-l", "stdout"]
     <<: *id001
 {% endfor %}
@@ -40,6 +52,7 @@ services:
     {% endfor %}
     volumes:
     - ${DATA_PATH}/freeradius/proxy/radiusd.conf:/etc/freeradius/radiusd.conf
+    - ${DATA_PATH}/freeradius/env-setup.sh:/tmp/env-setup.sh
     - ${LISTENER_DIR}/:/var/run/multi-server/
     restart: unless-stopped
     healthcheck:
@@ -48,6 +61,14 @@ services:
       timeout: 5s
       retries: 10
       start_period: 30s
+    #  Same `TEST_SUBNET` detection as the home servers above.
+    entrypoint:
+    - bash
+    - -c
+    - |
+      source /tmp/env-setup.sh && \
+      exec /docker-entrypoint.sh "$@"
+    - --
     command: ["freeradius", "-f", "-l", "stdout"]
     <<: *id001
 {% endfor %}
