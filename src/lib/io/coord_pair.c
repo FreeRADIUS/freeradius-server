@@ -36,7 +36,6 @@ FR_SLAB_TYPES(request, request_t)
 FR_SLAB_FUNCS(request, request_t)
 
 static fr_dlist_head_t	*coord_pair_regs = NULL;
-static module_list_t	*coord_pair_modules;
 static fr_dict_attr_t const	*attr_worker_id = NULL;
 
 /** Registration of pair list callbacks
@@ -97,7 +96,6 @@ static int _coord_pair_reg_free(fr_coord_pair_reg_t *to_free)
 	/* If all the registrations are gone, free the list */
 	if (fr_dlist_num_elements(coord_pair_regs) == 0) {
 		TALLOC_FREE(coord_pair_regs);
-		TALLOC_FREE(coord_pair_modules);
 	}
 	return 0;
 }
@@ -130,7 +128,6 @@ fr_coord_pair_reg_t *fr_coord_pair_register(fr_coord_pair_reg_ctx_t *reg_ctx)
 	if (!coord_pair_regs) {
 		MEM(coord_pair_regs = talloc_zero(NULL, fr_dlist_head_t));
 		fr_dlist_init(coord_pair_regs, fr_coord_pair_reg_t, entry);
-		MEM(coord_pair_modules = module_list_alloc(NULL, &module_list_type_global, "coord", true));
 	}
 
 	MEM(coord_pair_reg = talloc(coord_pair_regs, fr_coord_pair_reg_t));
