@@ -312,6 +312,8 @@ int		fr_socket_bind(int sockfd, char const *ifname, fr_ipaddr_t *src_ipaddr, uin
 
 ssize_t		fr_socket_to_str(char *out, size_t outlen, fr_socket_t const *sock, bool received) CC_HINT(nonnull);
 
+fr_cmp_ret_t	fr_socket_cmp(fr_socket_t const *a, fr_socket_t const *b) CC_HINT(nonnull);
+
 
 #ifdef __cplusplus
 }

@@ -377,9 +377,17 @@ static ssize_t mod_write(fr_listen_instance_t *li, UNUSED void *packet_ctx, UNUS
 
 static int mod_connection_set(fr_listen_instance_t *li, fr_io_address_t *connection)
 {
+	proto_control_unix_t const	*inst = talloc_get_type_abort_const(li->listen->app_io_instance,
+									    proto_control_unix_t);
 	proto_control_unix_thread_t	*thread = talloc_get_type_abort(li->thread_instance, proto_control_unix_thread_t);
 
 	thread->connection = connection;
+
+	/*
+	 *	master.c sets the address family, but does not know the path.
+	 */
+	fr_assert(connection->socket.af == AF_LOCAL);
+	connection->socket.unix.path = inst->filename;
 
 	// @todo - set name to path + peer ID of other end?
 

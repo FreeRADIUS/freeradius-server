@@ -1090,3 +1090,59 @@ ssize_t fr_socket_to_str(char *out, size_t outlen, fr_socket_t const *sock, bool
 
 	return slen;
 }
+
+/** Compare the addresses of two sockets
+ *
+ * The compare first orders the sockets by `af`, which MUST be set.  It then compares the fields for that
+ * `af`.  For AF_INET and AF_INET6, the order is `src_port`, `dst_port`, `ifindex`, `src_ipaddr`, and then
+ * `dst_ipaddr`.  For AF_LOCAL, AF_FR_FILENAME, and AF_FR_VIRTUAL_SERVER, the compare uses strcmp() on the
+ * string, which MUST NOT be NULL.
+ *
+ * The compare does not use `fd` or `type`.  A caller which needs either field has to compare the field
+ * itself.
+ *
+ * @param[in] a		first socket.
+ * @param[in] b		second socket.
+ * @return
+ *	- CMP_LT, CMP_EQ, or CMP_GT.
+ *	- CMP_ERR if the IP address compare fails.
+ */
+fr_cmp_ret_t fr_socket_cmp(fr_socket_t const *a, fr_socket_t const *b)
+{
+	fr_cmp_ret_t ret;
+
+	ret = CMP(a->af, b->af);
+	if (ret != 0) return ret;
+
+	/*
+	 *	Both sockets use the same address family.
+	 */
+	switch (a->af) {
+	case AF_INET:
+	case AF_INET6:
+		CMP_RETURN(a, b, inet.src_port);
+		CMP_RETURN(a, b, inet.dst_port);
+		CMP_RETURN(a, b, inet.ifindex);
+
+		ret = fr_ipaddr_cmp(&a->inet.src_ipaddr, &b->inet.src_ipaddr);
+		if (ret != 0) return ret;
+
+		return fr_ipaddr_cmp(&a->inet.dst_ipaddr, &b->inet.dst_ipaddr);
+
+	case AF_LOCAL:
+		fr_assert(a->unix.path && b->unix.path);
+		return CMP(strcmp(a->unix.path, b->unix.path), 0);
+
+	case AF_FR_FILENAME:
+		fr_assert(a->file.path && b->file.path);
+		return CMP(strcmp(a->file.path, b->file.path), 0);
+
+	case AF_FR_VIRTUAL_SERVER:
+		fr_assert(a->virtual.server && b->virtual.server);
+		return CMP(strcmp(a->virtual.server, b->virtual.server), 0);
+
+	default:
+		fr_assert(0);
+		return CMP_LT;	/* who knows? */
+	}
+}

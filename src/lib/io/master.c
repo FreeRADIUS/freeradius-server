@@ -279,16 +279,8 @@ static fr_cmp_ret_t address_cmp(void const *one, void const *two)
 {
 	fr_io_address_t const *a = talloc_get_type_abort_const(one, fr_io_address_t);
 	fr_io_address_t const *b = talloc_get_type_abort_const(two, fr_io_address_t);
-	fr_cmp_ret_t ret;
 
-	CMP_RETURN(a, b, socket.inet.src_port);
-	CMP_RETURN(a, b, socket.inet.dst_port);
-	CMP_RETURN(a, b, socket.inet.ifindex);
-
-	ret = fr_ipaddr_cmp(&a->socket.inet.src_ipaddr, &b->socket.inet.src_ipaddr);
-	if (ret != 0) return ret;
-
-	return fr_ipaddr_cmp(&a->socket.inet.dst_ipaddr, &b->socket.inet.dst_ipaddr);
+	return fr_socket_cmp(&a->socket, &b->socket);
 }
 
 static uint32_t connection_hash(void const *ctx)
@@ -309,8 +301,15 @@ static fr_cmp_ret_t connection_cmp(void const *one, void const *two)
 {
 	fr_io_connection_t const *a = talloc_get_type_abort_const(one, fr_io_connection_t);
 	fr_io_connection_t const *b = talloc_get_type_abort_const(two, fr_io_connection_t);
+	fr_cmp_ret_t ret;
 
-	return address_cmp(a->address, b->address);
+	ret = address_cmp(a->address, b->address);
+	if (ret != 0) return ret;
+
+	/*
+	 *	Two connections can have the same addresses, e.g. two connections to one Unix domain socket.
+	 */
+	return CMP(a->address->socket.fd, b->address->socket.fd);
 }
 
 
@@ -1616,10 +1615,19 @@ redo:
 #endif
 
 		/*
+		 *	Always initialize the socket.  accept() sets the address family of the peer.  For a Unix
+		 *	domain socket, the app_io connection_set() function sets the path.
+		 */
+		address.socket = (fr_socket_t) {
+			.af = saremote.ss_family,
+			.type = (inst->ipproto == IPPROTO_TCP) ? SOCK_STREAM : SOCK_DGRAM,
+			.fd = accept_fd,
+		};
+
+		/*
 		 *	Get IP addresses only if we have IP addresses.
 		 */
 		if ((saremote.ss_family == AF_INET) || (saremote.ss_family == AF_INET6)) {
-			memset(&address.socket, 0, sizeof(address.socket));
 			(void) fr_ipaddr_from_sockaddr(&address.socket.inet.src_ipaddr, &address.socket.inet.src_port,
 						       &saremote, salen);
 
@@ -1644,8 +1652,6 @@ redo:
 			(void) getsockname(accept_fd, (struct sockaddr *) &saremote, &salen);
 			(void) fr_ipaddr_from_sockaddr(&address.socket.inet.dst_ipaddr, &address.socket.inet.dst_port,
 						       &saremote, salen);
-			address.socket.type = (inst->ipproto == IPPROTO_TCP) ? SOCK_STREAM : SOCK_DGRAM;
-			address.socket.fd = accept_fd;
 		}
 
 		/*

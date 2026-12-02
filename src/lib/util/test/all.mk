@@ -27,6 +27,7 @@ SUBMAKEFILES := \
 	sbuff_tests.mk \
 	size_tests.mk \
 	slab_tests.mk \
+	socket_tests.mk \
 	strerror_tests.mk \
 	time_tests.mk \
 	timer_tests.mk  \
