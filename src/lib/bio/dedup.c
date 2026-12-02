@@ -60,8 +60,8 @@
  * "pending" state.  A pending reply is added to the expiry tree, so that it's cleaned up if it expires before
  * the socket becomes writable again.
  *
- * The calling application can always call fr_bio_dedup_cancel() to cancel or expire a packet.  This call is
- * safe, and can be made at any time, no matter what state the packet is in.
+ * The calling application can always call fr_bio_dedup_entry_cancel() to cancel or expire a packet.  This
+ * call is safe, and can be made at any time, no matter what state the packet is in.
  *
  * In some cases, the application doesn't reply to the client.  These are:
  *

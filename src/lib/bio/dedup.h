@@ -86,18 +86,18 @@ typedef enum : uint8_t {
 
 /** Callback on read to see if we should receive the packet.
  *
- *  The caller should cache dedup_ctx, unless it's a duplicate request.
+ *  The caller should cache item, unless it's a duplicate request.
  *
  *  If it's a duplicate request, the caller should call fr_bio_dedup_respond() to write out the reply.
  *
  *  @param bio		the binary IO handler
- *  @param dedup_ctx	new dedup_ctx assigned to this potential packet
+ *  @param item		new item assigned to this potential packet
  *  @param packet_ctx	per-packet context for the response
  *  @return
  *	- false - discard the packet
  *	- true - create a new entry for the packet
  */
-typedef bool (*fr_bio_dedup_receive_t)(fr_bio_t *bio, fr_bio_dedup_entry_t *dedup_ctx, void *packet_ctx);
+typedef bool (*fr_bio_dedup_receive_t)(fr_bio_t *bio, fr_bio_dedup_entry_t *item, void *packet_ctx);
 
 /** Callback on release the packet (timeout, or cancelled by the application)
  *
@@ -110,10 +110,10 @@ typedef bool (*fr_bio_dedup_receive_t)(fr_bio_t *bio, fr_bio_dedup_entry_t *dedu
  *  The packet will be cancelled after this call returns.  The cancellation callback will NOT be run.
  *
  *  @param bio		the binary IO handler
- *  @param dedup_ctx	the dedup ctx to release
+ *  @param item		the item to release
  *  @param reason	why this packet is being released
  */
-typedef void	(*fr_bio_dedup_release_t)(fr_bio_t *bio, fr_bio_dedup_entry_t *dedup_ctx, fr_bio_dedup_release_reason_t reason);
+typedef void	(*fr_bio_dedup_release_t)(fr_bio_t *bio, fr_bio_dedup_entry_t *item, fr_bio_dedup_release_reason_t reason);
 
 typedef fr_bio_dedup_entry_t *(*fr_bio_dedup_get_item_t)(fr_bio_t *bio, void *packet_ctx);
 
@@ -124,12 +124,12 @@ fr_bio_t	*fr_bio_dedup_alloc(TALLOC_CTX *ctx,
 				    fr_bio_dedup_config_t const *cfg,
 				    fr_bio_t *next) CC_HINT(nonnull(1,2,3,5,6));
 
-void		fr_bio_dedup_entry_cancel(fr_bio_t *bio, fr_bio_dedup_entry_t *dedup_ctx) CC_HINT(nonnull);
+void		fr_bio_dedup_entry_cancel(fr_bio_t *bio, fr_bio_dedup_entry_t *item) CC_HINT(nonnull);
 
 ssize_t		fr_bio_dedup_respond(fr_bio_t *bio, fr_bio_dedup_entry_t *item) CC_HINT(nonnull);
 
-int		fr_bio_dedup_entry_extend(fr_bio_t *bio, fr_bio_dedup_entry_t *dedup_ctx, fr_time_t expires) CC_HINT(nonnull);
+int		fr_bio_dedup_entry_extend(fr_bio_t *bio, fr_bio_dedup_entry_t *item, fr_time_t expires) CC_HINT(nonnull);
 
-int		fr_bio_dedup_no_reply(fr_bio_t *bio, fr_bio_dedup_entry_t *dedup_ctx) CC_HINT(nonnull);
+int		fr_bio_dedup_no_reply(fr_bio_t *bio, fr_bio_dedup_entry_t *item) CC_HINT(nonnull);
 
-int		fr_bio_dedup_conflict(fr_bio_t *bio, fr_bio_dedup_entry_t *dedup_ctx) CC_HINT(nonnull);
+int		fr_bio_dedup_conflict(fr_bio_t *bio, fr_bio_dedup_entry_t *item) CC_HINT(nonnull);
