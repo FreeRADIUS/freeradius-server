@@ -30,6 +30,7 @@ RCSID("$Id$")
 #include <string.h>
 
 #include <freeradius-devel/util/skip.h>
+#include <freeradius-devel/server/dependency.h>
 
 
 #include "rest.h"
@@ -71,9 +72,6 @@ const bool http_body_type_binary[REST_HTTP_BODY_NUM_ENTRIES] = {
 /*
  *	Lib CURL doesn't define symbols for unsupported auth methods
  */
-#ifndef CURLOPT_TLSAUTH_SRP
-#  define CURLOPT_TLSAUTH_SRP	0
-#endif
 #ifndef CURLAUTH_BASIC
 #  define CURLAUTH_BASIC	0
 #endif
@@ -101,7 +99,9 @@ const bool http_body_type_binary[REST_HTTP_BODY_NUM_ENTRIES] = {
 const unsigned long http_curl_auth[REST_HTTP_AUTH_NUM_ENTRIES] = {
 	[REST_HTTP_AUTH_UNKNOWN]			= 0,
 	[REST_HTTP_AUTH_NONE]				= 0,
+#ifdef CURLOPT_TLSAUTH_SRP
 	[REST_HTTP_AUTH_TLS_SRP]			= CURLOPT_TLSAUTH_SRP,
+#endif
 	[REST_HTTP_AUTH_BASIC]				= CURLAUTH_BASIC,
 	[REST_HTTP_AUTH_DIGEST]				= CURLAUTH_DIGEST,
 	[REST_HTTP_AUTH_DIGEST_IE]			= CURLAUTH_DIGEST_IE,
@@ -169,7 +169,9 @@ fr_table_num_sorted_t const http_auth_table[] = {
 	{ L("ntlm"),					REST_HTTP_AUTH_NTLM		},
 	{ L("ntlm-winbind"),				REST_HTTP_AUTH_NTLM_WB		},
 	{ L("safe"),					REST_HTTP_AUTH_ANY_SAFE		},
-	{ L("srp"),					REST_HTTP_AUTH_TLS_SRP		}
+#ifdef CURLOPT_TLSAUTH_SRP
+	{ L("srp"),					REST_HTTP_AUTH_TLS_SRP		},
+#endif
 };
 size_t http_auth_table_len = NUM_ELEMENTS(http_auth_table);
 
@@ -1981,10 +1983,12 @@ do {\
 			SET_AUTH_OPTION(CURLOPT_HTTPAUTH, http_curl_auth[auth]);
 			if (call_env->request.username) SET_AUTH_OPTION(CURLOPT_USERNAME, call_env->request.username->vb_strvalue);
 			if (call_env->request.password) SET_AUTH_OPTION(CURLOPT_PASSWORD, call_env->request.password->vb_strvalue);
+#ifdef CURLOPT_TLSAUTH_SRP
 		} else if (auth == REST_HTTP_AUTH_TLS_SRP) {
 			SET_AUTH_OPTION(CURLOPT_TLSAUTH_TYPE, "SRP");
 			if (call_env->request.username) SET_AUTH_OPTION(CURLOPT_TLSAUTH_USERNAME, call_env->request.username->vb_strvalue);
 			if (call_env->request.password) SET_AUTH_OPTION(CURLOPT_TLSAUTH_PASSWORD, call_env->request.password->vb_strvalue);
+#endif
 		}
 	}
 
