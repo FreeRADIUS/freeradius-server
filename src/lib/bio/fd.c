@@ -296,6 +296,7 @@ static ssize_t fr_bio_fd_recvfrom(fr_bio_t *bio, void *packet_ctx, void *buffer,
 
 			ADDR_INIT;
 
+			addr->socket.af = my->info.socket.inet.src_ipaddr.af;
 			addr->socket.inet.dst_ipaddr = my->info.socket.inet.src_ipaddr;
 			addr->socket.inet.dst_port = my->info.socket.inet.src_port;
 
@@ -418,6 +419,7 @@ retry:
 
 			(void) fr_ipaddr_from_sockaddr(&addr->socket.inet.src_ipaddr, &addr->socket.inet.src_port,
 						       &from, my->msgh.msg_namelen);
+			addr->socket.af = addr->socket.inet.src_ipaddr.af;
 		}
 
 		if (rcode == 0) return rcode;
