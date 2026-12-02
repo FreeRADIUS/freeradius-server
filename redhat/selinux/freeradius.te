@@ -17,6 +17,9 @@ require {
 
        # Kill children
        class process getpgid;
+
+       # Wake the control plane reader
+       class unix_dgram_socket sendto;
 }
 
 if (radius_connect_slapd_unix) {
@@ -29,6 +32,12 @@ if (radius_connect_slapd_unix) {
 
 # Allow FreeRADIUS to call getpgid so it can indiscriminately kill its children on exit
 allow radiusd_t self:process getpgid;
+
+# The network and worker threads wake each other by writing to a unix datagram
+# socketpair.  The kernel checks sendto on the peer socket for every datagram
+# write, and the base radiusd policy does not grant sendto, so without this rule
+# every wakeup fails with EACCES and the server cannot start.
+allow radiusd_t self:unix_dgram_socket sendto;
 
 # Always allow FreeRADIUS to write to syslog
 allow radiusd_t syslogd_port_t:tcp_socket name_connect;
