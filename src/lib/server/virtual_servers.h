@@ -148,6 +148,8 @@ section_name_t const **virtual_server_section_methods(virtual_server_t const *vs
 
 unlang_action_t	virtual_server_push(unlang_result_t *p_result, request_t *request, virtual_server_t const *vs, bool top_frame) CC_HINT(nonnull(2,3));
 
+int		virtual_server_module_filter_populate(virtual_server_t const *vs, module_list_filter_t *filter);
+
 /** @name Parsing, bootstrap and instantiation
  *
  * @{

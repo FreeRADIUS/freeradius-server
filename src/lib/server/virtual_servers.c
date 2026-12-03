@@ -32,6 +32,7 @@ RCSID("$Id$")
 #include <freeradius-devel/unlang/compile.h>
 #include <freeradius-devel/unlang/function.h>
 #include <freeradius-devel/unlang/finally.h>
+#include <freeradius-devel/unlang/module_filter.h>
 
 #include <freeradius-devel/io/application.h>
 #include <freeradius-devel/io/listen.h>
@@ -2140,6 +2141,36 @@ int virtual_servers_init(void)
 	 *	that get loaded during startup.
 	 */
 	fr_atexit_global(_virtual_servers_atexit, NULL);
+
+	return 0;
+}
+
+/** Populate a module filter from a virtual server's compiled sections
+ *
+ * @param vs		Virtual server to read
+ * @param filter	Module list filter to populate
+ * @return
+ * 	- 0 on success
+ * 	- -1 on failure
+ */
+int virtual_server_module_filter_populate(virtual_server_t const *vs, module_list_filter_t *filter)
+{
+	fr_rb_iter_inorder_t iter;
+	virtual_server_compile_t const *entry = fr_rb_iter_init_inorder(vs->sections, &iter);
+
+	while (entry) {
+		CONF_SECTION	*subsc;
+		CONF_DATA const	*cd;
+		unlang_t	*ua;
+
+		subsc = cf_section_find(vs->server_cs, entry->section->name1, entry->section->name2);
+		cd = cf_data_find(subsc, unlang_group_t, NULL);
+		ua = cf_data_value(cd);
+		if (ua) {
+			if (unlang_module_filter_populate(ua, filter) < 0) return -1;
+		}
+		entry = fr_rb_iter_next_inorder(vs->sections, &iter);
+	}
 
 	return 0;
 }
