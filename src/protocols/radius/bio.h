@@ -28,6 +28,7 @@ RCSIDH(radius_bio_h, "$Id$")
 #include <freeradius-devel/radius/radius.h>
 #include <freeradius-devel/bio/fd.h>
 #include <freeradius-devel/bio/mem.h>
+#include <freeradius-devel/bio/protocol.h>
 #include <freeradius-devel/util/retry.h>
 
 typedef struct {
@@ -41,7 +42,10 @@ typedef struct {
 
 	bool		require_message_authenticator;
 	bool		limit_proxy_state;
+	bool		datagram;	       		//!< is it a datagram socket?
 } fr_radius_bio_verify_t;
+
+int		fr_radius_bio_validate(void *uctx, size_t *want, uint8_t const *data, size_t data_len) CC_HINT(nonnull);
 
 fr_bio_verify_action_t fr_radius_bio_verify(fr_bio_t *bio, void *verify_ctx, void *packet_ctx, const void *data, size_t *size) CC_HINT(nonnull(1,2,4));
 
@@ -61,3 +65,5 @@ void		*fr_radius_bio_dedup_ctx(TALLOC_CTX *ctx, uint8_t const *packet, size_t pa
 fr_cmp_ret_t	fr_radius_bio_dedup_cmp(void const *one, void const *two) CC_HINT(nonnull);
 
 fr_cmp_ret_t	fr_radius_bio_duplicate_cmp(void const *one, void const *two) CC_HINT(nonnull);
+
+extern fr_bio_protocol_t libfreeradius_radius_bio_protocol;

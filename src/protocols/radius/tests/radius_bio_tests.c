@@ -582,6 +582,140 @@ done:
 	talloc_free(ctx);
 }
 
+/*
+ *	fr_radius_bio_validate(), which both verify callbacks wrap.
+ */
+
+/** An incomplete packet returns 0, and `want` is the total number of octets which the buffer must hold.
+ */
+static void test_validate_incomplete(void)
+{
+	fr_radius_bio_verify_t	ctx = test_ctx();
+	uint8_t			buf[MAX_PACKET_SIZE];
+	size_t			len, want, data_len;
+
+	len = make_valid(buf, FR_RADIUS_CODE_ACCESS_REQUEST);
+
+	for (data_len = 0; data_len < RADIUS_HEADER_LENGTH; data_len++) {
+		TEST_CASE("less than a header asks for the header");
+		TEST_MSG("data_len = %zu", data_len);
+		want = 0;
+		TEST_CHECK_RET(fr_radius_bio_validate(&ctx, &want, buf, data_len), 0);
+		TEST_CHECK_LEN(want, RADIUS_HEADER_LENGTH);
+	}
+
+	for (data_len = RADIUS_HEADER_LENGTH; data_len < len; data_len++) {
+		TEST_CASE("the header, and part of the attributes, asks for the whole packet");
+		TEST_MSG("data_len = %zu", data_len);
+		want = 0;
+		TEST_CHECK_RET(fr_radius_bio_validate(&ctx, &want, buf, data_len), 0);
+		TEST_CHECK_LEN(want, len);
+	}
+
+	TEST_CASE("an incomplete packet with an unknown code is not checked until the packet is complete");
+	buf[0] = 0;
+	TEST_CHECK_RET(fr_radius_bio_validate(&ctx, &want, buf, len - 1), 0);
+	TEST_CHECK_LEN(want, len);
+
+	TEST_CASE("the whole packet");
+	buf[0] = FR_RADIUS_CODE_ACCESS_REQUEST;
+	TEST_CHECK_RET(fr_radius_bio_validate(&ctx, &want, buf, len), 1);
+	TEST_CHECK_LEN(want, len);
+}
+
+/** A packet which is larger than `max_packet_size` returns <0, and `want` is larger than `max_packet_size`.
+ */
+static void test_validate_too_large(void)
+{
+	fr_radius_bio_verify_t	ctx = test_ctx();
+	uint8_t			buf[MAX_PACKET_SIZE];
+	uint8_t			attrs[60];
+	size_t			len, want, i;
+
+	for (i = 0; i < sizeof(attrs); i += 4) {
+		attrs[i] = 1;
+		attrs[i + 1] = 4;
+		attrs[i + 2] = 'a';
+		attrs[i + 3] = 'b';
+	}
+
+	ctx.max_packet_size = 64;
+	len = make_packet(buf, FR_RADIUS_CODE_ACCESS_REQUEST, attrs, sizeof(attrs));
+	TEST_CHECK(len > ctx.max_packet_size);
+
+	TEST_CASE("only the header of a large packet");
+	TEST_CHECK(fr_radius_bio_validate(&ctx, &want, buf, RADIUS_HEADER_LENGTH) < 0);
+	TEST_CHECK_LEN(want, len);
+	TEST_CHECK(want > ctx.max_packet_size);
+
+	TEST_CASE("all of a large packet");
+	TEST_CHECK(fr_radius_bio_validate(&ctx, &want, buf, len) < 0);
+	TEST_CHECK_LEN(want, len);
+
+	TEST_CASE("a packet of exactly the maximum");
+	len = make_packet(buf, FR_RADIUS_CODE_ACCESS_REQUEST, attrs, ctx.max_packet_size - RADIUS_HEADER_LENGTH);
+	TEST_CHECK_RET(fr_radius_bio_validate(&ctx, &want, buf, len), 1);
+	TEST_CHECK_LEN(want, len);
+
+	TEST_CASE("a max_packet_size of zero means no limit");
+	ctx.max_packet_size = 0;
+	len = make_packet(buf, FR_RADIUS_CODE_ACCESS_REQUEST, attrs, sizeof(attrs));
+	TEST_CHECK_RET(fr_radius_bio_validate(&ctx, &want, buf, len), 1);
+	TEST_CHECK_LEN(want, len);
+}
+
+/** A malformed packet returns <0.  `want` is the packet length when the caller can skip the packet, and
+ *  0 when the Length field is less than a header or fr_radius_ok() treats the error as fatal.
+ */
+static void test_validate_malformed(void)
+{
+	fr_radius_bio_verify_t	ctx = test_ctx();
+	uint8_t			buf[MAX_PACKET_SIZE];
+	uint8_t const		attrs[] = { 1, 3, 'a', 1, 3, 'b', 1, 3, 'c' };
+	size_t			len, want;
+
+	TEST_CASE("the Length field is less than a header");
+	len = make_valid(buf, FR_RADIUS_CODE_ACCESS_REQUEST);
+	buf[2] = 0;
+	buf[3] = RADIUS_HEADER_LENGTH - 1;
+	want = 1;
+	TEST_CHECK(fr_radius_bio_validate(&ctx, &want, buf, len) < 0);
+	TEST_CHECK_LEN(want, 0);
+
+	TEST_CASE("a bad attribute");
+	len = make_packet(buf, FR_RADIUS_CODE_ACCESS_REQUEST, (uint8_t const[]) { 1, 9, 'a' }, 3);
+	want = 1;
+	TEST_CHECK(fr_radius_bio_validate(&ctx, &want, buf, len) < 0);
+	TEST_CHECK_LEN(want, 0);
+
+	TEST_CASE("Message-Authenticator is required, and missing");
+	ctx.require_message_authenticator = true;
+	len = make_valid(buf, FR_RADIUS_CODE_ACCESS_REQUEST);
+	want = 1;
+	TEST_CHECK(fr_radius_bio_validate(&ctx, &want, buf, len) < 0);
+	TEST_CHECK_LEN(want, 0);
+	ctx.require_message_authenticator = false;
+
+	TEST_CASE("an unknown code can be skipped");
+	len = make_valid(buf, 0);
+	TEST_CHECK(fr_radius_bio_validate(&ctx, &want, buf, len) < 0);
+	TEST_CHECK_LEN(want, len);
+	len = make_valid(buf, FR_RADIUS_CODE_MAX);
+	TEST_CHECK(fr_radius_bio_validate(&ctx, &want, buf, len) < 0);
+	TEST_CHECK_LEN(want, len);
+
+	TEST_CASE("a code which is not allowed can be skipped");
+	len = make_valid(buf, FR_RADIUS_CODE_ACCOUNTING_RESPONSE);
+	TEST_CHECK(fr_radius_bio_validate(&ctx, &want, buf, len) < 0);
+	TEST_CHECK_LEN(want, len);
+
+	TEST_CASE("too many attributes can be skipped");
+	ctx.max_attributes = 2;
+	len = make_packet(buf, FR_RADIUS_CODE_ACCESS_REQUEST, attrs, sizeof(attrs));
+	TEST_CHECK(fr_radius_bio_validate(&ctx, &want, buf, len) < 0);
+	TEST_CHECK_LEN(want, len);
+}
+
 TEST_LIST = {
 	{ "stream_short_buffer",		test_stream_short_buffer },
 	{ "stream_one_packet",			test_stream_one_packet },
@@ -597,5 +731,8 @@ TEST_LIST = {
 	{ "mem_split_packet",			test_mem_split_packet },
 	{ "mem_two_packets",			test_mem_two_packets },
 	{ "mem_fatal",				test_mem_fatal },
+	{ "validate_incomplete",		test_validate_incomplete },
+	{ "validate_too_large",			test_validate_too_large },
+	{ "validate_malformed",			test_validate_malformed },
 	{ NULL, NULL }
 };
