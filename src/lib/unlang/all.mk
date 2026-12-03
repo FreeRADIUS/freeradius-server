@@ -24,6 +24,7 @@ SOURCES	:=	base.c \
 		map_builtin.c \
 		mod_action.c \
 		module.c \
+		module_filter.c \
 		parallel.c \
 		return.c \
 		subrequest.c \
