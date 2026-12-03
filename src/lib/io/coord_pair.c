@@ -570,7 +570,7 @@ void fr_coord_pair_inst_destroy(UNUSED fr_coord_t *coord, fr_coord_cb_inst_t *in
 /** Create the coord_pair coord instance data
  */
 static fr_coord_pair_t *fr_coord_pair_create(TALLOC_CTX *ctx, fr_coord_t *coord, fr_event_list_t *el,
-					     bool single_thread, void *uctx)
+					     bool single_thread, module_list_filter_t *filter, void *uctx)
 {
 	fr_coord_pair_t		*coord_pair;
 	fr_coord_pair_reg_t	*coord_pair_reg = talloc_get_type_abort(uctx, fr_coord_pair_reg_t);
@@ -619,6 +619,8 @@ static fr_coord_pair_t *fr_coord_pair_create(TALLOC_CTX *ctx, fr_coord_t *coord,
 							 coord_pair, true, false))) {
 		goto fail;
 	}
+
+	if (filter) virtual_server_module_filter_populate(coord_pair->coord_pair_reg->vs, filter);
 
 	if (!single_thread) unlang_interpret_set_thread_default(coord_pair->intp);
 
@@ -847,7 +849,7 @@ int fr_worker_to_coord_pair_send(fr_coord_worker_t *cw, fr_coord_pair_reg_t *coo
  *	- NULL on failure
  */
 fr_coord_cb_inst_t *fr_coord_pair_inst_create(TALLOC_CTX *ctx, fr_coord_t *coord, fr_event_list_t *el,
-					       bool single_thread, void *uctx)
+					       bool single_thread, module_list_filter_t *filter, void *uctx)
 {
 	fr_coord_cb_inst_t	*cb_inst;
 	fr_coord_pair_t		*coord_pair;
@@ -860,7 +862,7 @@ fr_coord_cb_inst_t *fr_coord_pair_inst_create(TALLOC_CTX *ctx, fr_coord_t *coord
 		.exit_cb = fr_coord_pair_exit,
 	};
 
-	coord_pair = fr_coord_pair_create(ctx, coord, el, single_thread, uctx);
+	coord_pair = fr_coord_pair_create(ctx, coord, el, single_thread, filter, uctx);
 	if (!coord_pair) {
 		talloc_free(cb_inst);
 		return NULL;

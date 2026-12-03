@@ -344,12 +344,13 @@ static void coord_worker_detach(void const *data, NDEBUG_UNUSED size_t data_size
  * @param coord_reg	Registration to configure this coordinator
  * @param single_thread	Is the server in single thread mode
  * @param max_workers	The maximum number of workers which will attach
+ * @param filter	Module list filter for module / xlat thread instantiation.
  * @return
  *	- the coordinator on success
  *	- NULL on failure
  */
 static fr_coord_t *fr_coord_create(TALLOC_CTX *ctx, fr_event_list_t *el, fr_coord_reg_t *coord_reg,
-				   bool single_thread, uint32_t max_workers)
+				   bool single_thread, uint32_t max_workers, module_list_filter_t *filter)
 {
 	fr_coord_t		*coord;
 	uint32_t		i, num_threads = max_workers - MIN_WORKER_ID;
@@ -419,7 +420,7 @@ static fr_coord_t *fr_coord_create(TALLOC_CTX *ctx, fr_event_list_t *el, fr_coor
 	for (i = 0; i < coord->num_callbacks; i++) {
 		if (!coord->callbacks[i].inst_create) continue;
 		coord->cb_inst[i] = coord->callbacks[i].inst_create(coord, coord, coord->el, coord->single_thread,
-								    coord->callbacks[i].uctx);
+								    filter, coord->callbacks[i].uctx);
 		if (!coord->cb_inst[i]) goto fail;
 	}
 
@@ -512,6 +513,7 @@ static void *fr_coordinate_thread(void *arg)
 	fr_coord_reg_t		*coord_reg = sc->coord_reg;
 	fr_thread_status_t	status = FR_THREAD_FAIL;
 	char			coordinate_name[64];
+	module_list_filter_t	*filter = NULL;
 #ifdef HAVE_PTHREAD_SETNAME_NP
 	char			thread_name[16];
 
@@ -527,7 +529,10 @@ static void *fr_coordinate_thread(void *arg)
 
 	if (fr_thread_setup(&sc->thread, coordinate_name) < 0) goto fail;
 
-	sc->coord = fr_coord_create(sc->thread.ctx, sc->thread.el, coord_reg, false, sc->max_workers);
+	MEM(filter = module_list_filter_alloc(sc));
+	if (module_list_filter_add(filter, coord_reg->mi) < 0) goto fail;
+
+	sc->coord = fr_coord_create(sc->thread.ctx, sc->thread.el, coord_reg, false, sc->max_workers, filter);
 	if (!sc->coord) {
 		PERROR("%s - Failed creating coordinator thread", coordinate_name);
 		goto fail;
@@ -536,7 +541,7 @@ static void *fr_coordinate_thread(void *arg)
 	/*
 	 *	Create all the thread specific data for the coordinator thread
 	 */
-	if (fr_thread_instantiate(sc->thread.ctx, sc->thread.el, NULL) < 0) goto fail;
+	if (fr_thread_instantiate(sc->thread.ctx, sc->thread.el, filter) < 0) goto fail;
 
 	/*
 	 *	Tell the originator that the thread has started.
@@ -548,6 +553,8 @@ static void *fr_coordinate_thread(void *arg)
 	status = FR_THREAD_EXITED;
 
 fail:
+	talloc_free(filter);
+
 	fr_thread_detach();
 
 	fr_thread_exit(&sc->thread, status, sc->sem);
@@ -645,7 +652,7 @@ int fr_coords_create(TALLOC_CTX *ctx, fr_event_list_t *el)
 
 		INFO("%s - Starting", coordinate_name);
 
-		coord = fr_coord_create(ctx, el, coord_reg, true, 1);
+		coord = fr_coord_create(ctx, el, coord_reg, true, 1, NULL);
 		if (!coord) {
 			PERROR("%s - Failed creating coordinator thread", coordinate_name);
 			return -1;

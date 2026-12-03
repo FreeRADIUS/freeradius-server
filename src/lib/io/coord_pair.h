@@ -66,7 +66,7 @@ fr_coord_pair_t	*fr_coord_pair_request_coord_pair(request_t *request);
  *	Callbacks used to register coord_pair handling in a coordinator.
  */
 fr_coord_cb_inst_t	*fr_coord_pair_inst_create(TALLOC_CTX *ctx, fr_coord_t *coord, fr_event_list_t *el,
-						     bool single_thread, void *uctx);
+						   bool single_thread, module_list_filter_t *filter, void *uctx);
 void			fr_coord_pair_inst_destroy(UNUSED fr_coord_t *coord, fr_coord_cb_inst_t *inst, bool single_thread, UNUSED void *uctx);
 
 void			fr_coord_pair_data_recv(fr_coord_t *coord, uint32_t worker_id, fr_dbuff_t *dbuff, fr_time_t now,
