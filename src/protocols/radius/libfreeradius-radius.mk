@@ -13,6 +13,7 @@ SOURCES		:= base.c \
 		   packet.c \
 		   tcp.c \
 		   tls.c \
-		   abinary.c
+		   abinary.c \
+		   bio.c
 
 TGT_PREREQS	:= $(LIBFREERADIUS_UTIL)
