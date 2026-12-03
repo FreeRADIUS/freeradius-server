@@ -512,6 +512,16 @@ static void *fr_coordinate_thread(void *arg)
 	fr_coord_reg_t		*coord_reg = sc->coord_reg;
 	fr_thread_status_t	status = FR_THREAD_FAIL;
 	char			coordinate_name[64];
+#ifdef HAVE_PTHREAD_SETNAME_NP
+	char			thread_name[16];
+
+	snprintf(thread_name, sizeof(thread_name), "Crd %s", coord_reg->name);
+#  ifdef __APPLE__
+	pthread_setname_np(thread_name);
+#  else
+	pthread_setname_np(pthread_self(), thread_name);
+#  endif
+#endif
 
 	snprintf(coordinate_name, sizeof(coordinate_name), "Coordinate %s", coord_reg->name);
 
