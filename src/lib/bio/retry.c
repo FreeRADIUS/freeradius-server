@@ -743,8 +743,8 @@ static ssize_t fr_bio_retry_read(fr_bio_t *bio, void *packet_ctx, void *buffer, 
 	/*
 	 *	There are no more packets to send, so this connection is idle.
 	 *
-	 *	Note that partial packets aren't tracked in the timer tree.  We can't do retransmits until the
-	 *	socket is writable.
+	 *	A partially written packet is still in `next_tl`, so fr_bio_retry_outstanding() counts it, and
+	 *	the connection is not idle while the rest of the packet waits to be written.
 	 */
 	if (fr_bio_retry_outstanding((fr_bio_t *) my) == 1) my->info.last_idle = my->info.last_reply;
 
@@ -870,6 +870,35 @@ const fr_retry_t *fr_bio_retry_entry_info(UNUSED fr_bio_t *bio, fr_bio_retry_ent
 	return &item->retry;
 }
 
+/** Discard pending data.
+ *
+ *  Throw away the rest of a partially written packet, and forget the partially written entry.
+ *
+ *  An entry which has not been cancelled is still in `next_tl` and `expiry_tl`.  fr_bio_retry_write() and
+ *  fr_bio_retry_write_item() insert the entry into both timer lists before the write, and saving the rest
+ *  of the packet leaves the entry there.  fr_bio_retry_shutdown() then releases the entry with the other
+ *  entries in `next_tl`.  A reserved entry is in neither timer list, because the application owns it.
+ *
+ *  A cancelled entry has already been released, and removed from both timer lists.  The entry is put on
+ *  the free list, as fr_bio_retry_write_partial() does once the rest of the packet has been written.
+ */
+static int fr_bio_retry_discard(fr_bio_t *bio)
+{
+	fr_bio_retry_t *my = talloc_get_type_abort(bio, fr_bio_retry_t);
+	fr_bio_retry_entry_t *item = my->partial;
+
+	if (my->buffer.start) fr_bio_buf_reset(&my->buffer);
+	my->partial = NULL;
+
+	if (item && item->cancelled) {
+		item->packet_ctx = NULL;
+
+		fr_bio_retry_list_insert_head(&my->free, item);
+	}
+
+	return 0;
+}
+
 /**  Orderly shutdown.
  *
  */
@@ -976,6 +1005,7 @@ fr_bio_t *fr_bio_retry_alloc(TALLOC_CTX *ctx, size_t max_saved,
 	my->priv_cb.write_blocked = fr_bio_retry_write_blocked;
 	my->priv_cb.write_resume = fr_bio_retry_write_resume;
 	my->priv_cb.shutdown = fr_bio_retry_shutdown;
+	my->priv_cb.discard = fr_bio_retry_discard;
 
 	fr_bio_chain(&my->bio, next);
 
@@ -990,19 +1020,18 @@ fr_bio_retry_info_t const *fr_bio_retry_info(fr_bio_t *bio)
 	return &my->info;
 }
 
+/** The number of entries which are waiting for a reply
+ *
+ *  Every entry which is waiting for a reply is in `next_tl`, including a partially written entry which has
+ *  not been cancelled.  fr_bio_retry_write() and fr_bio_retry_write_item() insert the entry into `next_tl`
+ *  before writing, and saving the rest of the packet leaves the entry there.  A cancelled entry has been
+ *  removed from `next_tl`.  A reserved entry is never in `next_tl`, and is not counted.
+ */
 uint64_t fr_bio_retry_outstanding(fr_bio_t *bio)
 {
 	fr_bio_retry_t *my = talloc_get_type_abort(bio, fr_bio_retry_t);
-	uint64_t num;
 
-	num = fr_timer_list_num_events(my->next_tl);
-
-	if (!my->partial) return num;
-
-	/*
-	 *	Only count partially written items if they haven't been cancelled.
-	 */
-	return num + !my->partial->cancelled;
+	return fr_timer_list_num_events(my->next_tl);
 }
 
 /**  Reserve an entry for later use with fr_bio_retry_rewrite()

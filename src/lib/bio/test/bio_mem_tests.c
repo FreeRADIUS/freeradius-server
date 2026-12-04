@@ -631,6 +631,50 @@ done:
 	talloc_free(ctx);
 }
 
+/** fr_bio_shutdown_discard() throws away the data in the read buffer.
+ *
+ *  Without fr_bio_mem_discard(), fr_bio_mem_read_peek() would still return the buffered data after a discard.
+ */
+static void test_discard_buffers(void)
+{
+	TALLOC_CTX	*ctx = talloc_init_const("test");
+	fr_bio_t	*mem, *stub;
+	uint8_t		buf[64];
+	size_t		size = 0;
+
+	stub = stub_alloc(ctx);
+	TEST_CHECK(stub != NULL);
+	if (!stub) goto done;
+
+	stub->write = stub_write_one;
+
+	mem = fr_bio_mem_alloc(ctx, 1024, 1024, stub);
+	TEST_CHECK(mem != NULL);
+	if (!mem) goto done;
+
+	fr_bio_cb_set(mem, &stub_cb);
+
+	TEST_CASE("a small read leaves data in the read buffer");
+	TEST_CHECK_RET((int) fr_bio_read(mem, NULL, buf, 2), 2);
+	TEST_CHECK(fr_bio_mem_read_peek(mem, &size) != NULL);
+	TEST_CHECK_RET((int) size, 3);
+
+	TEST_CASE("a write which the stub only partly takes leaves data in the write buffer");
+	TEST_CHECK_RET((int) fr_bio_write(mem, NULL, "vwxyz", 5), 5);
+
+	TEST_CASE("discard empties the read buffer, and shuts the chain down");
+	TEST_MSG("the write buffer is private to mem.c, so the test cannot check it");
+	TEST_CHECK(fr_bio_shutdown_discard(mem) == 0);
+	TEST_CHECK(fr_bio_mem_read_peek(mem, &size) == NULL);
+	TEST_CHECK_RET(shutdown_count, 1);
+
+	TEST_CASE("the chain reports SHUTDOWN");
+	TEST_CHECK(fr_bio_read(mem, NULL, buf, sizeof(buf)) == fr_bio_error(SHUTDOWN));
+
+done:
+	talloc_free(ctx);
+}
+
 TEST_LIST = {
 	{ "verify_one_packet",		test_verify_one_packet },
 	{ "verify_partial_packet",	test_verify_partial_packet },
@@ -644,5 +688,6 @@ TEST_LIST = {
 	{ "recoverable_read_datagram",		test_recoverable_read_datagram },
 	{ "verify_eof_partial",			test_verify_eof_partial },
 	{ "verify_eof_drains_packets",		test_verify_eof_drains_packets },
+	{ "discard_buffers",			test_discard_buffers },
 	TEST_TERMINATOR
 };

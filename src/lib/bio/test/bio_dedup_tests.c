@@ -823,6 +823,66 @@ done:
 	talloc_free(ctx);
 }
 
+/** fr_bio_shutdown_discard() releases an entry whose reply is partially written.
+ *
+ *  A partially written entry is in no list or tree.  fr_bio_dedup_discard() puts the entry back on the
+ *  active list, so that fr_bio_dedup_shutdown() releases the entry.  If fr_bio_dedup_discard() only
+ *  cleared `partial`, nothing would release the entry.
+ */
+static void test_discard_partial(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = {};
+	fr_bio_t		*dedup, *stub;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+	stub = fr_bio_next(dedup);
+
+	TEST_CHECK(test_partial_reply(dedup, stub, buffer, sizeof(buffer)));
+	TEST_CHECK_RET(cancelled_count, 0);
+
+	TEST_CASE("the discard releases the partially written entry, and writes nothing more");
+	TEST_CHECK(fr_bio_shutdown_discard(dedup) == 0);
+	TEST_CHECK_RET(cancelled_count, 1);
+	TEST_CHECK_RET((int) stub_bytes, 1);
+
+done:
+	talloc_free(ctx);
+}
+
+/** fr_bio_shutdown_discard() does not release a cancelled, partially written entry a second time.
+ */
+static void test_discard_partial_cancelled(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = {};
+	fr_bio_t		*dedup, *stub;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+	stub = fr_bio_next(dedup);
+
+	TEST_CHECK(test_partial_reply(dedup, stub, buffer, sizeof(buffer)));
+	if (!saved_item) goto done;
+
+	TEST_CASE("fr_bio_dedup_conflict() cancels and releases the partially written entry");
+	TEST_CHECK_RET(fr_bio_dedup_conflict(dedup, saved_item), 0);
+	TEST_CHECK_RET(cancelled_count, 1);
+
+	TEST_CASE("the discard does not release the entry again, and writes nothing more");
+	TEST_CHECK(fr_bio_shutdown_discard(dedup) == 0);
+	TEST_CHECK_RET(cancelled_count, 1);
+	TEST_CHECK_RET((int) stub_bytes, 1);
+
+done:
+	talloc_free(ctx);
+}
+
 /** A partially written reply gets its lifetime from when the write finishes, not from when the reply was
  *  queued.
  */
@@ -1842,5 +1902,7 @@ TEST_LIST = {
 	{ "conflict_replied",		test_conflict_replied },
 	{ "unconnected_different_addr",	test_unconnected_different_addr },
 	{ "unconnected_same_addr",	test_unconnected_same_addr },
+	{ "discard_partial",		test_discard_partial },
+	{ "discard_partial_cancelled",	test_discard_partial_cancelled },
 	TEST_TERMINATOR
 };

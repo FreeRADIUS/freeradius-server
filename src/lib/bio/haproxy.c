@@ -223,6 +223,18 @@ static ssize_t fr_bio_haproxy_read(fr_bio_t *bio, void *packet_ctx, void *buffer
 	return fr_bio_haproxy_read_next(bio, packet_ctx, buffer, size);
 }
 
+/** Discard any pending data.
+ *
+ */
+static int fr_bio_haproxy_discard(fr_bio_t *bio)
+{
+	fr_bio_haproxy_t *my = talloc_get_type_abort(bio, fr_bio_haproxy_t);
+
+	if (my->buffer.start) fr_bio_buf_reset(&my->buffer);
+
+	return 0;
+}
+
 /** Allocate an haproxy bio.
  *
  */
@@ -241,6 +253,7 @@ fr_bio_t *fr_bio_haproxy_alloc(TALLOC_CTX *ctx, fr_bio_cb_funcs_t *cb, fr_bio_t 
 	my->bio.read = fr_bio_haproxy_read;
 	my->bio.write = fr_bio_fail_write; /* can't write to this bio */
 	my->cb = *cb;
+	my->priv_cb.discard = fr_bio_haproxy_discard;
 
 	fr_bio_chain(&my->bio, next);
 

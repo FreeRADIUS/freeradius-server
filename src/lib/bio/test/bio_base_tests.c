@@ -223,11 +223,20 @@ typedef struct {
 } test_transport_t;
 
 static int	transport_shutdown_count;
+static int	transport_discard_count;
+static int	transport_discard_sequence;
 
 static int test_transport_shutdown(UNUSED fr_bio_t *bio)
 {
 	transport_shutdown_count++;
 	transport_shutdown_sequence = ++sequence;
+	return 0;
+}
+
+static int test_transport_discard(UNUSED fr_bio_t *bio)
+{
+	transport_discard_count++;
+	transport_discard_sequence = ++sequence;
 	return 0;
 }
 
@@ -240,8 +249,8 @@ static fr_bio_t *test_transport_chain_alloc(TALLOC_CTX *ctx, fr_bio_t **transpor
 	fr_bio_t		*head;
 	test_transport_t	*transport;
 
-	eof_count = shutdown_count = transport_shutdown_count = 0;
-	sequence = eof_sequence = transport_shutdown_sequence = 0;
+	eof_count = shutdown_count = transport_shutdown_count = transport_discard_count = 0;
+	sequence = eof_sequence = transport_shutdown_sequence = transport_discard_sequence = 0;
 
 	head = fr_bio_pipe_alloc(ctx, &test_cb, 1024);
 	if (!head) return NULL;
@@ -252,6 +261,7 @@ static fr_bio_t *test_transport_chain_alloc(TALLOC_CTX *ctx, fr_bio_t **transpor
 	transport->bio.read = fr_bio_null_read;
 	transport->bio.write = fr_bio_null_write;
 	transport->priv_cb.shutdown = test_transport_shutdown;
+	transport->priv_cb.discard = test_transport_discard;
 
 	fr_bio_chain(head, &transport->bio);
 
@@ -313,10 +323,39 @@ static void test_shutdown_discard_transport(void)
 	TEST_CHECK(fr_bio_shutdown(transport) == 0);
 	TEST_CHECK_RET(transport_shutdown_count, 0);
 
-	TEST_CASE("discard tears the transport down");
+	TEST_CASE("discard throws away the pending data, and then tears the transport down");
 	TEST_CHECK(fr_bio_shutdown_discard(transport) == 0);
+	TEST_CHECK_RET(transport_discard_count, 1);
 	TEST_CHECK_RET(transport_shutdown_count, 1);
 	TEST_CHECK_RET(shutdown_count, 1);
+	TEST_CHECK(transport_discard_sequence < transport_shutdown_sequence);
+
+done:
+	talloc_free(ctx);
+}
+
+/** A normal shutdown does not throw away pending data, and a discard after the shutdown still does.
+ *
+ *  A completed shutdown can leave unwritten data in a write buffer.
+ */
+static void test_discard_after_shutdown(void)
+{
+	TALLOC_CTX	*ctx = talloc_init_const("test");
+	fr_bio_t	*head, *transport = NULL;
+
+	head = test_transport_chain_alloc(ctx, &transport);
+	TEST_CHECK(head != NULL);
+	if (!head) goto done;
+
+	TEST_CASE("a shutdown of an empty chain completes, and discards nothing");
+	TEST_CHECK(fr_bio_shutdown(transport) == 0);
+	TEST_CHECK_RET(transport_shutdown_count, 1);
+	TEST_CHECK_RET(transport_discard_count, 0);
+
+	TEST_CASE("a discard after the shutdown still throws away the pending data");
+	TEST_CHECK(fr_bio_shutdown_discard(transport) == 0);
+	TEST_CHECK_RET(transport_discard_count, 1);
+	TEST_CHECK_RET(transport_shutdown_count, 1);
 
 done:
 	talloc_free(ctx);
@@ -371,6 +410,7 @@ TEST_LIST = {
 	{ "shutdown_defers_transport",	test_shutdown_defers_transport },
 	{ "shutdown_discard_transport",	test_shutdown_discard_transport },
 	{ "shutdown_free_transport",	test_shutdown_free_transport },
+	{ "discard_after_shutdown",	test_discard_after_shutdown },
 	{ "strerror",			test_strerror },
 	TEST_TERMINATOR
 };
