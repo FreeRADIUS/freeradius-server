@@ -153,11 +153,13 @@ static int fr_bio_shutdown_final(fr_bio_t *bio)
  *  collected keeps its read routine, and the rest of the shutdown waits until that data has been
  *  drained.  fr_bio_shutdown_discard() is the version which does not wait.
  *
+ *  Don't tear down the BIOs while some of them are still active.
+ *
  *  A destructor will first shutdown the BIOs, and then free all resources.
  */
 int fr_bio_shutdown(fr_bio_t *bio)
 {
-	fr_bio_t *head, *this, *stopped;
+	fr_bio_t *head, *this;
 	fr_bio_common_t *my;
 
 	/*
@@ -186,17 +188,12 @@ int fr_bio_shutdown(fr_bio_t *bio)
 	my->shutdown_pending = true;
 
 	/*
-	 *	Walk back up the chain from the bio which failed.  If nothing is holding data,
-	 *	fr_bio_eof() runs the teardown itself and returns NULL.
+	 *	Walk back up the chain from the bio which failed.  If all BIOs are finished, fr_bio_eof() runs
+	 *	the teardown itself and returns NULL.  Otherwise, if a BIO still has data, then shutdown waits
+	 *	until all of the BIOs return EOF.
 	 */
-	stopped = fr_bio_eof(bio);
-	if (!stopped) return 0;
-
-	/*
-	 *	Something upstream still has data for the application.  Everything downstream of it is
-	 *	finished with, so tear that down now, and leave the rest until the drain completes.
-	 */
-	return fr_bio_shutdown_chain(fr_bio_next(stopped));
+	(void) fr_bio_eof(bio);
+	return 0;
 }
 
 /** Shut down the chain now, discarding anything which is still buffered.

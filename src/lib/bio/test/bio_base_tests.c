@@ -25,12 +25,20 @@
 
 #include <freeradius-devel/bio/bio_priv.h>
 #include <freeradius-devel/bio/mem.h>
+#include <freeradius-devel/bio/null.h>
 #include <freeradius-devel/bio/pipe.h>
 
 static int	eof_count;
 static int	shutdown_count;
 
-static void	cb_eof(fr_bio_t *bio)		{ (void) bio; eof_count++; }
+/*
+ *	The order in which the callbacks ran.  Each callback stores the next value of `sequence`.
+ */
+static int	sequence;
+static int	eof_sequence;
+static int	transport_shutdown_sequence;
+
+static void	cb_eof(fr_bio_t *bio)		{ (void) bio; eof_count++; eof_sequence = ++sequence; }
 static int	cb_shutdown(fr_bio_t *bio)	{ (void) bio; shutdown_count++; return 0; }
 static int	cb_noop(fr_bio_t *bio)		{ (void) bio; return 0; }
 
@@ -206,6 +214,137 @@ done:
 	talloc_free(ctx);
 }
 
+/** A transport which only records when the chain tears the transport down.
+ *
+ *  For the fd bio, the teardown closes the socket.
+ */
+typedef struct {
+	FR_BIO_COMMON;
+} test_transport_t;
+
+static int	transport_shutdown_count;
+
+static int test_transport_shutdown(UNUSED fr_bio_t *bio)
+{
+	transport_shutdown_count++;
+	transport_shutdown_sequence = ++sequence;
+	return 0;
+}
+
+/** A pipe in front of a test transport
+ *
+ *  The pipe is the head, and is the bio which can hold data for the application.
+ */
+static fr_bio_t *test_transport_chain_alloc(TALLOC_CTX *ctx, fr_bio_t **transport_p)
+{
+	fr_bio_t		*head;
+	test_transport_t	*transport;
+
+	eof_count = shutdown_count = transport_shutdown_count = 0;
+	sequence = eof_sequence = transport_shutdown_sequence = 0;
+
+	head = fr_bio_pipe_alloc(ctx, &test_cb, 1024);
+	if (!head) return NULL;
+
+	transport = talloc_zero(ctx, test_transport_t);
+	if (!transport) return NULL;
+
+	transport->bio.read = fr_bio_null_read;
+	transport->bio.write = fr_bio_null_write;
+	transport->priv_cb.shutdown = test_transport_shutdown;
+
+	fr_bio_chain(head, &transport->bio);
+
+	*transport_p = &transport->bio;
+	return head;
+}
+
+/** While a bio holds data, the shutdown does not tear down the transport after that bio.
+ *
+ *  The application gets the EOF callback before the transport is torn down.  So for the fd bio, the
+ *  application can remove the socket from its event list before the socket closes.
+ */
+static void test_shutdown_defers_transport(void)
+{
+	TALLOC_CTX	*ctx = talloc_init_const("test");
+	fr_bio_t	*head, *transport = NULL;
+	uint8_t		buf[32];
+	ssize_t		slen;
+
+	head = test_transport_chain_alloc(ctx, &transport);
+	TEST_CHECK(head != NULL);
+	if (!head) goto done;
+
+	TEST_CHECK(fr_bio_write(head, NULL, "hello world", 11) == 11);
+
+	TEST_CASE("the transport is not torn down while the head holds data");
+	TEST_CHECK(fr_bio_shutdown(transport) == 0);
+	TEST_CHECK_RET(transport_shutdown_count, 0);
+	TEST_CHECK_RET(eof_count, 0);
+
+	TEST_CASE("the application still gets the data which had arrived");
+	slen = fr_bio_read(head, NULL, buf, sizeof(buf));
+	TEST_CHECK_RET((int) slen, 11);
+
+	TEST_CASE("draining the data tears the transport down");
+	TEST_CHECK_RET(eof_count, 1);
+	TEST_CHECK_RET(transport_shutdown_count, 1);
+	TEST_CHECK_RET(shutdown_count, 1);
+
+	TEST_CASE("the application gets the EOF callback before the transport is torn down");
+	TEST_CHECK(eof_sequence < transport_shutdown_sequence);
+
+done:
+	talloc_free(ctx);
+}
+
+/** fr_bio_shutdown_discard() tears down a transport which a shutdown left waiting for the drain.
+ */
+static void test_shutdown_discard_transport(void)
+{
+	TALLOC_CTX	*ctx = talloc_init_const("test");
+	fr_bio_t	*head, *transport = NULL;
+
+	head = test_transport_chain_alloc(ctx, &transport);
+	TEST_CHECK(head != NULL);
+	if (!head) goto done;
+
+	TEST_CHECK(fr_bio_write(head, NULL, "hello world", 11) == 11);
+	TEST_CHECK(fr_bio_shutdown(transport) == 0);
+	TEST_CHECK_RET(transport_shutdown_count, 0);
+
+	TEST_CASE("discard tears the transport down");
+	TEST_CHECK(fr_bio_shutdown_discard(transport) == 0);
+	TEST_CHECK_RET(transport_shutdown_count, 1);
+	TEST_CHECK_RET(shutdown_count, 1);
+
+done:
+	talloc_free(ctx);
+}
+
+/** Freeing the chain tears down a transport which a shutdown left waiting for the drain.
+ */
+static void test_shutdown_free_transport(void)
+{
+	TALLOC_CTX	*ctx = talloc_init_const("test");
+	fr_bio_t	*head, *transport = NULL;
+
+	head = test_transport_chain_alloc(ctx, &transport);
+	TEST_CHECK(head != NULL);
+	if (!head) goto done;
+
+	TEST_CHECK(fr_bio_write(head, NULL, "hello world", 11) == 11);
+	TEST_CHECK(fr_bio_shutdown(transport) == 0);
+	TEST_CHECK_RET(transport_shutdown_count, 0);
+
+	TEST_CASE("freeing the chain tears the transport down");
+	TALLOC_FREE(head);
+	TEST_CHECK_RET(transport_shutdown_count, 1);
+
+done:
+	talloc_free(ctx);
+}
+
 static void test_strerror(void)
 {
 	TEST_CASE("every error code has a message");
@@ -229,6 +368,9 @@ TEST_LIST = {
 	{ "shutdown_drains_reads",	test_shutdown_drains_reads },
 	{ "shutdown_discard",		test_shutdown_discard },
 	{ "shutdown_free_completes",	test_shutdown_free_completes },
+	{ "shutdown_defers_transport",	test_shutdown_defers_transport },
+	{ "shutdown_discard_transport",	test_shutdown_discard_transport },
+	{ "shutdown_free_transport",	test_shutdown_free_transport },
 	{ "strerror",			test_strerror },
 	TEST_TERMINATOR
 };
