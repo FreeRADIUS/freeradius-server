@@ -1537,6 +1537,49 @@ int fr_bio_dedup_conflict(fr_bio_t *bio, fr_bio_dedup_entry_t *item)
 }
 
 
+/** Discard all outstanding data.
+ *
+ *  Throw away the rest of a partially written reply, and forget the partially written entry.
+ *
+ *  A partially written entry is not currently in list or tree, so we have to put the entry back where it can
+ *  be cleaned up:
+ *
+ *  - #FR_BIO_DEDUP_STATE_PARTIAL: the reply was never fully written.  The entry goes back on the active
+ *    list, as an entry which has not been replied to.  fr_bio_dedup_shutdown() then releases the entry
+ *    with the other active entries.
+ *
+ *  - #FR_BIO_DEDUP_STATE_CANCELLED: fr_bio_dedup_release() has already called the release callback.  The
+ *    entry goes on the free list, as fr_bio_dedup_write_partial() does once the rest of the reply has
+ *    been written.
+ */
+static int fr_bio_dedup_discard(fr_bio_t *bio)
+{
+	fr_bio_dedup_t *my = talloc_get_type_abort(bio, fr_bio_dedup_t);
+	fr_bio_dedup_entry_t *item = my->partial;
+
+	if (my->buffer.start) fr_bio_buf_reset(&my->buffer);
+	my->partial = NULL;
+
+	if (!item) return 0;
+
+	switch (item->state) {
+	case FR_BIO_DEDUP_STATE_PARTIAL:
+		item->state = FR_BIO_DEDUP_STATE_ACTIVE;
+		fr_bio_dedup_list_insert_tail(&my->active, item);
+		break;
+
+	case FR_BIO_DEDUP_STATE_CANCELLED:
+		fr_bio_dedup_entry_free(my, item);
+		break;
+
+	default:
+		fr_assert(0);
+		break;
+	}
+
+	return 0;
+}
+
 /**  Remove the dedup cache
  *
  */
@@ -1647,6 +1690,7 @@ fr_bio_t *fr_bio_dedup_alloc(TALLOC_CTX *ctx, fr_bio_dedup_config_t const *cfg, 
 	fr_bio_chain(&my->bio, next);
 
 	my->priv_cb.shutdown = fr_bio_dedup_shutdown;
+	my->priv_cb.discard = fr_bio_dedup_discard;
 	my->priv_cb.write_resume = fr_bio_dedup_write_resume;
 
 	talloc_set_destructor((fr_bio_t *) my, fr_bio_destructor); /* always use a common destructor */

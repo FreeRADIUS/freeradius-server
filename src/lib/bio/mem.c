@@ -657,6 +657,19 @@ static int fr_bio_mem_call_verify(fr_bio_t *bio, void *packet_ctx, size_t *size)
 	return 0;
 }
 
+/** Discard all pending reads and writes.
+ *
+ */
+static int fr_bio_mem_discard(fr_bio_t *bio)
+{
+	fr_bio_mem_t *my = talloc_get_type_abort(bio, fr_bio_mem_t);
+
+	if (my->read_buffer.start) fr_bio_buf_reset(&my->read_buffer);
+	if (my->write_buffer.start) fr_bio_buf_reset(&my->write_buffer);
+
+	return 0;
+}
+
 /** Allocate a memory buffer bio for either reading or writing.
  *
  *  Frees "my" on failure, so that we don't need to put that in all of the callers.
@@ -753,6 +766,8 @@ fr_bio_t *fr_bio_mem_alloc(TALLOC_CTX *ctx, size_t read_size, size_t write_size,
 		my->priv_cb.eof = fr_bio_mem_eof;
 	}
 
+	my->priv_cb.discard = fr_bio_mem_discard;
+
 	fr_bio_chain(&my->bio, next);
 
 	talloc_set_destructor((fr_bio_t *) my, fr_bio_destructor); /* always use a common destructor */
@@ -788,6 +803,8 @@ fr_bio_t *fr_bio_mem_source_alloc(TALLOC_CTX *ctx, size_t write_size, fr_bio_t *
 	/*
 	 *	@todo - have write pause / write resume callbacks?
 	 */
+
+	my->priv_cb.discard = fr_bio_mem_discard;
 
 	fr_bio_chain(&my->bio, next);
 
@@ -856,6 +873,7 @@ fr_bio_t *fr_bio_mem_sink_alloc(TALLOC_CTX *ctx, size_t read_size)
 	my->type = FR_BIO_MEM_SINK;
 	my->bio.read = fr_bio_mem_read_buffer;
 	my->bio.write = fr_bio_mem_write_read_buffer; /* the upstream will write to our read buffer */
+	my->priv_cb.discard = fr_bio_mem_discard;
 
 	talloc_set_destructor((fr_bio_t *) my, fr_bio_destructor); /* always use a common destructor */
 	return (fr_bio_t *) my;

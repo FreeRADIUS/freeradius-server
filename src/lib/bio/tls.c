@@ -727,6 +727,38 @@ static int fr_bio_tls_eof(fr_bio_t *bio)
 }
 
 
+/**  Discard all pending reads and writes
+ *
+ *  The decrypted data which the caller has not read, the encrypted data from the peer which OpenSSL has not
+ *  read, the cleartext which OpenSSL has not encrypted, the encrypted records which are waiting to be sent,
+ *  and any DTLS ClientHello which has not been used.
+ *
+ *  Data which OpenSSL holds inside the SSL session is not thrown away here.  The TLS session belongs to the
+ *  request, and freeing the request frees the SSL session, and that data with it.
+ *
+ *  When the bio is being freed, `tls_session` is NULL, and only the data which the bio holds is thrown away.
+ *  See fr_bio_tls_destructor().
+ */
+static int fr_bio_tls_discard(fr_bio_t *bio)
+{
+	fr_bio_tls_t *my = talloc_get_type_abort(bio, fr_bio_tls_t);
+	fr_tls_session_t *tls_session = my->conn ? my->conn->tls_session : NULL;
+
+	my->clean_len = my->clean_offset = 0;
+
+	TALLOC_FREE(my->clienthello);
+	my->clienthello_len = 0;
+
+	if (!tls_session) return 0;
+
+	fr_tls_record_init(&tls_session->clean_in);
+	fr_tls_record_init(&tls_session->clean_out);
+	fr_tls_bio_dbuff_clear(tls_session->into_ssl);
+	fr_tls_bio_dbuff_clear(tls_session->from_ssl);
+
+	return 0;
+}
+
 /** Disconnect the bio from the fd
  *
  *  This function runs when a shutdown of the chain completes, and when the bio is freed.  The events of the
@@ -1084,6 +1116,13 @@ static int fr_bio_tls_destructor(fr_bio_tls_t *my)
 
 	unlang_interpret_signal(my->conn->request, FR_SIGNAL_CANCEL);
 
+	/*
+	 *	The TLS session belongs to the request, not to the bio.  The session is freed before this
+	 *	destructor runs, which means that we can't access it.  On the other hand, the TLS connection
+	 *	is a child of the bio, and is freed with the bio.
+	 */
+	my->conn->tls_session = NULL;
+
 	return fr_bio_destructor((fr_bio_t *) my);
 }
 
@@ -1152,6 +1191,7 @@ fr_bio_tls_t *fr_bio_tls_alloc(request_t *request, fr_bio_t *next, SSL_CTX *ssl_
 
 	my->priv_cb.eof = fr_bio_tls_eof;
 	my->priv_cb.shutdown = fr_bio_tls_shutdown;
+	my->priv_cb.discard = fr_bio_tls_discard;
 	my->priv_cb.write_blocked = fr_bio_tls_write_blocked;
 	my->priv_cb.write_resume = fr_bio_tls_write_resume;
 

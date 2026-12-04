@@ -200,10 +200,27 @@ int fr_bio_shutdown(fr_bio_t *bio)
  *
  *  For a caller which has decided that the buffered data is the problem, such as a verify failure,
  *  and for a free, which cannot wait for the application to drain anything.
+ *
+ *  We call the `priv_cb.discard` function of every bio in the chain, to stop every pending read and write.
+ *  Only then does it tear the chain down.
  */
 int fr_bio_shutdown_discard(fr_bio_t *bio)
 {
+	int rcode;
+	fr_bio_t *this;
 	fr_bio_common_t *my = (fr_bio_common_t *) fr_bio_head(bio);
+
+	/*
+	 *	Discard pending read / write in every bio.
+	 */
+	for (this = &my->bio; this != NULL; this = fr_bio_next(this)) {
+		fr_bio_common_t *common = (fr_bio_common_t *) this;
+
+		if (!common->priv_cb.discard) continue;
+
+		rcode = common->priv_cb.discard(this);
+		if (rcode < 0) return rcode;
+	}
 
 	if (my->bio.read == fr_bio_shutdown_read) return 0;
 

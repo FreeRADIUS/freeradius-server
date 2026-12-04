@@ -34,6 +34,8 @@ typedef struct fr_bio_common_s fr_bio_common_t;
 typedef struct {
 	fr_bio_io_t		connected;
 	fr_bio_io_t		shutdown;
+	fr_bio_io_t		discard;		//!< throw away all pending reads and writes.  Only
+							///< fr_bio_shutdown_discard() calls this function.
 	fr_bio_io_t		eof;
 	fr_bio_callback_t	failed;
 

@@ -116,6 +116,21 @@ static ssize_t fr_bio_pipe_write(fr_bio_t *bio, UNUSED void *packet_ctx, void co
 	return size;
 }
 
+/** Discard all pending data
+ *
+ *  The pipe has one buffer, which holds the data for both reads and writes.
+ */
+static int fr_bio_pipe_discard(fr_bio_t *bio)
+{
+	fr_bio_pipe_t *my = talloc_get_type_abort(bio, fr_bio_pipe_t);
+
+	pthread_mutex_lock(&my->mutex);
+	if (my->buf.start) fr_bio_buf_reset(&my->buf);
+	pthread_mutex_unlock(&my->mutex);
+
+	return 0;
+}
+
 /** Shutdown callback.
  *
  *  We just set the EOF flag, which means that the other end stops using it.  fr_bio_shutdown() mangles the
@@ -218,6 +233,7 @@ fr_bio_t *fr_bio_pipe_alloc(TALLOC_CTX *ctx, fr_bio_cb_funcs_t *cb, size_t buffe
 	 *	We need a pipe-specific shutdown, which is separate from the application callback.
 	 */
 	my->priv_cb.shutdown = fr_bio_pipe_shutdown;
+	my->priv_cb.discard = fr_bio_pipe_discard;
 	my->priv_cb.eof = fr_bio_pipe_eof;
 
 	talloc_set_destructor(my, fr_bio_pipe_destructor);

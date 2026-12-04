@@ -312,6 +312,102 @@ done:
 	talloc_free(ctx);
 }
 
+/** fr_bio_shutdown_discard() releases an entry whose packet is partially written.
+ *
+ *  The partially written entry stays in both timer lists, so fr_bio_retry_shutdown() releases the entry.
+ */
+static void test_discard_partial(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_retry_config_t	cfg;
+	fr_bio_t		*retry, *stub;
+
+	retry = test_retry_alloc(ctx, &cfg);
+	TEST_CHECK(retry != NULL);
+	if (!retry) goto done;
+
+	stub = fr_bio_next(retry);
+
+	TEST_CASE("the stub accepts one byte, and the retry bio saves the rest of the packet");
+	stub->write = stub_write_one;
+	TEST_CHECK_RET((int) fr_bio_write(retry, NULL, packet1, sizeof(packet1)), 1);
+	TEST_CHECK(fr_bio_retry_info(retry)->write_blocked);
+	TEST_CHECK_RET(release_count, 0);
+
+	TEST_CASE("the discard releases the partially written entry, and writes nothing more");
+	TEST_CHECK(fr_bio_shutdown_discard(retry) == 0);
+	TEST_CHECK_RET(release_count, 1);
+	TEST_CHECK_RET((int) stub_bytes, 1);
+
+done:
+	talloc_free(ctx);
+}
+
+/** fr_bio_shutdown_discard() does not release a cancelled, partially written entry a second time.
+ */
+static void test_discard_partial_cancelled(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_retry_config_t	cfg;
+	fr_bio_t		*retry, *stub;
+
+	retry = test_retry_alloc(ctx, &cfg);
+	TEST_CHECK(retry != NULL);
+	if (!retry) goto done;
+
+	stub = fr_bio_next(retry);
+
+	stub->write = stub_write_one;
+	TEST_CHECK_RET((int) fr_bio_write(retry, NULL, packet1, sizeof(packet1)), 1);
+	if (!saved_item) goto done;
+
+	TEST_CASE("cancelling the partially written entry releases the entry");
+	TEST_CHECK_RET(fr_bio_retry_entry_cancel(retry, saved_item), 1);
+	TEST_CHECK_RET(release_count, 1);
+
+	TEST_CASE("the discard does not release the entry again, and writes nothing more");
+	TEST_CHECK(fr_bio_shutdown_discard(retry) == 0);
+	TEST_CHECK_RET(release_count, 1);
+	TEST_CHECK_RET((int) stub_bytes, 1);
+
+done:
+	talloc_free(ctx);
+}
+
+/** fr_bio_retry_outstanding() counts a partially written entry once.
+ *
+ *  The partially written entry is in `next_tl`, which fr_bio_retry_outstanding() counts.  The entry must not
+ *  be counted a second time through `partial`.
+ */
+static void test_outstanding_partial(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_retry_config_t	cfg;
+	fr_bio_t		*retry, *stub;
+
+	retry = test_retry_alloc(ctx, &cfg);
+	TEST_CHECK(retry != NULL);
+	if (!retry) goto done;
+
+	stub = fr_bio_next(retry);
+
+	TEST_CASE("nothing is outstanding before the first write");
+	TEST_CHECK_RET((int) fr_bio_retry_outstanding(retry), 0);
+
+	TEST_CASE("a partially written packet is one outstanding entry");
+	stub->write = stub_write_one;
+	TEST_CHECK_RET((int) fr_bio_write(retry, NULL, packet1, sizeof(packet1)), 1);
+	TEST_CHECK_RET((int) fr_bio_retry_outstanding(retry), 1);
+	if (!saved_item) goto done;
+
+	TEST_CASE("a cancelled, partially written packet is not outstanding");
+	TEST_CHECK_RET(fr_bio_retry_entry_cancel(retry, saved_item), 1);
+	TEST_CHECK_RET((int) fr_bio_retry_outstanding(retry), 0);
+
+done:
+	talloc_free(ctx);
+}
+
 /** Blocking writes expires an overdue entry, and the expiry sees writes as blocked.
  *
  *  See finding 1 in retry.md.  Arming the expiry list runs any expiry which is already due, and
@@ -402,6 +498,9 @@ TEST_LIST = {
 	{ "resume_can_write",		test_resume_can_write },
 	{ "partial_retransmit",		test_partial_retransmit },
 	{ "partial_oom_releases",	test_partial_oom_releases },
+	{ "discard_partial",		test_discard_partial },
+	{ "discard_partial_cancelled",	test_discard_partial_cancelled },
+	{ "outstanding_partial",	test_outstanding_partial },
 	{ "block_expires_overdue",	test_block_expires_overdue },
 	{ "block_stops_retries",	test_block_stops_retries },
 	TEST_TERMINATOR
