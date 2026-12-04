@@ -7,6 +7,7 @@ on:
       - coverity_scan
       - run-fuzzer**
       - debug-fuzzer-**
+      - dev-marc-casavant/ldap-sync-resume-test
   pull_request:
   schedule:
     - cron: '0 20 * * *'
