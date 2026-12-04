@@ -238,6 +238,12 @@ $p->{'reply'}{'foo'}[0] = 'baa'
 Will set the value of `reply.foo` to `"baa"`, creating the pair if
 needed.
 
+[#rlm_proxy_rate_limit]
+=== rlm_proxy_rate_limit
+
+The module has been renamed to `rate_limit` since it is not tied to
+internal proxying behaviour.
+
 [#rlm_python]
 === xref:howto:modules/python/index.adoc[rlm_python]
 
