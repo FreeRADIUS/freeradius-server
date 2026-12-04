@@ -2,7 +2,7 @@
 [options="header"]
 [cols="30%,70%"]
 |===
-| *Function*									| *Description*
+| Function									| Description
 | xref:xlat/interpreter.adoc#_debuglevel[%debug]				| Dynamically change the debug level
 | xref:xlat/interpreter.adoc#_interpreterfilename[%interpreter('filename')]	| Current file being executed
 | xref:xlat/interpreter.adoc#_interpreterline[%interpreter('line')]		| Line number in the current file

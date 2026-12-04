@@ -2,7 +2,7 @@
 [options="header"]
 [cols="30%,70%"]
 |===
-| *Function*							| *Description*
+| Function							| Description
 | xref:xlat/profiling.adoc#callgrind_start[%callgrind.start]	| Switch callgrind instrumentation on
 | xref:xlat/profiling.adoc#callgrind_stop[%callgrind.stop]	| Switch callgrind instrumentation off
 | xref:xlat/profiling.adoc#callgrind_dump[%callgrind.dump]	| Write a callgrind profile dump, then zero the costs

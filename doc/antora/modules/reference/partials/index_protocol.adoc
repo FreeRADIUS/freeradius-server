@@ -2,7 +2,7 @@
 [options="header"]
 [cols="30%,70%"]
 |=====
-| *Function*							| *Description*
+| Function							| Description
 | xref:xlat/protocol.adoc#_proto_decodeoctets[%PROTO.decode]	| Decodes as the named protocol
 | xref:xlat/protocol.adoc#_proto_encodelist[%PROTO.encode]	| Encodes as the named protocol
 |=====

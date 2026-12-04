@@ -30,14 +30,14 @@ strings are `true`.
 .Data Types Truthiness
 [options=header, cols=autowidth]
 |===
-| *Type*                | *True When*
-| Bool	                | Value is true
-| String, octets        | Length > 0
-| Group	                | Has at least one element
-| Ipv4addr, ipv6addr	| Not INADDR_ANY (not 0.0.0.0 / ::)
-| Ipv4prefix, ipv6prefix| Not 0.0.0.0/0 or ::/0
-| Integers, float32, float64 | Cast to bool is true (non-zero)
-| Ifid, ethernet	| Cast to bool is true (non-zero)
+| Type				| True When
+| Bool				| Value is true
+| String, octets		| Length > 0
+| Group				| Has at least one element
+| Ipv4addr, ipv6addr		| Not INADDR_ANY (not 0.0.0.0 / ::)
+| Ipv4prefix, ipv6prefix	| Not 0.0.0.0/0 or ::/0
+| Integers, float32, float64	| Cast to bool is true (non-zero)
+| Ifid, ethernet		| Cast to bool is true (non-zero)
 |===
 
 All other data types are disallowed in existence checks.

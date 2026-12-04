@@ -2,7 +2,7 @@
 [options="header"]
 [cols="30%,70%"]
 |===
-| *Function*								| *Replacement*
+| Function								| Replacement
 | xref:xlat/deprecated.adoc#_expr[%expr]				| `+%{...}+`
 | xref:xlat/deprecated.adoc#_integer[%integer]				| `+%{(integer) ...}+`
 | xref:xlat/deprecated.adoc#_packattribute_nameattribute_name[%pack]	| `+(octets) Attr + (octets) Attr+`

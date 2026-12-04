@@ -2,7 +2,7 @@
 [options="header"]
 [cols="30%,70%"]
 |===
-| *Function*					| *Description*
+| Function					| Description
 | %hash.blake2b_512				| BLAKE2b-512
 | %hash.blake2s_256				| BLAKE2s-256
 | %hash.md4					| MD4

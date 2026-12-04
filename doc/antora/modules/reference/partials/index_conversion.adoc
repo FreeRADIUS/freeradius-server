@@ -2,7 +2,7 @@
 [options="header"]
 [cols="30%,70%"]
 |===
-| *Function*							| *Description*
+| Function							| Description
 | xref:xlat/conversion.adoc#_base64_encode[%base64_encode]	| Encode a string using Base64
 | xref:xlat/conversion.adoc#_base64_decode[%base64_decode]	| Decode a Base64 string
 | xref:xlat/conversion.adoc#_bin[%bin]				| Convert string to binary

@@ -2,7 +2,7 @@
 [options="header"]
 [cols="30%,70%"]
 |===
-| *Function*						| *Description*
+| Function						| Description
 | xref:xlat/misc/config.adoc[%config]			| Examine server configuration items
 | xref:xlat/misc/eval.adoc[%eval]			| Evalute a string as an xlat expansion
 | xref:xlat/misc/length.adoc[%length]			| Get the length of data in octets

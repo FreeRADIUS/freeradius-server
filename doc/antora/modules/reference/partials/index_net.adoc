@@ -2,7 +2,7 @@
 [options="header"]
 [cols="30%,70%"]
 |=====
-| *Function*						| *Description*
+| Function						| Description
 | xref:xlat/net/broadcast.adoc[%ip.v4.broadcast]	| Get the broadcast address from an IPv4 prefix
 | xref:xlat/net/netmask.adoc[%ip.v4.netmask]		| Get the netmask from an IPv4 prefix
 |=====

@@ -2,7 +2,7 @@
 [options="header"]
 [cols="30%,70%"]
 |=====
-| *Function*						| *Description*
+| Function						| Description
 | xref:xlat/time/character.adoc[Single Character]	| Single character expansions (`%c`, `%D` etc.)
 | xref:xlat/time/generic.adoc[%time]			| Generic (too complex) time function
 | xref:xlat/time/is_dst.adoc[%time.is_dst]		| Is the system running in DST?

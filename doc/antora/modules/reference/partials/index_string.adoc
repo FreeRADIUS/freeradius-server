@@ -2,7 +2,7 @@
 [options="header"]
 [cols="30%,70%"]
 |===
-| *Function*						| *Description*
+| Function						| Description
 | xref:xlat/str/concat.adoc[%concat]			| Concatenate strings with delimiters
 | xref:xlat/str/split.adoc[%split]			| Split a string based on delimiters
 | xref:xlat/misc/length.adoc[%length]			| Returns the size of the data

@@ -47,19 +47,18 @@ been also defined.
 .RADIUS Attribute Types
 [options="header,autowidth"]
 |===
-| *Type*                | *Format*                       | *Description*
-| integer               | Value between 0 - 4294967295   | Unsigned 32-bit integer.
-| ipaddr                | x.x.x.x                        | IPv4 address
-| date                  | 10 digit epoch time (xxxxxxxxxx)| Unix timestamp in seconds since January 1, 1970 GMT.
-| string                | Variable-length string field   | Used by FreeRADIUS for printable text strings.
-| octet                 | Variable-length string field   | Used by FreeRADIUS for binary data.
-| ifid                  | x.x.x.x.x.x.x.x                | IPv6 interface ID (host portion).
-| ipv6addr              | x.x.x.x.x.x.x.x                | IPv6 address.
-| ipv6prefix            | Value between 0 - 128          | IPv6prefix.
-| byte                  | Single-byte integer            | Supported in FreeRADIUS > v2.
-Value between 0 - 255.
-| short                 | Two-byte integer               | Supported in FreeRADIUS > v3.
-Values between 0 - 65535, integer64, 8-byte integer.
+| Type                  | Format                           | Description
+| integer               | Value from 0 to 4294967295       | Unsigned 32-bit (4 byte) integer
+| integer64             | Value from 0 to 2^64^-1          | Unsigned 64-bit (8 byte) integer
+| ipaddr                | x.x.x.x                          | IPv4 address
+| date                  | 10 digit epoch time (xxxxxxxxxx) | Unix timestamp in seconds since January 1, 1970 GMT
+| string                | Variable-length string field     | Used by FreeRADIUS for printable text strings
+| octet                 | Variable-length string field     | Used by FreeRADIUS for binary data
+| ifid                  | x.x.x.x.x.x.x.x                  | IPv6 interface ID (host portion)
+| ipv6addr              | x.x.x.x.x.x.x.x                  | IPv6 address
+| ipv6prefix            | Value from 0 to 128              | IPv6prefix
+| byte                  | Single-byte integer              | Value from 0 to 255
+| short                 | Two-byte integer                 | Value from 0 to 65535
 |===
 
 See xref:reference:type/index.adoc[data types of attributes] for a
