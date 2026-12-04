@@ -56,32 +56,45 @@ static ssize_t fr_bio_mem_write_buffer(fr_bio_t *bio, void *packet_ctx, void con
 
 static int     fr_bio_mem_call_verify(fr_bio_t *bio, void *packet_ctx, size_t *size) CC_HINT(nonnull(1,3));
 
+static ssize_t fr_bio_mem_read_packet(fr_bio_t *bio, void *packet_ctx, void *buffer, size_t size);
+
 /** At EOF, read data from the buffer until it is empty.
  *
  *  When "next" bio returns EOF, there may still be pending data in the memory buffer.  Return that until it's
- *  empty, and then EOF from then on.
+ *  empty, and then EOF from then on.  Also ensure that we call verify if it's set.
+ *
+ *  On partial packets, just discard the data, as there's nothing we can do with it.
  */
-static ssize_t fr_bio_mem_read_eof(fr_bio_t *bio, UNUSED void *packet_ctx, void *buffer, size_t size)
+static ssize_t fr_bio_mem_read_eof(fr_bio_t *bio, void *packet_ctx, void *buffer, size_t size)
 {
+	ssize_t rcode;
 	fr_bio_mem_t *my = talloc_get_type_abort(bio, fr_bio_mem_t);
 
-	/*
-	 *	No more data: return EOF from now on.
-	 */
-	if (fr_bio_buf_used(&my->read_buffer) == 0) {
+	if (fr_bio_buf_used(&my->read_buffer) > 0) {
+		/*
+		 *	Return whatever data we have available.  Once the buffer is empty, the next read will
+		 *	get EOF.
+		 */
+		if (!my->verify) return fr_bio_buf_read(&my->read_buffer, buffer, size);
 
 		/*
-		 *	Don't call our EOF function.  But do tell the other BIOs that we're at EOF.
+		 *	A packet, or an error.  Zero means that the buffer holds only a partial packet, or
+		 *	nothing at all, after the verify function discarded bad packets.
 		 */
-		my->priv_cb.eof = NULL;
-		fr_bio_eof(&my->bio);
-		return 0;
+		rcode = fr_bio_mem_read_packet(bio, packet_ctx, buffer, size);
+		if (rcode != 0) return rcode;
+
+		fr_bio_buf_reset(&my->read_buffer);
 	}
 
 	/*
-	 *	Return whatever data we have available.  One the buffer is empty, the next read will get EOF.
+	 *	No more data: return EOF from now on.
+	 *
+	 *	Don't call our EOF function.  But do tell the other BIOs that we're at EOF.
 	 */
-	return fr_bio_buf_read(&my->read_buffer, buffer, size);
+	my->priv_cb.eof = NULL;
+	fr_bio_eof(&my->bio);
+	return 0;
 }
 
 static int fr_bio_mem_eof(fr_bio_t *bio)

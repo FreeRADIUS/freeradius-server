@@ -286,30 +286,45 @@ done:
  */
 typedef struct {
 	FR_BIO_COMMON;
-	bool		data_sent;		//!< the first read has returned "abcde"
+	bool		data_sent;		//!< the first read has returned `data`
 	bool		fatal;			//!< shut the chain down before failing
+	bool		eof;			//!< after `data`, reach EOF as the fd bio does, instead of failing
+	char const	*data;			//!< what the first read returns.  NULL means "abcde"
+	size_t		data_len;		//!< the length of `data`
 } stub_t;
 
 static int	shutdown_count;
+static int	eof_count;
 
 static int	cb_shutdown(fr_bio_t *bio)	{ (void) bio; shutdown_count++; return 0; }
+static void	cb_eof(fr_bio_t *bio)		{ (void) bio; eof_count++; }
 
 static fr_bio_cb_funcs_t stub_cb = {
 	.read_resume	= cb_noop,
 	.write_resume	= cb_noop,
 	.read_blocked	= cb_noop,
 	.write_blocked	= cb_noop,
-	.eof		= cb_noop_void,
+	.eof		= cb_eof,
 	.shutdown	= cb_shutdown,
 };
 
-/** Return "abcde" once, and fail every read after that.
+/** Return `data` once, and fail every read after that, or reach EOF.
+ *
+ *  For EOF, the stub does what the fd bio does when read() returns 0.  The stub calls fr_bio_shutdown() on
+ *  the stub bio, and returns 0.
  */
 static ssize_t stub_read(fr_bio_t *bio, UNUSED void *packet_ctx, void *buffer, size_t size)
 {
-	stub_t *stub = (stub_t *) bio;
+	stub_t		*stub = (stub_t *) bio;
+	char const	*data = stub->data ? stub->data : "abcde";
+	size_t		data_len = stub->data ? stub->data_len : 5;
 
-	if (stub->data_sent || (size < 5)) {
+	if (stub->data_sent || (size < data_len)) {
+		if (stub->eof) {
+			(void) fr_bio_shutdown(bio);
+			return 0;
+		}
+
 		if (stub->fatal) (void) fr_bio_shutdown(bio);
 
 		fr_strerror_const("stub read failure");
@@ -317,8 +332,8 @@ static ssize_t stub_read(fr_bio_t *bio, UNUSED void *packet_ctx, void *buffer, s
 	}
 
 	stub->data_sent = true;
-	memcpy(buffer, "abcde", 5);
-	return 5;
+	memcpy(buffer, data, data_len);
+	return data_len;
 }
 
 static ssize_t stub_write_fail(fr_bio_t *bio, UNUSED void *packet_ctx, UNUSED void const *buffer, UNUSED size_t size)
@@ -350,6 +365,7 @@ static fr_bio_t *stub_alloc(TALLOC_CTX *ctx)
 	stub_t *stub;
 
 	shutdown_count = 0;
+	eof_count = 0;
 
 	stub = talloc_zero(ctx, stub_t);
 	if (!stub) return NULL;
@@ -509,6 +525,112 @@ done:
 	talloc_free(ctx);
 }
 
+/** A memory bio with a verify function, in front of a stub which reaches EOF after `data`.
+ */
+static fr_bio_t *stub_verify_alloc(TALLOC_CTX *ctx, fr_bio_t **stub_p, test_verify_ctx_t *tctx,
+				   char const *data, size_t data_len)
+{
+	fr_bio_t	*mem, *stub;
+
+	stub = stub_alloc(ctx);
+	if (!stub) return NULL;
+
+	((stub_t *) stub)->eof = true;
+	((stub_t *) stub)->data = data;
+	((stub_t *) stub)->data_len = data_len;
+
+	mem = fr_bio_mem_alloc(ctx, 1024, 0, stub);
+	if (!mem) return NULL;
+
+	if (fr_bio_mem_set_verify(mem, test_verify, tctx, false) < 0) return NULL;
+	fr_bio_cb_set(mem, &stub_cb);
+
+	*stub_p = stub;
+	return mem;
+}
+
+/** At EOF, a partial packet is discarded, and the application is told about the EOF.
+ *
+ *  The read which reaches EOF leaves the partial packet in the buffer.  The next read calls the verify
+ *  function, which finds only the partial packet.  Because no more data can arrive, fr_bio_mem_read_eof()
+ *  discards the partial packet, and calls fr_bio_eof().  If fr_bio_mem_read_eof() did not call the verify
+ *  function, the read would return the partial packet as data.
+ */
+static void test_verify_eof_partial(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	test_verify_ctx_t	tctx = {};
+	fr_bio_t		*mem, *stub = NULL;
+	uint8_t			buf[64];
+
+	mem = stub_verify_alloc(ctx, &stub, &tctx, "\x05""ab", 3);
+	TEST_CHECK(mem != NULL);
+	if (!mem) goto done;
+
+	TEST_CASE("a read with only a partial packet in the buffer returns 0");
+	TEST_CHECK_RET((int) fr_bio_read(mem, NULL, buf, sizeof(buf)), 0);
+	TEST_CHECK_RET(eof_count, 0);
+
+	TEST_CASE("the read which reaches EOF returns 0, and keeps the partial packet for the next read");
+	TEST_CHECK_RET((int) fr_bio_read(mem, NULL, buf, sizeof(buf)), 0);
+	TEST_CHECK_RET(eof_count, 0);
+	TEST_CHECK_RET(shutdown_count, 0);
+
+	TEST_CASE("the next read discards the partial packet, returns 0, and the application is told about the EOF");
+	TEST_CHECK_RET((int) fr_bio_read(mem, NULL, buf, sizeof(buf)), 0);
+	TEST_CHECK_RET(eof_count, 1);
+
+	TEST_CASE("the shutdown completes, because nothing is left for the application");
+	TEST_CHECK_RET(shutdown_count, 1);
+
+	TEST_CASE("the partial packet is never returned");
+	TEST_CHECK(fr_bio_read(mem, NULL, buf, sizeof(buf)) == fr_bio_error(SHUTDOWN));
+
+done:
+	talloc_free(ctx);
+}
+
+/** At EOF, buffered complete packets still go to the application, and a partial packet does not.
+ *
+ *  The EOF here comes from a shutdown while the buffer holds a complete packet.  A read does not reach
+ *  EOF in that state, because the memory bio returns a buffered packet before reading from the next bio.
+ */
+static void test_verify_eof_drains_packets(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	test_verify_ctx_t	tctx = {};
+	fr_bio_t		*mem, *stub = NULL;
+	uint8_t			buf[64];
+	ssize_t			slen;
+
+	mem = stub_verify_alloc(ctx, &stub, &tctx, "\x02""a" "\x02""b" "\x05""c", 6);
+	TEST_CHECK(mem != NULL);
+	if (!mem) goto done;
+
+	TEST_CASE("the first packet comes back");
+	slen = fr_bio_read(mem, NULL, buf, sizeof(buf));
+	TEST_CHECK_RET((int) slen, 2);
+	if (slen == 2) TEST_CHECK(memcmp(buf, "\x02""a", 2) == 0);
+
+	TEST_CASE("the chain shuts down with a complete packet and a partial packet in the buffer");
+	(void) fr_bio_shutdown(stub);
+	TEST_CHECK_RET(eof_count, 0);
+	TEST_CHECK_RET(shutdown_count, 0);
+
+	TEST_CASE("the application still gets the complete packet");
+	slen = fr_bio_read(mem, NULL, buf, sizeof(buf));
+	TEST_CHECK_RET((int) slen, 2);
+	if (slen == 2) TEST_CHECK(memcmp(buf, "\x02""b", 2) == 0);
+
+	TEST_CASE("the partial packet is discarded, and the read returns EOF");
+	TEST_CHECK_RET((int) fr_bio_read(mem, NULL, buf, sizeof(buf)), 0);
+	TEST_CHECK_RET(eof_count, 1);
+	TEST_CHECK_RET(shutdown_count, 1);
+
+done:
+	talloc_free(ctx);
+}
+
 TEST_LIST = {
 	{ "verify_one_packet",		test_verify_one_packet },
 	{ "verify_partial_packet",	test_verify_partial_packet },
@@ -520,5 +642,7 @@ TEST_LIST = {
 	{ "recoverable_flush_passes_up",	test_recoverable_flush_passes_up },
 	{ "fatal_read_drains",			test_fatal_read_drains },
 	{ "recoverable_read_datagram",		test_recoverable_read_datagram },
+	{ "verify_eof_partial",			test_verify_eof_partial },
+	{ "verify_eof_drains_packets",		test_verify_eof_drains_packets },
 	TEST_TERMINATOR
 };
