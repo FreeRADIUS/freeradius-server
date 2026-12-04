@@ -32,6 +32,7 @@ RCSIDH(lib_bio_protocol_h, "$Id$")
 #include <freeradius-devel/util/talloc.h>
 #include <freeradius-devel/util/time.h>
 #include <freeradius-devel/util/misc.h>
+#include <freeradius-devel/util/pair.h>
 
 /** Check whether a packet is well-formed
  *
@@ -63,6 +64,39 @@ typedef int (*fr_bio_protocol_validate_t)(void *uctx, size_t *want, uint8_t cons
  */
 typedef void *(*fr_protocol_dedup_ctx_t)(TALLOC_CTX *ctx, uint8_t const *packet, size_t packet_len, void *uctx);
 
+/** Decode a packet into pairs
+ *
+ *  @param ctx		talloc ctx for the pairs.
+ *  @param[out] out	where the decoded pairs go.  The pairs include the protocol header pairs, e.g.
+ *			`Packet-Type`.
+ *  @param packet	the packet to decode.  The function does not change the packet.
+ *  @param packet_len	length of the packet.
+ *  @param original	the request, when decoding a reply.  NULL when decoding a request.
+ *  @param original_len	length of the request.
+ *  @param uctx		protocol-specific settings, e.g. #fr_radius_bio_verify_t
+ *  @return
+ *	- <0 on error.
+ *	- the number of octets decoded.
+ */
+typedef ssize_t (*fr_bio_protocol_decode_t)(TALLOC_CTX *ctx, fr_pair_list_t *out,
+					    uint8_t const *packet, size_t packet_len,
+					    uint8_t const *original, size_t original_len, void *uctx);
+
+/** Encode pairs into a packet
+ *
+ *  @param out		where the packet goes.
+ *  @param outlen	the size of `out`.
+ *  @param list		the pairs to encode, including the protocol header pairs, e.g. `Packet-Type`.
+ *  @param original	the request, when encoding a reply.  NULL when encoding a request.
+ *  @param original_len	length of the request.
+ *  @param uctx		protocol-specific settings, e.g. #fr_radius_bio_verify_t
+ *  @return
+ *	- <0 on error.
+ *	- the length of the packet.
+ */
+typedef ssize_t (*fr_bio_protocol_encode_t)(uint8_t *out, size_t outlen, fr_pair_list_t *list,
+					    uint8_t const *original, size_t original_len, void *uctx);
+
 /** The settings and functions which define transport for a protocol.
  *
  *  Each protocol library can export one of these structures, as `libfreeradius_<name>_bio_protocol`.
@@ -89,4 +123,7 @@ typedef struct {
 	fr_cmp_t			dedup_cmp;		//!< compare the dedup contexts of two #fr_bio_dedup_entry_t
 	fr_cmp_t			duplicate_cmp;		//!< 0 if two entries with the same key hold
 								///< the same packet
+
+	fr_bio_protocol_decode_t	decode;			//!< decode a packet into pairs
+	fr_bio_protocol_encode_t	encode;			//!< encode pairs into a packet
 } fr_bio_protocol_t;

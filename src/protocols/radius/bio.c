@@ -27,6 +27,8 @@ RCSID("$Id$")
 #include <freeradius-devel/radius/bio.h>
 #include <freeradius-devel/bio/dedup.h>
 
+#include "attrs.h"
+
 /** Check whether a packet holds a well-formed RADIUS packet
  *
  *  @param uctx		a #fr_radius_bio_verify_t
@@ -203,6 +205,180 @@ fr_cmp_ret_t fr_radius_bio_duplicate_cmp(void const *one, void const *two)
 	return CMP(memcmp(a_ctx->header, b_ctx->header, sizeof(a_ctx->header)), 0);
 }
 
+/** Decode a RADIUS packet into pairs
+ *
+ *  The decoder builds the RADIUS decode context from the settings in `uctx`, in the same way as
+ *  mod_decode() in proto_radius.c.  The decoder verifies the packet when the settings have a shared
+ *  secret.  The decoder adds `Packet-Type` for the Code of the packet, before the other pairs.
+ *
+ *  The caller MUST pass a packet which the receive path has already checked, e.g. with
+ *  fr_radius_bio_validate(), and `packet_len` MUST be the Length field of the packet.  Anything else is a
+ *  programming error.  Debug builds assert on both, and check the packet again with fr_radius_ok().
+ *
+ *  fr_radius_decode() changes the packet while verifying the packet, so the decoder decodes a copy.
+ *
+ *  @param ctx		talloc ctx for the pairs.
+ *  @param[out] out	where the decoded pairs go.
+ *  @param packet	the packet to decode, which has already been checked.
+ *  @param packet_len	length of the packet, which is the same as the Length field of the packet.
+ *  @param original	the request, when decoding a reply.  NULL when decoding a request.
+ *  @param original_len	length of the request.
+ *  @param uctx		a #fr_radius_bio_verify_t
+ *  @return
+ *	- <0 on error.
+ *	- the number of octets decoded.
+ */
+ssize_t fr_radius_bio_decode(TALLOC_CTX *ctx, fr_pair_list_t *out,
+			     uint8_t const *packet, size_t packet_len,
+			     uint8_t const *original, size_t original_len, void *uctx)
+{
+	fr_radius_bio_verify_t const	*verify = uctx;
+	fr_radius_decode_ctx_t		decode_ctx;
+	fr_pair_t			*vp;
+	uint8_t const			*request = original;
+	uint8_t				*copy;
+	ssize_t				slen;
+
+	if (original && (original_len < RADIUS_HEADER_LENGTH)) {
+		fr_strerror_const("Original packet is too short");
+		return -1;
+	}
+
+	/*
+	 *	The caller MUST already have verified the packet.  We do that again here, to catch programming
+	 *	errors.
+	 */
+	fr_assert(packet_len >= RADIUS_HEADER_LENGTH);
+	fr_assert(fr_nbo_to_uint16(packet + 2) == packet_len);
+
+#ifndef NDEBUG
+	{
+		size_t check_len = packet_len;
+
+		fr_assert(fr_radius_ok(packet, &check_len, verify->max_attributes,
+				       verify->require_message_authenticator, false, NULL));
+	}
+#endif
+
+	decode_ctx = (fr_radius_decode_ctx_t) {
+		.common = &verify->common,
+		.tmp_ctx = talloc(ctx, uint8_t),
+		.request_authenticator = request ? request + 4 : NULL,	/* NULL: decode finds it */
+		.request_code = request ? request[0] : 0,
+		.verify = (verify->common.secret != NULL),
+	};
+
+	if (!decode_ctx.tmp_ctx) {
+	oom:
+		fr_strerror_const("Out of memory");
+		talloc_free(decode_ctx.tmp_ctx);
+		return -1;
+	}
+
+	copy = talloc_memdup(decode_ctx.tmp_ctx, packet, packet_len);
+	if (!copy) goto oom;
+
+	decode_ctx.end = copy + packet_len;
+
+	/*
+	 *	As in mod_decode(), fr_radius_verify() applies the Message-Authenticator and Proxy-State
+	 *	checks only to Access-Request packets.
+	 *
+	 *	@todo - fr_radius_bio_validate() applies `require_message_authenticator` to every packet code,
+	 *	and that is wrong.
+	 */
+	if (copy[0] == FR_RADIUS_CODE_ACCESS_REQUEST) {
+		decode_ctx.require_message_authenticator = verify->require_message_authenticator;
+		decode_ctx.limit_proxy_state = verify->limit_proxy_state;
+	}
+
+	slen = fr_radius_decode(ctx, out, copy, packet_len, &decode_ctx);
+	talloc_free(decode_ctx.tmp_ctx);
+
+	if (slen < 0) {
+		fr_strerror_printf_push("Failed decoding packet - %s",
+					fr_radius_decode_fail_reason[decode_ctx.reason]);
+		return -1;
+	}
+
+	MEM(vp = fr_pair_afrom_da(ctx, attr_packet_type));
+	vp->vp_uint32 = packet[0];
+	fr_pair_prepend(out, vp);
+
+	return slen;
+}
+
+/** Encode pairs into a RADIUS reply
+ *
+ *  The encoder takes the Code from `Packet-Type` in `list`, and the ID and the Request Authenticator from
+ *  `original`.  The encoder builds the RADIUS encode context from the settings in `uctx`, in the same way
+ *  as fr_radius_packet_encode().  The encoder then signs the packet with fr_radius_sign(), so the settings
+ *  MUST have a shared secret.
+ *
+ *  Only pass a reply code in `Packet-Type`.  The encoder always copies the ID from `original`, and a
+ *  request needs an ID of its own.  The encoder does not check that `Packet-Type` is a reply code.
+ *
+ *  @param out		where the packet goes.
+ *  @param outlen	the size of `out`.
+ *  @param list		the pairs to encode, including `Packet-Type`.
+ *  @param original	the request.
+ *  @param original_len	length of the request.
+ *  @param uctx		a #fr_radius_bio_verify_t
+ *  @return
+ *	- <0 on error.
+ *	- the length of the packet.
+ */
+ssize_t fr_radius_bio_encode(uint8_t *out, size_t outlen, fr_pair_list_t *list,
+			     uint8_t const *original, size_t original_len, void *uctx)
+{
+	fr_radius_bio_verify_t const	*verify = uctx;
+	fr_radius_encode_ctx_t		encode_ctx;
+	fr_pair_t const			*vp;
+	uint8_t const			*request = original;
+	ssize_t				slen;
+
+	if (!original || (original_len < RADIUS_HEADER_LENGTH)) {
+		fr_strerror_const("Cannot encode a packet without the original request");
+		return -1;
+	}
+
+	if (!verify->common.secret) {
+		fr_strerror_const("Cannot sign a packet without a shared secret");
+		return -1;
+	}
+
+	vp = fr_pair_find_by_da(list, NULL, attr_packet_type);
+	if (!vp) {
+		fr_strerror_const("No Packet-Type to encode");
+		return -1;
+	}
+
+	if (!FR_RADIUS_PACKET_CODE_VALID(vp->vp_uint32)) {
+		fr_strerror_printf("Invalid packet code %u", vp->vp_uint32);
+		return -1;
+	}
+
+	encode_ctx = (fr_radius_encode_ctx_t) {
+		.common = &verify->common,
+		.request_authenticator = request + 4,
+		.rand_ctx = (fr_fast_rand_t) {
+			.a = fr_rand(),
+			.b = fr_rand(),
+		},
+		.request_code = request[0],
+		.code = vp->vp_uint32,
+		.id = request[1],
+	};
+
+	slen = fr_radius_encode(&FR_DBUFF_TMP(out, outlen), list, &encode_ctx);
+	if (slen < 0) return slen;
+
+	if (fr_radius_sign(out, request + 4, (uint8_t const *) verify->common.secret,
+			   verify->common.secret_length) < 0) return -1;
+
+	return slen;
+}
+
 /** The RADIUS settings and functions for managing packets.
  *
  */
@@ -227,4 +403,7 @@ fr_bio_protocol_t libfreeradius_radius_bio_protocol = {
 	.dedup_ctx		= fr_radius_bio_dedup_ctx,
 	.dedup_cmp		= fr_radius_bio_dedup_cmp,
 	.duplicate_cmp		= fr_radius_bio_duplicate_cmp,
+
+	.decode			= fr_radius_bio_decode,
+	.encode			= fr_radius_bio_encode,
 };

@@ -32,8 +32,8 @@ RCSIDH(radius_bio_h, "$Id$")
 #include <freeradius-devel/util/retry.h>
 
 typedef struct {
-	uint8_t const	*secret;
-	size_t		secret_len;
+	fr_radius_ctx_t	common;				//!< the shared secret, and the other settings which
+							///< the RADIUS encoder and decoder share.
 
 	uint32_t	max_attributes;
 	uint32_t	max_packet_size;
@@ -46,6 +46,13 @@ typedef struct {
 } fr_radius_bio_verify_t;
 
 int		fr_radius_bio_validate(void *uctx, size_t *want, uint8_t const *data, size_t data_len) CC_HINT(nonnull);
+
+ssize_t		fr_radius_bio_decode(TALLOC_CTX *ctx, fr_pair_list_t *out,
+				     uint8_t const *packet, size_t packet_len,
+				     uint8_t const *original, size_t original_len, void *uctx) CC_HINT(nonnull(2,3,7));
+
+ssize_t		fr_radius_bio_encode(uint8_t *out, size_t outlen, fr_pair_list_t *list,
+				     uint8_t const *original, size_t original_len, void *uctx) CC_HINT(nonnull(1,3,6));
 
 fr_bio_verify_action_t fr_radius_bio_verify(fr_bio_t *bio, void *verify_ctx, void *packet_ctx, const void *data, size_t *size) CC_HINT(nonnull(1,2,4));
 
