@@ -1,0 +1,161 @@
+
+= Rate Limit Module
+
+The `rate_limit` module performs rate limiting on request, primarily
+intended for use in proxy servers.
+
+In v3, this module was `proxy_rate_limit`.  Its functionality is no
+longer tied to proxying, hence the name change.
+
+In some cases, a home server does not delay
+`link:https://freeradius.org/rfc/rfc2865.html#Access-Reject[Access-Reject]`
+packets. Badly behaved end-user devices may then try to authenticate
+many hundreds of times a second.  This behaviour is effectively a
+denial of service (DoS) attack on the RADIUS infastructure.
+
+== Behaviour
+
+This module tracks events, usually
+`link:https://freeradius.org/rfc/rfc2865.html#Access-Reject[Access-Reject]`
+packets returned by home servers, based on a key.  If the device is
+trying to authenticate too many times in quick succession, the module
+can return a reject, allowing processing of the request to skip
+proxying. Requests from the device will continue to be rejected for a
+configurable period of time, which is the "suppression period".
+
+When a home server returns an
+`link:https://freeradius.org/rfc/rfc2865.html#Access-Reject[Access-Reject]`,
+the module can be called to store the event in a local tracking
+structure, keyed by username +
+device. IDs are tracked to identify retransmission of the most recent
+request.  There should be few issues with lock contention, as the
+tracking structure is designed carefully to avoid locks, or use
+multiple distinct locks.
+
+In a `recv Access-Request` section the tracking structure is queried.
+If an activate entry exists for the device, then the module will
+return `reject` allowing packet processing to be cancelled. Multiple
+requests arriving from a device within a given window will cause the
+suppression period to the extended.
+
+When a request is proxied, if the response from the home server is
+Access-Reject, calling the module's `store` method will add the device
+to the corresponding tracking table.  If the device does not quickly
+re-authenticate, then the tracking table entry is discarded.
+
+However, if multiple requests arrive for the same device within the
+same second, the module start rate-limiting requests as described
+above.
+
+== Using the module
+
+Update the `recv Access-Request` section to call the the "rate_limit"
+module:
+
+This allows the bad packets to be rejected as quickly as possible.
+
+If you want the bad packets to be discarded instead, you can do:
+
+To record an
+`link:https://freeradius.org/rfc/rfc2865.html#Access-Reject[Access-Reject]`
+response from a home server in the module's tracking table, the
+`store` method of the module should be called.
+
+If the server is a proxy server, then this can simply be done by
+calling the module in the `send Access-Reject` section:
+
+Alternatively, if the server is both doing local authentication and
+proxying requests, thyen call the `store` method of the `rate_limit`
+module following calls to the `radius` module if the home server
+returns a reject.
+
+When the `store` method of `rate_limit` is called, the module will
+check if rate limiting is needed.  When rate limiting starts, it will
+add an attribute 'config.Rate-Limit = yes'. This lets you know when
+rate limiting starts. That attribute can be checked following calls to
+the module.
+
+The module also logs an INFO message when rate limiting starts or
+stops for a particular key.  The module will NOT log anything for
+packets which are rate limited.  The idea is that if a bad client is
+sending 1000 packets per second, you don't want to fill up the logs
+with 1000 messages that say all the same thing.
+
+== Configuration Settings
+
+username:: The username used in tracking entries.
+
+device:: The device which requests are coming from.
+
+This is combined with the username expansion above to form the lookup
+key to find tracking entries.
+
+reply_attr:: Attribute to populate with a reject reason
+
+If this is not set, then the attribute won't be created.
+
+max_entries::
+This limits the maximum number of entries which are tracked.  If the
+table becomes full, then older entries will be evicted to make room
+for new entries.
+
+idle_timeout::  The idle timeout period, or lifetime of entries.
+
+If we do not see packets for a device within this time limit, then the
+entry is expired.
+
+window:: The suppression period.
+
+If a client retransmits more than "count" packets during this time,
+rate limiting will start, and a reject will be sent for subsequent
+packets.
+
+count:: The suppression count.
+
+If a client retransmits more than this many packets during "window",
+rate limiting will start, and a reject will be sent for subsequent
+packets.
+
+== Default Configuration
+
+----
+#	recv Access-Request {
+#		...
+#		rate_limit
+#		...
+#	}
+#	recv Access-Request {
+#		...
+#		rate_limit {
+#			reject = 1   # don't stop processing on reject
+#		}
+#		if (reject) {
+#			do_not_respond
+#		}
+#		...
+#	}
+#	send Access-Reject {
+#		...
+#		rate_limit
+#		...
+#	}
+#	radius {
+#		reject = 1
+#	}
+#	if (reject) {
+#		rate_limit.store
+#		reject
+#	}
+rate_limit {
+#	username = User-Name
+#	device = Calling-Station-Id
+#	reply_attr = reply.Reply-Message
+	max_entries = 2048
+	idle_timeout = 10s
+	window = 1s
+	count = 1
+}
+----
+
+// Copyright (C) 2026 Network RADIUS SAS.  Licenced under CC-by-NC 4.0.
+// This documentation was developed by Network RADIUS SAS.

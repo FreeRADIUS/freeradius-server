@@ -19,6 +19,7 @@
 | xref:raddb/mods-available/mac2ip.adoc[mac2ip]	        | Enables the mapping of a MAC address to an ip address.
 | xref:raddb/mods-available/mac2vlan.adoc[mac2vlan]	| Enables the mapping of a MAC address to an vlan id.
 | xref:raddb/mods-available/smbpasswd.adoc[smbpasswd]	| Performs SMB authentication using a flat password file.
+| xref:raddb/mods-available/rate_limit.adoc[rate_limit]	| Provides a mechanism to quickly reject authentications from misbehaving clients which attempt a high rate of bad authentications.
 | xref:raddb/mods-available/redis.adoc[redis]	| Provides connectivity to single and clustered instances of Redis. This module exposes a string expansion that may be
 used to execute queries against Redis.
 | xref:raddb/mods-available/redis_ippool.adoc[redis_ippool]	| Implements a fast and scalable IP allocation system using Redis. Supports both IPv4 and IPv6 address and prefix allocation, and implements pre-allocation for use with DHCPv4.

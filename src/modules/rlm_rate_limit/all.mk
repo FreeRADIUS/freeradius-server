@@ -1,0 +1,4 @@
+TARGETNAME	:= rlm_rate_limit
+
+TARGET		:= $(TARGETNAME)$(L)
+SOURCES		:= $(TARGETNAME).c

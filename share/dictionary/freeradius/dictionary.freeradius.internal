@@ -22,6 +22,7 @@ FLAGS	internal
 ATTRIBUTE	Fall-Through				500	bool
 ATTRIBUTE	Relax-Filter				501	bool
 ATTRIBUTE	Next-Shortest-Prefix			502	bool
+ATTRIBUTE	Rate-Limit				504	bool
 #
 # Exec-Program and Exec-Program-Wait are no longer supported in v4.
 #
