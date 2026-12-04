@@ -242,7 +242,7 @@ static ssize_t eap_ttls_decode_pair(request_t *request, TALLOC_CTX *ctx, fr_pair
 
 	while (p < end) {
 		ssize_t			ret;
-		uint32_t		attr, vendor;
+		uint32_t		attr, vendor = 0;
 		uint64_t		value_len;
 		uint8_t			flags;
 		fr_dict_attr_t const	*our_parent = parent;
@@ -297,12 +297,19 @@ static ssize_t eap_ttls_decode_pair(request_t *request, TALLOC_CTX *ctx, fr_pair
 
 			value_len -= 4;	/* -= 4 for the vendor ID field */
 
+			/*
+			 *	Vendor-ID of 0 is IETF.
+			 */
+			if (!vendor) goto ietf;
+
 			our_parent = fr_dict_vendor_da_by_num(attr_vendor_specific, vendor);
 			if (!our_parent) {
 				if (flags & FR_DIAMETER_AVP_FLAG_MANDATORY) {
 					fr_strerror_printf("Mandatory bit set and no vendor %u found", vendor);
 					goto error;
 				}
+
+				if (attr > UINT8_MAX) goto skip;
 
 				if (!tmp_ctx) {
 					fr_dict_attr_t *n;
@@ -312,9 +319,38 @@ static ssize_t eap_ttls_decode_pair(request_t *request, TALLOC_CTX *ctx, fr_pair
 				} else {
 					MEM(our_parent = fr_dict_attr_unknown_vendor_afrom_num(tmp_ctx, parent, vendor));
 				}
+			} else {
+				uint32_t type = 1; /* length of vendor encoding in bytes */
+				uint32_t max;
+				fr_dict_vendor_t const *dv;
+
+				dv = fr_dict_vendor_by_num(dict_radius, vendor);
+				if (dv) type = dv->type;
+
+				if (type < 4) {
+					max = ((uint32_t) 1) << (type * 8);
+
+					if (attr >= max) goto skip;
+				}
 			}
 		} else {
+		ietf:
 			our_parent = attr_radius;
+
+			/*
+			 *	It's a non-vendor attribute, but with value larger than 255.  RFC 5281 10.1
+			 *	allows us to skip it.
+			 */
+			if (attr > UINT8_MAX) {
+			skip:
+				if (flags & FR_DIAMETER_AVP_FLAG_MANDATORY) {
+					fr_strerror_printf("Mandatory bit set for unknown vendor %u / unknown attribute %u - fatal error", vendor, attr);
+					goto error;
+				}
+
+				RWDEBUG2("Skipping unknown vendor %u / attribute %u", vendor, attr);
+				goto next;
+			}
 		}
 
 		/*
@@ -350,14 +386,7 @@ static ssize_t eap_ttls_decode_pair(request_t *request, TALLOC_CTX *ctx, fr_pair
 			fr_pair_raw_afrom_pair(vp, p, value_len);
 		}
 
-		/*
-		 *	The length does NOT include the padding, so
-		 *	we've got to account for it here by rounding up
-		 *	to the nearest 4-byte boundary.
-		 */
-		p += (value_len + 0x03) & ~0x03;
-
-		if (vp->da->flags.is_unknown) continue;
+		if (vp->da->flags.is_unknown) goto next;
 
 		/*
 		 *	Ensure that the client is using the correct challenge.
@@ -403,6 +432,14 @@ static ssize_t eap_ttls_decode_pair(request_t *request, TALLOC_CTX *ctx, fr_pair
 		 *	Diameter pads strings (i.e. User-Password) with trailing zeros.
 		 */
 		if (vp->vp_type == FR_TYPE_STRING) fr_pair_value_strtrim(vp);
+
+		/*
+		 *	The length does NOT include the padding, so
+		 *	we've got to account for it here by rounding up
+		 *	to the nearest 4-byte boundary.
+		 */
+	next:
+		p += (value_len + 0x03) & ~0x03;
 	}
 
 	/*
