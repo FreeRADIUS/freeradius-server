@@ -944,6 +944,19 @@ static ssize_t vp2data_any(RADIUS_PACKET *packet,
 	 */
 	switch (vp->da->flags.encrypt) {
 	case FLAG_ENCRYPT_USER_PASSWORD:
+		/*
+		 *	User-Password encryption is done in blocks of
+		 *	16 octets.  Therefore round down the available
+		 *	room, to account for the rounding up which is done
+		 *	in make_passwd().
+		 *
+		 *	If there's no room, we discard the attribute.
+		 */
+		room &= ~((size_t) (AUTH_PASS_LEN - 1));
+		if (room == 0) return 0;
+
+		if (len > (ssize_t) room) len = room;
+
 		make_passwd(ptr, &len, data, len,
 			    secret, packet->vector);
 		break;
@@ -988,11 +1001,13 @@ static ssize_t vp2data_any(RADIUS_PACKET *packet,
 		break;
 
 		/*
-		 *	The code above ensures that this attribute
-		 *	always fits.
+		 *	The encrypted value is always 16 octets,
+		 *	whatever the length of the plaintext.
 		 */
 	case FLAG_ENCRYPT_ASCEND_SECRET:
 		if (len > AUTH_VECTOR_LEN) len = AUTH_VECTOR_LEN;
+		if (room < AUTH_VECTOR_LEN) return 0;
+
 		make_secret(ptr, packet->vector, secret, data, len);
 		len = AUTH_VECTOR_LEN;
 		break;
