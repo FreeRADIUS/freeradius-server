@@ -4660,21 +4660,14 @@ rad_listen_t *proxy_new_listener(TALLOC_CTX *ctx, home_server_t *home)
 	sock->home = home;
 
 	/*
-	 *	Our limit is the smaller of the socket config and this home server config.
+	 *	A new proxy socket has no limits of its own: listen_alloc() zeroes sock->limit.  The
+	 *	home server's limits are the only configuration, so the socket takes them as they are.
+	 *	realm_home_server_sanitize() in realms.c has already enforced the minimum values, dropped an
+	 *	idle_timeout larger than the lifetime, and set the 30s default idle_timeout when both
+	 *	are zero.
 	 */
-	if (home->limit.lifetime && (home->limit.lifetime < sock->limit.lifetime)) {
-		sock->limit.lifetime = home->limit.lifetime;
-	}
-
-	if (home->limit.idle_timeout && (home->limit.idle_timeout < sock->limit.idle_timeout)) {
-		sock->limit.idle_timeout = home->limit.idle_timeout;
-
-		if (sock->limit.lifetime && (sock->limit.idle_timeout > sock->limit.lifetime)) {
-			sock->limit.idle_timeout = 0;
-		}
-	}
-
-	if (!sock->limit.lifetime && !sock->limit.idle_timeout) sock->limit.idle_timeout = 30;
+	sock->limit.lifetime = home->limit.lifetime;
+	sock->limit.idle_timeout = home->limit.idle_timeout;
 
 	/*
 	 *	tcp_socket_timer() closes a socket whose connect() has not finished by this time.
