@@ -1,0 +1,47 @@
+name: Delete held runs
+
+#
+#  A held `pull_request_review_comment` run of a fork pull request survives
+#  the close, expires after 30 days, and GitHub then mails a failure to the
+#  maintainer who wrote the review comment.  This workflow deletes the held
+#  runs on close, and runs on `pull_request_target` because GitHub does not
+#  hold a `pull_request_target` run.
+#
+on:
+  pull_request_target:
+    types: [closed]
+
+jobs:
+  delete-held-runs:
+    name: Delete held runs
+    if: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      pull-requests: read
+    steps:
+      - name: Delete held runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          repo: ${{ github.repository }}
+          pr_number: ${{ github.event.pull_request.number }}
+          head_branch: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -u
+          pr_shas=$(gh api --paginate "repos/$repo/pulls/$pr_number/commits" --jq '.[].sha')
+
+          run_ids=$(gh api --paginate -X GET "repos/$repo/actions/runs" \
+                      -f branch="$head_branch" -f status=action_required \
+                    | jq -r --arg pr_shas "$pr_shas" '
+                        ($pr_shas | split("\n")) as $sha_list
+                        | .workflow_runs[]
+                        | select(.head_sha | IN($sha_list[]))
+                        | .id')
+
+          deleted=0
+          for run_id in $run_ids; do
+            gh api -X DELETE "repos/$repo/actions/runs/$run_id"
+            echo "deleted run $run_id"
+            deleted=$((deleted + 1))
+          done
+          echo "deleted $deleted held runs of pull request $pr_number"
