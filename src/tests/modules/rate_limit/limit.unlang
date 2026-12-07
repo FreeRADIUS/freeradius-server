@@ -1,0 +1,52 @@
+#  Each call to the "auth" virtual server will be rejected
+subrequest ::Access-Request {
+	request += parent.request
+	%packet.id(1)
+	call auth { }
+}
+
+#  By the 2rd call, rate limiting should have kicked in, so control.Rate-Limit will be set.
+subrequest ::Access-Request {
+	request += parent.request
+	%packet.id(2)
+	call auth { }
+
+	parent.reply.Reply-Message := reply.Reply-Message
+	parent.control.Rate-Limit := control.Rate-Limit
+}
+
+if (!control.Rate-Limit) {
+	test_fail
+}
+
+# However, the reply message is only set when rejects are from calling rate_limit
+if (reply.Reply-Message) {
+	test_fail
+}
+
+reply -= Reply-Message
+control -= Rate-Limit
+
+subrequest ::Access-Request {
+	request += parent.request
+	%packet.id(3)
+	call auth { }
+
+	parent.reply.Reply-Message := reply.Reply-Message
+	parent.control.Rate-Limit := control.Rate-Limit
+}
+
+# The Reply-Message is set on all rate limit failed authentications
+if (reply.Reply-Message != "Rate limit exceeded") {
+	test_fail
+}
+
+# However, control.Rate-Limit should not be set
+if (control.Rate-Limit) {
+	test_fail
+}
+
+reply -= Reply-Message
+
+test_pass
+
