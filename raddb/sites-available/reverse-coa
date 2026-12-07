@@ -54,7 +54,7 @@ listen {
 	#  "update coa" give up at "mrc" or "mrd", whichever is first.
 	#
 	#  "max_keys" bounds the number of keys one connection may
-	#  carry (see post-auth and accounting below).  A key per
+	#  hold (see post-auth and accounting below).  A key per
 	#  session on a busy peer adds up; the default is 4096.
 	#
 	coa {
@@ -131,23 +131,41 @@ server reverse-coa {
 	}
 
 	#
-	#  A key which names the session is attached on the
-	#  Accounting-Response to the Start, and removed on the Stop.
-	#  A leading '-' removes a key.  With that key, a CoA for the
-	#  session goes down the connection which carried it, even when
-	#  the peer has several connections to us with the same
-	#  Operator-Name.
+	#  Keys are attached when we reply on the connection to a
+	#  request which has control:Originating-Realm-Key, and are lost
+	#  when the connection closes.  A new connection from the same
+	#  peer has no keys until we have replied on it to such a
+	#  request, so accounting sets them as well as authentication:
+	#  the realm, and the sessions which are already up, are
+	#  reachable again from their next Interim-Update.  The key
+	#  which names the session is set on every accounting packet of
+	#  the session and removed on the Stop.  A leading '-' removes a
+	#  key.  With the session key, a CoA for the session goes down
+	#  the connection the session came in on, even when the peer has
+	#  several connections to us with the same Operator-Name.
 	#
 	accounting {
-		if (&Operator-Name && &Acct-Session-Id) {
-			if (&Acct-Status-Type == Start) {
-				update control {
-					&Originating-Realm-Key := "sid:%{Acct-Session-Id}"
+		if (&Operator-Name) {
+			update control {
+				&Originating-Realm-Key := "%{Operator-Name}"
+			}
+
+			if (&Acct-Session-Id) {
+				if (&Acct-Status-Type == Stop) {
+					update control {
+						&Originating-Realm-Key += "-sid:%{Acct-Session-Id}"
+					}
+				}
+				else {
+					update control {
+						&Originating-Realm-Key += "sid:%{Acct-Session-Id}"
+					}
 				}
 			}
-			elsif (&Acct-Status-Type == Stop) {
+
+			if (&Chargeable-User-Identity) {
 				update control {
-					&Originating-Realm-Key := "-sid:%{Acct-Session-Id}"
+					&Originating-Realm-Key += "cui:%{Chargeable-User-Identity}"
 				}
 			}
 		}
@@ -156,13 +174,10 @@ server reverse-coa {
 	}
 
 	#
-	#  Keys are attached when we send a reply on the connection for
-	#  a request which has control:Originating-Realm-Key.  A
-	#  connection can carry many keys; each is compared with
-	#  Proxy-To-Originating-Realm as a string.  Here every
-	#  connection gets the realm key from Operator-Name, and a key
-	#  for the Chargeable-User-Identity we issued, when we issued
-	#  one.
+	#  A connection can hold many keys; each is compared with
+	#  Proxy-To-Originating-Realm as a string.  Authentication sets
+	#  the realm key from Operator-Name, and a key for the
+	#  Chargeable-User-Identity we issued, when we issued one.
 	#
 	post-auth {
 		if (&Operator-Name) {
@@ -213,8 +228,8 @@ server reverse-coa-originate {
 	#  gets Proxy-Processing-Error (505).
 	#
 	#  The routing keys are tried in order.  The session key goes
-	#  first, so that the request follows the connection which
-	#  carried the session, and the realm key is the fallback for
+	#  first, so that the request follows the connection the session
+	#  came in on, and the realm key is the fallback for
 	#  a peer which only has the one connection, or whose session
 	#  key has gone.
 	#
