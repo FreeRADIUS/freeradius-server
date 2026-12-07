@@ -481,7 +481,7 @@ static int status_check_type_parse(UNUSED TALLOC_CTX *ctx, void *out, UNUSED voi
 	 *	Add irt / mrt / mrd / mrc parsing, in the parent
 	 *	configuration section.
 	 */
-	cf_section_rule_push(cf_item_to_section(cf_parent(cs)), &type_interval_config[code]);
+	cf_section_rule_push(cf_item_to_section(cf_parent(cs)), &type_interval_config[FR_RADIUS_CODE_STATUS_SERVER]);
 
 	memcpy(out, &code, sizeof(code));
 
