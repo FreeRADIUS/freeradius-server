@@ -67,12 +67,14 @@ int fuzzer_common_init(int *argc, char ***argv, bool load_proto)
 	if (!argc || !argv || !*argv) return -1; /* shut up clang scan */
 
 	fr_time_start();
+	fr_hostname_lookups = fr_reverse_lookups = false; /* don't block on DNS! */
 
 	if (debug_lvl_str) {
 		fr_debug_lvl = atoi(debug_lvl_str);
 	}
 
 	autofree = talloc_autofree_context();
+
 	/*
 	 *	libFuzzer installs its own SIGALRM handler for its
 	 *	-timeout option, so we skip that signal here rather
