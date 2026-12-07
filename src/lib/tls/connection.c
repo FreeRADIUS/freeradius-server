@@ -206,10 +206,10 @@ static void tls_connection_check(fr_tls_connection_t *conn)
 
 	if (fr_dbuff_remaining(tls_session->dirty_out) > 0) return;
 
-	INFO("%s - TLS handshake completed", conn->name);
-	INFO("  version    : %s", SSL_get_version(tls_session->ssl));
-	INFO("  cipher     : %s", SSL_get_cipher(tls_session->ssl));
-	INFO("  resumed    : %s", SSL_session_reused(tls_session->ssl) ? "yes" : "no");
+	RDEBUG("%s - TLS handshake completed", conn->name);
+	RDEBUG("  version    : %s", SSL_get_version(tls_session->ssl));
+	RDEBUG("  cipher     : %s", SSL_get_cipher(tls_session->ssl));
+	RDEBUG("  resumed    : %s", SSL_session_reused(tls_session->ssl) ? "yes" : "no");
 
 finish:
 	/*
