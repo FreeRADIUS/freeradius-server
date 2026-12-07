@@ -229,6 +229,34 @@ static int CC_HINT(nonnull) tls_socket_write(rad_listen_t *listener)
 
 static int try_connect(rad_listen_t *listener);
 
+#ifdef WITH_RADIUSV11
+extern int fr_radiusv11_client_get_alpn(rad_listen_t *listener);
+#endif
+
+/*
+ *	Flush clean_out.  Called with the mutex held, after a
+ *	handshake has finished.
+ */
+static void proxy_flush_clean_out(listen_socket_t *sock)
+{
+	int rcode;
+
+	if (!sock->ssn->clean_out.used) return;
+
+	DEBUG3("(TLS) proxy writing %zu to socket", sock->ssn->clean_out.used);
+
+	rcode = SSL_write(sock->ssn->ssl, sock->ssn->clean_out.data, sock->ssn->clean_out.used);
+	if (rcode <= 0) return;
+
+	if ((size_t) rcode < sock->ssn->clean_out.used) {
+		memmove(sock->ssn->clean_out.data,  sock->ssn->clean_out.data + rcode,
+			sock->ssn->clean_out.used - rcode);
+		sock->ssn->clean_out.used -= rcode;
+	} else {
+		sock->ssn->clean_out.used = 0;
+	}
+}
+
 static void tls_write_available(UNUSED fr_event_list_t *el, UNUSED int fd, void *ctx)
 {
 	bool thaw = false;
@@ -251,10 +279,44 @@ static void tls_write_available(UNUSED fr_event_list_t *el, UNUSED int fd, void 
 		}
 
 		if (!sock->ssn->connected) {
-			listener->blocked = true;
+			/*
+			 *	try_connect() freezes the socket when
+			 *	OpenSSL wants to write, but does not
+			 *	freeze it when OpenSSL wants to read.
+			 *	In the second case, the socket is
+			 *	writable, so this handler would run
+			 *	again at once.  Thaw the socket, so
+			 *	that the handshake continues when data
+			 *	arrives.
+			 */
+			if (!listener->blocked) {
+				listener->blocked = true;
+				PTHREAD_MUTEX_UNLOCK(sock->mutex);
+				tcp_socket_thaw(listener);
+				return;
+			}
+
 			PTHREAD_MUTEX_UNLOCK(sock->mutex);
 			return;
 		}
+
+		/*
+		 *	The handshake finished, and we transition to
+		 *	the stage where we check ALPN.  Do that here,
+		 *	as otherwise proxy_tls_send() would never see
+		 *	the connection.  This also flushes clean_out,
+		 *	which contains packets that we intended to
+		 *	send, but couldn't because the connection
+		 *	wasn't open.
+		 */
+#ifdef WITH_RADIUSV11
+		if (!sock->alpn_checked && (fr_radiusv11_client_get_alpn(listener) < 0)) {
+			tls_socket_close(listener);
+			return;
+		}
+#endif
+
+		proxy_flush_clean_out(sock);
 	}
 
 	if (sock->ssn->dirty_out.used && (tls_socket_write(listener) < 0)) {
@@ -1242,10 +1304,6 @@ static int try_connect(rad_listen_t *this)
 
 
 #ifdef WITH_PROXY
-#ifdef WITH_RADIUSV11
-extern int fr_radiusv11_client_get_alpn(rad_listen_t *listener);
-#endif
-
 /*
  *	Read from the SSL socket.  Safe with either blocking or
  *	non-blocking IO.  This level of complexity is probably not
@@ -1287,22 +1345,7 @@ static ssize_t proxy_tls_read(rad_listen_t *listener)
 #endif
 	}
 
-	if (sock->ssn->clean_out.used) {
-		DEBUG3("(TLS) proxy writing %zu to socket", sock->ssn->clean_out.used);
-		/*
-		 *	Write to SSL.
-		 */
-		rcode = SSL_write(sock->ssn->ssl, sock->ssn->clean_out.data, sock->ssn->clean_out.used);
-		if (rcode > 0) {
-			if ((size_t) rcode < sock->ssn->clean_out.used) {
-				memmove(sock->ssn->clean_out.data,  sock->ssn->clean_out.data + rcode,
-					sock->ssn->clean_out.used - rcode);
-				sock->ssn->clean_out.used -= rcode;
-			} else {
-				sock->ssn->clean_out.used = 0;
-			}
-		}
-	}
+	proxy_flush_clean_out(sock);
 
 	/*
 	 *	Get the maximum size of data to receive.
