@@ -5,7 +5,7 @@
 #
 ##############################################################################
 #
-#	Dictionary for Huawe devices S1720, S2700, S5700, and S6720 V200R011C10
+#	Dictionary for Huawei devices S1720, S2700, S5700, and S6720 V200R011C10
 #
 #	$Id$
 #
@@ -132,12 +132,6 @@ ATTRIBUTE	ANCP-Profile				139	string
 ATTRIBUTE	HTTP-Redirect-URL			140	string
 ATTRIBUTE	AP-Information				141	string
 ATTRIBUTE	User-Information			142	string
-
-VALUE	QoS-Profile-Type		Original		0
-VALUE	QoS-Profile-Type		L2TP-Inbound		1
-VALUE	QoS-Profile-Type		L2TP-Outbound		2
-VALUE	QoS-Profile-Type		L2TP			3
-
 ATTRIBUTE	Max-List-Num				143	uint32
 ATTRIBUTE	Acct-IPv6-Input-Octets			144	uint32
 ATTRIBUTE	Acct-IPv6-Output-Octets			145	uint32
@@ -193,7 +187,6 @@ VALUE	Port-Mirror			Enable			3
 
 ATTRIBUTE	Account-Info				184	string
 ATTRIBUTE	Service-Info				185	string
-ATTRIBUTE	DHCP-Option				187	octets
 ATTRIBUTE	AVpair					188	string
 ATTRIBUTE	Delegated-IPv6-Prefix-Pool		191	string
 ATTRIBUTE	IPv6-Prefix-Lease			192	octets
