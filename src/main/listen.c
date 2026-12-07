@@ -3876,6 +3876,17 @@ static int _listener_free(rad_listen_t *this)
 	if (sock->proto == IPPROTO_UDP) return 0;
 
 	/*
+	 *	The event list holds a pointer to sock->ev, and tcp_socket_timer()
+	 *	holds a pointer to this listener.  Proxy listeners are children of
+	 *	proxy_ctx, and radius_event_free() frees proxy_ctx before it frees the
+	 *	event list.  A timer still in the event list would then point at freed
+	 *	memory.  Delete the timer here, so that it never outlives the listener.
+	 */
+	if (sock->ev && (this->type != RAD_LISTEN_COMMAND)) {
+		fr_event_delete(radius_event_list_corral(EVENT_CORRAL_MAIN), &sock->ev);
+	}
+
+	/*
 	 *	Remove the child from the parent tree.
 	 */
 	if (this->parent) {
