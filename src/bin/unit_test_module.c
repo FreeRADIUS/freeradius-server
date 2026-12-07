@@ -681,6 +681,25 @@ static xlat_action_t xlat_func_time_advance(UNUSED TALLOC_CTX *ctx, UNUSED fr_dc
 	return XLAT_ACTION_YIELD;
 }
 
+static xlat_arg_parser_t const xlat_func_packet_id_args[] = {
+	{ .required = true, .type = FR_TYPE_INT32, .single = true },
+	XLAT_ARG_PARSER_TERMINATOR
+};
+
+static xlat_action_t xlat_func_packet_id(UNUSED TALLOC_CTX *ctx, UNUSED fr_dcursor_t *out, UNUSED xlat_ctx_t const *xctx,
+					 request_t *request, fr_value_box_list_t *in)
+{
+	fr_value_box_t *id;
+
+	XLAT_ARGS(in, &id);
+
+	RDEBUG("Packet id was %d", request->packet->id);
+	request->packet->id = id->vb_int32;
+	RDEBUG("Packet id now %d", request->packet->id);
+
+	return XLAT_ACTION_DONE;
+}
+
 /**
  *
  * @hidecallgraph
@@ -705,7 +724,7 @@ int main(int argc, char *argv[])
 	fr_dict_t const		*dict_check;
 	char const 		*receipt_file = NULL;
 
-	xlat_t			*time_advance = NULL;
+	xlat_t			*time_advance = NULL, *packet_id = NULL;
 
 	TALLOC_CTX		*autofree;
 	TALLOC_CTX		*thread_ctx;
@@ -943,6 +962,10 @@ int main(int argc, char *argv[])
 	time_advance = xlat_func_register(NULL, "time.advance", xlat_func_time_advance, FR_TYPE_VOID);
 	if (!time_advance) EXIT_WITH_FAILURE;
 	xlat_func_args_set(time_advance, xlat_func_time_advance_args);
+
+	packet_id = xlat_func_register(NULL, "packet.id", xlat_func_packet_id, FR_TYPE_VOID);
+	if (!packet_id) EXIT_WITH_FAILURE;
+	xlat_func_args_set(packet_id, xlat_func_packet_id_args);
 
 	/*
 	 *	Ensure that we load the correct virtual server for the
