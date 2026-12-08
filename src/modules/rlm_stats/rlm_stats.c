@@ -321,10 +321,18 @@ static unlang_action_t CC_HINT(nonnull) mod_stats_read(unlang_result_t *p_result
 		RETURN_UNLANG_FAIL;
 	}
 
-	if (vp ) {
-		vp = fr_pair_copy(request->reply_ctx, vp);
-		if (vp) {
-			fr_pair_append(&request->reply_pairs, vp);
+	/*
+	 *	Echo the address the statistics are for.  It is a
+	 *	child of Stats4, so it goes inside the reply's Stats4
+	 *	TLV, next to the Type, not at the top of the reply.
+	 */
+	if (vp) {
+		fr_pair_t *ip;
+
+		MEM(ip = fr_pair_afrom_da_nested(request->reply_ctx, &request->reply_pairs, vp->da));
+		if (fr_pair_value_copy(ip, vp) < 0) {
+			RPEDEBUG("Failed copying %s", vp->da->name);
+			RETURN_UNLANG_FAIL;
 		}
 	}
 
