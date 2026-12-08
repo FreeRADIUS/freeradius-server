@@ -43,4 +43,8 @@ extern HIDDEN fr_dict_attr_t const *attr_state;
 extern HIDDEN fr_dict_attr_t const *attr_vendor_specific;
 extern HIDDEN fr_dict_attr_t const *attr_nas_filter_rule;
 
-extern HIDDEN const fr_radius_packet_code_t allowed_replies[FR_RADIUS_CODE_MAX];
+/** The value of an allowed_packets[] entry for a request code.
+ */
+#define FR_RADIUS_ALLOWED_REQUEST	(FR_RADIUS_CODE_DO_NOT_RESPOND)
+
+extern HIDDEN const fr_radius_packet_code_t allowed_packets[FR_RADIUS_CODE_MAX];

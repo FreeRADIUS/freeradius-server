@@ -1838,7 +1838,8 @@ static ssize_t fr_radius_encode_proto(TALLOC_CTX *ctx, fr_pair_list_t *vps, uint
 	}
 
 	packet_ctx->code = packet_type;
-	packet_ctx->request_code = allowed_replies[packet_type];
+	packet_ctx->request_code = allowed_packets[packet_type];
+	if (packet_ctx->request_code == FR_RADIUS_ALLOWED_REQUEST) packet_ctx->request_code = 0;
 	packet_ctx->seen_message_authenticator = false;
 
 	/*

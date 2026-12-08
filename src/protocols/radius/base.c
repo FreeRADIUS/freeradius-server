@@ -175,17 +175,29 @@ char const *fr_radius_packet_name[FR_RADIUS_CODE_MAX] = {
 
 /** If we get a reply, the request must come from one of a small
  * number of packet types.
+ *
+ * Values:
+ *
+ * 0 - not allowed.
+ * FR_RADIUS_ALLOWED_REQUEST - the packet is a request
+ * 1..MAX - it's a reply, and the value is the associated request.
  */
-const fr_radius_packet_code_t allowed_replies[FR_RADIUS_CODE_MAX] = {
+const fr_radius_packet_code_t allowed_packets[FR_RADIUS_CODE_MAX] = {
+	[FR_RADIUS_CODE_ACCESS_REQUEST]		= FR_RADIUS_ALLOWED_REQUEST,
 	[FR_RADIUS_CODE_ACCESS_ACCEPT]		= FR_RADIUS_CODE_ACCESS_REQUEST,
 	[FR_RADIUS_CODE_ACCESS_CHALLENGE]	= FR_RADIUS_CODE_ACCESS_REQUEST,
 	[FR_RADIUS_CODE_ACCESS_REJECT]		= FR_RADIUS_CODE_ACCESS_REQUEST,
 
+	[FR_RADIUS_CODE_ACCOUNTING_REQUEST]	= FR_RADIUS_ALLOWED_REQUEST,
 	[FR_RADIUS_CODE_ACCOUNTING_RESPONSE]	= FR_RADIUS_CODE_ACCOUNTING_REQUEST,
 
+	[FR_RADIUS_CODE_STATUS_SERVER]		= FR_RADIUS_ALLOWED_REQUEST,
+
+	[FR_RADIUS_CODE_COA_REQUEST]		= FR_RADIUS_ALLOWED_REQUEST,
 	[FR_RADIUS_CODE_COA_ACK]		= FR_RADIUS_CODE_COA_REQUEST,
 	[FR_RADIUS_CODE_COA_NAK]		= FR_RADIUS_CODE_COA_REQUEST,
 
+	[FR_RADIUS_CODE_DISCONNECT_REQUEST]	= FR_RADIUS_ALLOWED_REQUEST,
 	[FR_RADIUS_CODE_DISCONNECT_ACK]		= FR_RADIUS_CODE_DISCONNECT_REQUEST,
 	[FR_RADIUS_CODE_DISCONNECT_NAK]		= FR_RADIUS_CODE_DISCONNECT_REQUEST,
 
@@ -238,7 +250,7 @@ int fr_radius_allow_reply(fr_radius_packet_code_t code, bool allowed[static FR_R
 	if ((code == FR_RADIUS_CODE_UNDEFINED) || (code >= FR_RADIUS_CODE_MAX)) return -1;
 
 	for (i = 1; i < FR_RADIUS_CODE_MAX; i++) {
-		allowed[i] |= (allowed_replies[i] == code);
+		allowed[i] |= (allowed_packets[i] == code);
 	}
 
 	return 0;
@@ -1294,7 +1306,7 @@ ssize_t	fr_radius_decode(TALLOC_CTX *ctx, fr_pair_list_t *out,
 			return -1;
 		}
 
-		if (!allowed_replies[code]) {
+		if (!allowed_packets[code] || (allowed_packets[code] == FR_RADIUS_ALLOWED_REQUEST)) {
 			decode_ctx->reason = FR_RADIUS_FAIL_UNEXPECTED_RESPONSE_CODE;
 			return -1;
 		}
@@ -1306,7 +1318,7 @@ ssize_t	fr_radius_decode(TALLOC_CTX *ctx, fr_pair_list_t *out,
 		 *
 		 *	Otherwise the reply code must be associated with the request code we sent.
 		 */
-		if ((allowed_replies[code] != decode_ctx->request_code) &&
+		if ((allowed_packets[code] != decode_ctx->request_code) &&
 		    (code != FR_RADIUS_CODE_PROTOCOL_ERROR) &&
 		    (decode_ctx->request_code != FR_RADIUS_CODE_STATUS_SERVER)) {
 			decode_ctx->reason = FR_RADIUS_FAIL_UNEXPECTED_RESPONSE_CODE;
