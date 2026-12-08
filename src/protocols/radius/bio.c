@@ -79,8 +79,12 @@ int fr_radius_bio_validate(void *uctx, size_t *want, uint8_t const *data, size_t
 	packet_len = total_len;
 
 	/*
-	 *	@todo - fr_radius_bio_validate() applies `require_message_authenticator` to every packet code,
-	 *	and that is wrong.
+	 *	fr_radius_ok() decides by the packet code whether `require_message_authenticator` applies, but
+	 *	it's a little forgiving because we don't know the request code.  We want this function to
+	 *	discard bad packets quickly.
+	 *
+	 *	Once we've verified the packet and the source, fr_radius_decode() will apply the exact rule
+	 *	for replies.
 	 */
 	if (!fr_radius_ok(data, &packet_len, verify->max_attributes, verify->require_message_authenticator,
 			  verify->radius_1_1, NULL)) {

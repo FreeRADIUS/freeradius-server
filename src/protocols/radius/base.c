@@ -555,7 +555,12 @@ char const *fr_radius_decode_fail_reason[FR_RADIUS_FAIL_MAX + 1] = {
  * @param[in] packet		to check.
  * @param[in,out] packet_len_p	The size of the packet data, or 0 for "fatal error"
  * @param[in] max_attributes	to allow in the packet.
- * @param[in] require_message_authenticator	whether we require Message-Authenticator.
+ * @param[in] require_message_authenticator	whether we require Message-Authenticator.  Applies only
+ *				to Access-Request, Access-Accept, Access-Reject, Access-Challenge, and
+ *				Protocol-Error.  Because this function does not know the code of the request,
+ *				it also applies the flag to an Access-Accept, Access-Reject, or
+ *				Access-Challenge which answers a Status-Server, and to a Protocol-Error which
+ *				answers any request.  fr_radius_decode() applies the exact rule.
  * @param[in] radius_1_1	true if for `radius/1.1` transport.
  * @param[in] reason		if not NULL, will have the failure reason written to where it points.
  * @return
@@ -680,8 +685,7 @@ bool fr_radius_ok(uint8_t const *packet, size_t *packet_len_p,
 		break;
 
 		/*
-		 *	Message-Authenticator is not required for all other packets, but is required if the
-		 *	caller asks for it.
+		 *	The BlastRADIUS mitigations are only applied to Access-* packets and Protocol-Error.
 		 */
 	case FR_RADIUS_CODE_ACCOUNTING_REQUEST:
 	case FR_RADIUS_CODE_ACCOUNTING_RESPONSE:
@@ -693,6 +697,7 @@ bool fr_radius_ok(uint8_t const *packet, size_t *packet_len_p,
 	case FR_RADIUS_CODE_DISCONNECT_REQUEST:
 	case FR_RADIUS_CODE_DISCONNECT_ACK:
 	case FR_RADIUS_CODE_DISCONNECT_NAK:
+		require_message_authenticator = false;
 		break;
 
 		/*
@@ -1330,11 +1335,33 @@ ssize_t	fr_radius_decode(TALLOC_CTX *ctx, fr_pair_list_t *out,
 	 *	We can skip verification for dynamic client checks, and for RADIUS/1.1 where packets are unsigned.
 	 */
 	if (decode_ctx->common->verify && !decode_ctx->common->radius_1_1) {
+		bool require_message_authenticator;
+		bool limit_proxy_state;
+
 		if (!decode_ctx->request_authenticator) decode_ctx->request_authenticator = zeros;
+
+		/*
+		 *	The BlastRADIUS mitigations are only applied to Access-* packets and Protocol-Error.
+		 *
+		 *	@todo - Replies to Status-Server don't need Message-Authenticator, because the Status-Server
+		 *	packets alwys contain Message-Authenticator, and always verify it.
+		 *
+		 *	limit_proxy_state applies only to requests.
+		 */
+		if (decode_ctx->request_code) {
+			require_message_authenticator = decode_ctx->common->require_message_authenticator &&
+							(decode_ctx->request_code == FR_RADIUS_CODE_ACCESS_REQUEST);
+			limit_proxy_state = false;
+		} else {
+			require_message_authenticator = decode_ctx->common->require_message_authenticator &&
+							(packet[0] == FR_RADIUS_CODE_ACCESS_REQUEST);
+			limit_proxy_state = decode_ctx->common->limit_proxy_state &&
+					    (packet[0] == FR_RADIUS_CODE_ACCESS_REQUEST);
+		}
 
 		if (fr_radius_verify(packet, decode_ctx->request_authenticator,
 				     (uint8_t const *) decode_ctx->common->secret, decode_ctx->common->secret_length,
-				     decode_ctx->common->require_message_authenticator, decode_ctx->common->limit_proxy_state) < 0) {
+				     require_message_authenticator, limit_proxy_state) < 0) {
 			decode_ctx->reason = FR_RADIUS_FAIL_VERIFY;
 			return -1;
 		}

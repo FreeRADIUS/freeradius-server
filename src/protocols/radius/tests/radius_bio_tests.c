@@ -998,6 +998,141 @@ static void test_encode_reply(void)
 	test_reply("Disconnect-NAK to a Disconnect-Request", request, len, FR_RADIUS_CODE_DISCONNECT_NAK);
 }
 
+static fr_radius_ctx_t const test_common_ma = {
+	.secret = TEST_SECRET,
+	.secret_length = sizeof(TEST_SECRET) - 1,
+	.verify = true,
+	.require_message_authenticator = true,
+	.limit_proxy_state = true,
+};
+
+/** Sign a reply which has no Message-Authenticator, and decode the reply with require_message_authenticator.
+ *
+ *  The test calls fr_radius_decode() directly.  fr_radius_bio_decode() asserts that fr_radius_ok() accepts
+ *  the packet, and fr_radius_ok() does not know the code of the request.
+ */
+static ssize_t decode_reply_by_code(uint8_t request_code, uint8_t reply_code)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	uint8_t			reply[MAX_PACKET_SIZE];
+	uint8_t			vector[RADIUS_AUTH_VECTOR_LENGTH];
+	fr_radius_decode_ctx_t	decode_ctx;
+	fr_pair_list_t		list;
+	size_t			len;
+	ssize_t			slen;
+
+	fr_pair_list_init(&list);
+	memset(vector, 0x5a, sizeof(vector));
+
+	len = make_valid(reply, reply_code);
+	TEST_CHECK(fr_radius_sign(reply, vector, (uint8_t const *) TEST_SECRET, sizeof(TEST_SECRET) - 1) == 0);
+
+	decode_ctx = (fr_radius_decode_ctx_t) {
+		.common = &test_common_ma,
+		.request_code = request_code,
+		.request_authenticator = vector,
+		.tmp_ctx = talloc(ctx, uint8_t),
+		.end = reply + len,
+	};
+
+	slen = fr_radius_decode(ctx, &list, reply, len, &decode_ctx);
+	talloc_free(ctx);
+
+	return slen;
+}
+
+/** Decode a request which has no Message-Authenticator, with require_message_authenticator and
+ *  limit_proxy_state.
+ */
+static ssize_t decode_request_by_code(uint8_t code, bool proxy_state)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	uint8_t			request[MAX_PACKET_SIZE];
+	static uint8_t const	attrs[] = { FR_PROXY_STATE, 4, 'a', 'b' };
+	fr_radius_decode_ctx_t	decode_ctx;
+	fr_pair_list_t		list;
+	size_t			len;
+	ssize_t			slen;
+
+	fr_pair_list_init(&list);
+
+	if (proxy_state) {
+		len = make_packet(request, code, attrs, sizeof(attrs));
+	} else {
+		len = make_valid(request, code);
+	}
+	if (code != FR_RADIUS_CODE_ACCESS_REQUEST) sign_request(request);
+
+	decode_ctx = (fr_radius_decode_ctx_t) {
+		.common = &test_common_ma,
+		.tmp_ctx = talloc(ctx, uint8_t),
+		.end = request + len,
+	};
+
+	slen = fr_radius_decode(ctx, &list, request, len, &decode_ctx);
+	talloc_free(ctx);
+
+	return slen;
+}
+
+/** require_message_authenticator and limit_proxy_state apply only to packets of an Access-Request exchange.
+ */
+static void test_message_authenticator_by_code(void)
+{
+	fr_radius_ctx_t	ctx = test_ctx();
+	uint8_t		buf[MAX_PACKET_SIZE];
+	size_t		len, want;
+
+	ctx.require_message_authenticator = true;
+	ctx.allowed[FR_RADIUS_CODE_ACCOUNTING_REQUEST] = true;
+	ctx.allowed[FR_RADIUS_CODE_ACCOUNTING_RESPONSE] = true;
+	ctx.allowed[FR_RADIUS_CODE_PROTOCOL_ERROR] = true;
+
+	TEST_CASE("validate: an Access-Request without Message-Authenticator is rejected");
+	len = make_valid(buf, FR_RADIUS_CODE_ACCESS_REQUEST);
+	TEST_CHECK(fr_radius_bio_validate(&ctx, &want, buf, len) < 0);
+
+	TEST_CASE("validate: an Access-Accept without Message-Authenticator is rejected");
+	len = make_valid(buf, FR_RADIUS_CODE_ACCESS_ACCEPT);
+	TEST_CHECK(fr_radius_bio_validate(&ctx, &want, buf, len) < 0);
+
+	TEST_CASE("validate: a Protocol-Error without Message-Authenticator is rejected");
+	len = make_valid(buf, FR_RADIUS_CODE_PROTOCOL_ERROR);
+	TEST_CHECK(fr_radius_bio_validate(&ctx, &want, buf, len) < 0);
+
+	TEST_CASE("validate: an Accounting-Request without Message-Authenticator is accepted");
+	len = make_valid(buf, FR_RADIUS_CODE_ACCOUNTING_REQUEST);
+	TEST_CHECK(fr_radius_bio_validate(&ctx, &want, buf, len) == 1);
+
+	TEST_CASE("validate: an Accounting-Response without Message-Authenticator is accepted");
+	len = make_valid(buf, FR_RADIUS_CODE_ACCOUNTING_RESPONSE);
+	TEST_CHECK(fr_radius_bio_validate(&ctx, &want, buf, len) == 1);
+
+	TEST_CASE("decode: an Access-Request without Message-Authenticator is rejected");
+	TEST_CHECK(decode_request_by_code(FR_RADIUS_CODE_ACCESS_REQUEST, false) < 0);
+
+	TEST_CASE("decode: an Accounting-Request without Message-Authenticator is accepted");
+	TEST_CHECK(decode_request_by_code(FR_RADIUS_CODE_ACCOUNTING_REQUEST, false) > 0);
+
+	TEST_CASE("decode: an Accounting-Request with Proxy-State and no Message-Authenticator is accepted");
+	TEST_CHECK(decode_request_by_code(FR_RADIUS_CODE_ACCOUNTING_REQUEST, true) > 0);
+
+	TEST_CASE("decode: an Access-Accept to an Access-Request without Message-Authenticator is rejected");
+	TEST_CHECK(decode_reply_by_code(FR_RADIUS_CODE_ACCESS_REQUEST, FR_RADIUS_CODE_ACCESS_ACCEPT) < 0);
+
+	TEST_CASE("decode: a Protocol-Error to an Access-Request without Message-Authenticator is rejected");
+	TEST_CHECK(decode_reply_by_code(FR_RADIUS_CODE_ACCESS_REQUEST, FR_RADIUS_CODE_PROTOCOL_ERROR) < 0);
+
+	TEST_CASE("decode: an Access-Accept to a Status-Server without Message-Authenticator is accepted");
+	TEST_CHECK(decode_reply_by_code(FR_RADIUS_CODE_STATUS_SERVER, FR_RADIUS_CODE_ACCESS_ACCEPT) > 0);
+
+	TEST_CASE("decode: an Accounting-Response without Message-Authenticator is accepted");
+	TEST_CHECK(decode_reply_by_code(FR_RADIUS_CODE_ACCOUNTING_REQUEST, FR_RADIUS_CODE_ACCOUNTING_RESPONSE) > 0);
+
+	TEST_CASE("decode: a Protocol-Error to an Accounting-Request without Message-Authenticator is accepted");
+	TEST_CHECK(decode_reply_by_code(FR_RADIUS_CODE_ACCOUNTING_REQUEST, FR_RADIUS_CODE_PROTOCOL_ERROR) > 0);
+}
+
 /** The encoder needs a valid Packet-Type, the Request Authenticator for a reply, and a shared secret.
  */
 static void test_encode_errors(void)
@@ -1069,5 +1204,6 @@ TEST_LIST = {
 	{ "decode_request",			test_decode_request },
 	{ "encode_reply",			test_encode_reply },
 	{ "encode_errors",			test_encode_errors },
+	{ "message_authenticator_by_code",	test_message_authenticator_by_code },
 	{ NULL, NULL }
 };

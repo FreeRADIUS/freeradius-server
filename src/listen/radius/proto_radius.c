@@ -288,6 +288,8 @@ static int mod_decode(void const *instance, request_t *request, uint8_t *const d
 		.secret_length = talloc_strlen(client->secret),
 		.verify = client->active,
 		.tunnel_password_zeros = inst->tunnel_password_zeros,
+		.require_message_authenticator = (require_message_authenticator == FR_RADIUS_REQUIRE_MA_YES),
+		.limit_proxy_state = (limit_proxy_state == FR_RADIUS_LIMIT_PROXY_STATE_YES),
 	};
 
 	request->packet->code = data[0];
@@ -298,11 +300,6 @@ static int mod_decode(void const *instance, request_t *request, uint8_t *const d
 		/* decode figures out request_authenticator */
 		.end = data + data_len,
 	};
-
-	if (request->packet->code == FR_RADIUS_CODE_ACCESS_REQUEST) {
-		common_ctx.require_message_authenticator = (require_message_authenticator == FR_RADIUS_REQUIRE_MA_YES);
-		common_ctx.limit_proxy_state = (limit_proxy_state == FR_RADIUS_LIMIT_PROXY_STATE_YES);
-	}
 
 	/*
 	 *	The verify() routine over-writes the request packet vector.
