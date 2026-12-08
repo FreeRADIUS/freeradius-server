@@ -607,6 +607,27 @@ static void conn_init_readable(UNUSED fr_event_list_t *el, UNUSED int fd, UNUSED
 	connection_signal_connected(conn);
 }
 
+/** Print the identifier of a packet
+ *
+ *  For legacy RADIUS, "ID foo", for RADIUS/1.1, "Token foo"
+ *
+ * @param[out] buf	where the text is written.
+ * @param[in] buflen	length of buf.
+ * @param[in] h		the connection, which says whether the packet is RADIUS/1.1.
+ * @param[in] u		the packet.
+ * @return buf
+ */
+static char const *packet_ident(char *buf, size_t buflen, bio_handle_t const *h, bio_request_t const *u)
+{
+	if (h->radius_1_1) {
+		snprintf(buf, buflen, "Token %08x", u->token);
+	} else {
+		snprintf(buf, buflen, "ID %u", u->id);
+	}
+
+	return buf;
+}
+
 /** Send initial negotiation.
  *
  */
@@ -616,6 +637,7 @@ static void conn_init_writable(UNUSED fr_event_list_t *el, UNUSED int fd, UNUSED
 	bio_handle_t		*h = talloc_get_type_abort(conn->h, bio_handle_t);
 	bio_request_t		*u = h->status_u;
 	ssize_t			slen;
+	char			ident[32];
 
 	if (fr_time_eq(u->retry.start, fr_time_wrap(0))) {
 		u->token = fr_rand();
@@ -633,8 +655,9 @@ static void conn_init_writable(UNUSED fr_event_list_t *el, UNUSED int fd, UNUSED
 		u->id = u->token & 0xff;
 	}
 
-	DEBUG("%s - Sending %s ID %d over connection %s",
-	      h->ctx.module_name, fr_radius_packet_name[u->code], u->id, h->ctx.fd_info->name);
+	DEBUG("%s - Sending %s %s over connection %s",
+	      h->ctx.module_name, fr_radius_packet_name[u->code], packet_ident(ident, sizeof(ident), h, u),
+	      h->ctx.fd_info->name);
 
 	if (encode(h, h->status_request, u, u->id) < 0) {
 	fail:
@@ -652,8 +675,9 @@ static void conn_init_writable(UNUSED fr_event_list_t *el, UNUSED int fd, UNUSED
 	if (slen == fr_bio_error(IO_WOULD_BLOCK)) goto blocked;
 
 	if (slen < 0) {
-		ERROR("%s - Failed sending %s ID %d length %zu over connection %s: %s",
-		      h->ctx.module_name, fr_radius_packet_name[u->code], u->id, u->packet_len, h->ctx.fd_info->name, fr_syserror(errno));
+		ERROR("%s - Failed sending %s %s length %zu over connection %s: %s",
+		      h->ctx.module_name, fr_radius_packet_name[u->code], packet_ident(ident, sizeof(ident), h, u),
+		      u->packet_len, h->ctx.fd_info->name, fr_syserror(errno));
 		goto fail;
 	}
 
@@ -662,8 +686,9 @@ static void conn_init_writable(UNUSED fr_event_list_t *el, UNUSED int fd, UNUSED
 	 */
 	if ((size_t)slen < u->packet_len) {
 	blocked:
-		ERROR("%s - Failed sending %s ID %d length %zu over connection %s: writing is blocked",
-		      h->ctx.module_name, fr_radius_packet_name[u->code], u->id, u->packet_len, h->ctx.fd_info->name);
+		ERROR("%s - Failed sending %s %s length %zu over connection %s: writing is blocked",
+		      h->ctx.module_name, fr_radius_packet_name[u->code], packet_ident(ident, sizeof(ident), h, u),
+		      u->packet_len, h->ctx.fd_info->name);
 		goto fail;
 	}
 
@@ -1851,6 +1876,7 @@ static fr_radius_decode_fail_t decode(TALLOC_CTX *ctx, fr_pair_list_t *reply, ui
 	rlm_radius_t const	*inst = talloc_get_type_abort_const(h->ctx.inst, rlm_radius_t);
 	uint8_t			code;
 	fr_radius_packet_ctx_t	packet_ctx;
+	char			ident[32];
 
 	*response_code = 0;	/* Initialise to keep the rest of the code happy */
 
@@ -1880,8 +1906,9 @@ static fr_radius_decode_fail_t decode(TALLOC_CTX *ctx, fr_pair_list_t *reply, ui
 
 	code = data[0];
 
-	RDEBUG("Received %s ID %d length %zu reply packet on connection %s",
-	       fr_radius_packet_name[code], data[1], data_len, h->ctx.fd_info->name);
+	RDEBUG("Received %s %s length %zu reply packet on connection %s",
+	       fr_radius_packet_name[code], packet_ident(ident, sizeof(ident), h, u), data_len,
+	       h->ctx.fd_info->name);
 	log_request_pair_list(L_DBG_LVL_2, request, NULL, reply, NULL);
 
 	/*
@@ -2486,6 +2513,7 @@ static void mod_write(request_t *request, trunk_request_t *treq, bio_handle_t *h
 	uint8_t const		*packet;
 	size_t			packet_len;
 	ssize_t			slen;
+	char			ident[32];
 
 	u = treq->preq;
 
@@ -2531,8 +2559,9 @@ static void mod_write(request_t *request, trunk_request_t *treq, bio_handle_t *h
 		u->id = u->rr->id;
 		if (h->radius_1_1) u->token = u->rr->token;
 
-		RDEBUG("Sending %s ID %d length %zu over connection %s",
-		       fr_radius_packet_name[u->code], u->id, u->packet_len, h->ctx.fd_info->name);
+		RDEBUG("Sending %s %s over connection %s",
+		       fr_radius_packet_name[u->code], packet_ident(ident, sizeof(ident), h, u),
+		       h->ctx.fd_info->name);
 
 		if (encode(h, request, u, u->id) < 0) {
 			/*
@@ -2551,8 +2580,9 @@ static void mod_write(request_t *request, trunk_request_t *treq, bio_handle_t *h
 		 */
 		(void) radius_track_entry_update(u->rr, u->packet + RADIUS_AUTH_VECTOR_OFFSET);
 	} else {
-		RDEBUG("Retransmitting %s ID %d length %zu over connection %s",
-		       fr_radius_packet_name[u->code], u->id, u->packet_len, h->ctx.fd_info->name);
+		RDEBUG("Retransmitting %s %s length %zu over connection %s",
+		       fr_radius_packet_name[u->code], packet_ident(ident, sizeof(ident), h, u),
+		       u->packet_len, h->ctx.fd_info->name);
 	}
 
 	/*
@@ -2610,8 +2640,9 @@ do_write:
 		 *	unconnected.  This means we just discard the packet.
 		 */
 		if (h->ctx.fd_info->type == FR_BIO_FD_UNCONNECTED) {
-			ERROR("%s - Failed sending %s ID %d length %zu over connection %s: Destination network is down or unreachable",
-			      h->ctx.module_name, fr_radius_packet_name[u->code], u->id, u->packet_len, h->ctx.fd_info->name);
+			ERROR("%s - Failed sending %s %s length %zu over connection %s: Destination network is down or unreachable",
+			      h->ctx.module_name, fr_radius_packet_name[u->code], packet_ident(ident, sizeof(ident), h, u),
+			      u->packet_len, h->ctx.fd_info->name);
 			trunk_request_signal_fail(treq);
 			return;
 		}
