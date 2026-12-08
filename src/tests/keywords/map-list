@@ -32,4 +32,15 @@ if (control.IP-Pool.Name != 'main') {
 	test_fail
 }
 
+# Check that missing entries don't overwrite an existing value
+map list %str.split('four five', ' ') {
+	result0 := 0
+	result1 := 1
+	result2 := 2
+}
+
+if ((result0 != 'four') || (result1 != 'five') || (result2 != 'three') || result3) {
+	test_fail
+}
+
 success
