@@ -287,6 +287,7 @@ static int mod_decode(void const *instance, request_t *request, uint8_t *const d
 		.secret = client->secret,
 		.secret_length = talloc_strlen(client->secret),
 		.verify = client->active,
+		.tunnel_password_zeros = inst->tunnel_password_zeros,
 	};
 
 	request->packet->code = data[0];
