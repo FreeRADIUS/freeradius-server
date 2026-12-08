@@ -67,35 +67,33 @@ typedef void *(*fr_protocol_dedup_ctx_t)(TALLOC_CTX *ctx, uint8_t const *packet,
 /** Decode a packet into pairs
  *
  *  @param ctx		talloc ctx for the pairs.
- *  @param[out] out	where the decoded pairs go.  The pairs include the protocol header pairs, e.g.
- *			`Packet-Type`.
- *  @param packet	the packet to decode.  The function does not change the packet.
- *  @param packet_len	length of the packet.
- *  @param original	the request, when decoding a reply.  NULL when decoding a request.
- *  @param original_len	length of the request.
- *  @param uctx		protocol-specific settings, e.g. #fr_radius_bio_verify_t
+ *  @param[out] out	the list which receives the decoded pairs.  The pairs include the protocol header
+ *			pairs, e.g. `Packet-Type`.
+ *  @param data		the packet to decode.  The decoder may change the packet while decoding.
+ *  @param data_len	length of the packet.
+ *  @param uctx		the protocol decode context, e.g. #fr_radius_decode_ctx_t.  The decode context
+ *			holds the settings, and the fields from the request when decoding a reply.  The
+ *			decoder copies the header fields of the packet into the decode context, e.g. the
+ *			RADIUS Code, ID, and Authenticator.
  *  @return
  *	- <0 on error.
  *	- the number of octets decoded.
  */
-typedef ssize_t (*fr_bio_protocol_decode_t)(TALLOC_CTX *ctx, fr_pair_list_t *out,
-					    uint8_t const *packet, size_t packet_len,
-					    uint8_t const *original, size_t original_len, void *uctx);
+typedef ssize_t (*fr_bio_protocol_decode_t)(TALLOC_CTX *ctx, fr_pair_list_t *out, uint8_t *data, size_t data_len,
+					    void *uctx);
 
 /** Encode pairs into a packet
  *
- *  @param out		where the packet goes.
- *  @param outlen	the size of `out`.
- *  @param list		the pairs to encode, including the protocol header pairs, e.g. `Packet-Type`.
- *  @param original	the request, when encoding a reply.  NULL when encoding a request.
- *  @param original_len	length of the request.
- *  @param uctx		protocol-specific settings, e.g. #fr_radius_bio_verify_t
+ *  @param in		the pairs to encode, including the protocol header pairs, e.g. `Packet-Type`.
+ *  @param data		the buffer which receives the encoded packet.
+ *  @param data_len	the size of `data`.
+ *  @param uctx		the protocol encode context, e.g. #fr_radius_encode_ctx_t.  The encode context
+ *			holds the settings, and the fields from the request when encoding a reply.
  *  @return
  *	- <0 on error.
  *	- the length of the packet.
  */
-typedef ssize_t (*fr_bio_protocol_encode_t)(uint8_t *out, size_t outlen, fr_pair_list_t *list,
-					    uint8_t const *original, size_t original_len, void *uctx);
+typedef ssize_t (*fr_bio_protocol_encode_t)(fr_pair_list_t *in, uint8_t *data, size_t data_len, void *uctx);
 
 /** The settings and functions which define transport for a protocol.
  *

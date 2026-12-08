@@ -170,6 +170,10 @@ typedef struct {
 
 	uint8_t			request_code;		//!< original code for the request.
 
+	uint8_t			code;			//!< Code from the header of the packet.
+	uint8_t			id;			//!< ID from the header of the packet.
+	uint8_t			vector[RADIUS_AUTH_VECTOR_LENGTH]; //!< Authenticator from the header of the packet.
+
 	uint32_t		token;			//!< Token read from a RADIUS/1.1 header.
 	bool			radius_1_1;		//!< RADIUS/1.1 header, with a Token and no authenticator.
 

@@ -787,26 +787,28 @@ static void test_validate_malformed(void)
  *	fr_radius_bio_decode() and fr_radius_bio_encode().
  */
 
-/** Make a verify context which has a shared secret.
+static fr_radius_ctx_t const test_common = {
+	.secret = TEST_SECRET,
+	.secret_length = sizeof(TEST_SECRET) - 1,
+};
+
+/** Make a decode context which verifies packets with the shared secret.
  */
-static fr_radius_bio_verify_t test_secret_ctx(void)
+static fr_radius_decode_ctx_t test_decode_ctx(void)
 {
-	fr_radius_bio_verify_t ctx = test_ctx();
-
-	ctx.common = (fr_radius_ctx_t) {
-		.secret = TEST_SECRET,
-		.secret_length = sizeof(TEST_SECRET) - 1,
+	return (fr_radius_decode_ctx_t) {
+		.common = &test_common,
+		.verify = true,
 	};
-
-	return ctx;
 }
 
-/** Decoding a request gives Packet-Type first, then the attributes, and does not change the packet.
+/** Decoding a request gives Packet-Type first, then the attributes, fills in the header fields of the
+ *  decode context, and does not change the packet.
  */
 static void test_decode_request(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_radius_bio_verify_t	vctx = test_secret_ctx();
+	fr_radius_decode_ctx_t	decode_ctx = test_decode_ctx();
 	uint8_t			buf[MAX_PACKET_SIZE], copy[MAX_PACKET_SIZE];
 	fr_pair_list_t		list;
 	fr_pair_t		*vp;
@@ -815,10 +817,12 @@ static void test_decode_request(void)
 	fr_pair_list_init(&list);
 
 	len = make_valid(buf, FR_RADIUS_CODE_ACCESS_REQUEST);
+	buf[1] = 42;
+	memset(buf + 4, 0x5a, RADIUS_AUTH_VECTOR_LENGTH);
 	memcpy(copy, buf, len);
 
 	TEST_CASE("an Access-Request decodes");
-	TEST_CHECK_SLEN(fr_radius_bio_decode(ctx, &list, buf, len, NULL, 0, &vctx), (ssize_t) len);
+	TEST_CHECK_SLEN(fr_radius_bio_decode(ctx, &list, buf, len, &decode_ctx), (ssize_t) len);
 
 	TEST_CASE("Packet-Type is the first pair");
 	vp = fr_pair_list_head(&list);
@@ -832,22 +836,37 @@ static void test_decode_request(void)
 	TEST_CHECK(vp->da == attr_user_name);
 	TEST_CHECK_STRCMP(vp->vp_strvalue, "ab");
 
+	TEST_CASE("the decode context has the Code, ID, and Authenticator of the packet");
+	TEST_CHECK_RET((int) decode_ctx.code, FR_RADIUS_CODE_ACCESS_REQUEST);
+	TEST_CHECK_RET((int) decode_ctx.id, 42);
+	TEST_CHECK(memcmp(decode_ctx.vector, copy + 4, RADIUS_AUTH_VECTOR_LENGTH) == 0);
+	TEST_CHECK(decode_ctx.request_authenticator == decode_ctx.vector);
+
 	TEST_CASE("the packet is not changed");
 	TEST_CHECK(memcmp(buf, copy, len) == 0);
+
+	TEST_CASE("the decode context can decode the next request");
+	fr_pair_list_free(&list);
+	buf[1] = 43;
+	TEST_CHECK_SLEN(fr_radius_bio_decode(ctx, &list, buf, len, &decode_ctx), (ssize_t) len);
+	TEST_CHECK_RET((int) decode_ctx.id, 43);
 
 	talloc_free(ctx);
 }
 
-/** Encode a reply to `request`, check the header, and decode the reply again with the request.
+/** Decode `request`, encode a reply from the decode context, check the header, and decode the reply again.
  *
- *  The decode verifies the Response Authenticator, which shows that the encoder signed the reply with the
- *  Request Authenticator and the shared secret.
+ *  The decode of the reply verifies the Response Authenticator, which shows that the encoder signed the
+ *  reply with the Request Authenticator and the shared secret.
  */
-static void test_reply(char const *kind, fr_radius_bio_verify_t *vctx, uint8_t const *request,
-		       size_t request_len, unsigned int reply_code)
+static void test_reply(char const *kind, uint8_t *request, size_t request_len, unsigned int reply_code)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_radius_decode_ctx_t	decode_ctx = test_decode_ctx();
+	fr_radius_decode_ctx_t	reply_ctx;
+	fr_radius_encode_ctx_t	encode_ctx;
 	uint8_t			reply[MAX_PACKET_SIZE];
+	uint8_t			other[RADIUS_AUTH_VECTOR_LENGTH];
 	fr_pair_list_t		list, decoded;
 	fr_pair_t		*vp;
 	ssize_t			slen;
@@ -855,15 +874,30 @@ static void test_reply(char const *kind, fr_radius_bio_verify_t *vctx, uint8_t c
 	fr_pair_list_init(&list);
 	fr_pair_list_init(&decoded);
 
+	TEST_CASE(kind);
+	slen = fr_radius_bio_decode(ctx, &decoded, request, request_len, &decode_ctx);
+	if (!TEST_CHECK(slen == (ssize_t) request_len)) {
+		TEST_MSG("%s, decode of the request failed: %s", kind, fr_strerror());
+		talloc_free(ctx);
+		return;
+	}
+	fr_pair_list_free(&decoded);
+
 	vp = fr_pair_afrom_da(ctx, attr_packet_type);
 	TEST_ASSERT(vp != NULL);
 	vp->vp_uint32 = reply_code;
 	fr_pair_append(&list, vp);
 
-	TEST_CASE(kind);
-	slen = fr_radius_bio_encode(reply, sizeof(reply), &list, request, request_len, vctx);
+	encode_ctx = (fr_radius_encode_ctx_t) {
+		.common = &test_common,
+		.request_authenticator = decode_ctx.request_authenticator,
+		.request_code = decode_ctx.code,
+		.id = decode_ctx.id,
+	};
+
+	slen = fr_radius_bio_encode(&list, reply, sizeof(reply), &encode_ctx);
 	if (!TEST_CHECK(slen >= RADIUS_HEADER_LENGTH)) {
-		TEST_MSG("encode failed: %s", fr_strerror());
+		TEST_MSG("%s, encode failed: %s", kind, fr_strerror());
 		talloc_free(ctx);
 		return;
 	}
@@ -873,95 +907,113 @@ static void test_reply(char const *kind, fr_radius_bio_verify_t *vctx, uint8_t c
 	TEST_CHECK_RET((int) reply[0], (int) reply_code);
 	TEST_CHECK_RET((int) reply[1], (int) request[1]);
 	TEST_CHECK_RET((int) fr_nbo_to_uint16(reply + 2), (int) slen);
+	TEST_CHECK_RET((int) encode_ctx.code, (int) reply_code);
 
 	TEST_CASE("the reply decodes, and verifies against the request");
-	TEST_CHECK_SLEN(fr_radius_bio_decode(ctx, &decoded, reply, (size_t) slen, request, request_len, vctx),
-			slen);
+	reply_ctx = test_decode_ctx();
+	reply_ctx.request_code = decode_ctx.code;
+	reply_ctx.request_authenticator = decode_ctx.vector;
+	TEST_CHECK_SLEN(fr_radius_bio_decode(ctx, &decoded, reply, (size_t) slen, &reply_ctx), slen);
 	TEST_MSG("%s, decode failed: %s", kind, fr_strerror());
 	vp = fr_pair_list_head(&decoded);
 	TEST_ASSERT(vp != NULL);
 	TEST_CHECK_RET((int) vp->vp_uint32, (int) reply_code);
+	TEST_CHECK_RET((int) reply_ctx.code, (int) reply_code);
+	TEST_CHECK(reply_ctx.request_authenticator == decode_ctx.vector);
 
-	TEST_CASE("a reply decoded with a different request does not verify");
-	{
-		uint8_t other[MAX_PACKET_SIZE];
-
-		memcpy(other, request, request_len);
-		other[4] ^= 0xff;
-		fr_pair_list_free(&decoded);
-		TEST_CHECK(fr_radius_bio_decode(ctx, &decoded, reply, (size_t) slen, other, request_len, vctx) < 0);
-	}
+	TEST_CASE("a reply decoded with a different Request Authenticator does not verify");
+	memcpy(other, decode_ctx.vector, sizeof(other));
+	other[0] ^= 0xff;
+	reply_ctx = test_decode_ctx();
+	reply_ctx.request_code = decode_ctx.code;
+	reply_ctx.request_authenticator = other;
+	fr_pair_list_free(&decoded);
+	TEST_CHECK(fr_radius_bio_decode(ctx, &decoded, reply, (size_t) slen, &reply_ctx) < 0);
 
 	talloc_free(ctx);
+}
+
+/** Sign a request in place with the shared secret, so that the decoder can verify the request.
+ */
+static void sign_request(uint8_t *request)
+{
+	TEST_CHECK(fr_radius_sign(request, NULL, (uint8_t const *) TEST_SECRET, sizeof(TEST_SECRET) - 1) == 0);
 }
 
 /** Replies to Access-Request, Accounting-Request, CoA-Request, and Disconnect-Request encode, and verify.
  */
 static void test_encode_reply(void)
 {
-	fr_radius_bio_verify_t	vctx = test_secret_ctx();
 	uint8_t			request[MAX_PACKET_SIZE];
 	size_t			len;
 
 	len = make_valid(request, FR_RADIUS_CODE_ACCESS_REQUEST);
 	request[1] = 42;
-	memset(request + 4, 0x5a, 16);
-	test_reply("Access-Reject to an Access-Request", &vctx, request, len, FR_RADIUS_CODE_ACCESS_REJECT);
+	memset(request + 4, 0x5a, RADIUS_AUTH_VECTOR_LENGTH);
+	test_reply("Access-Reject to an Access-Request", request, len, FR_RADIUS_CODE_ACCESS_REJECT);
 
 	len = make_valid(request, FR_RADIUS_CODE_ACCOUNTING_REQUEST);
 	request[1] = 43;
-	test_reply("Accounting-Response to an Accounting-Request", &vctx, request, len,
+	sign_request(request);
+	test_reply("Accounting-Response to an Accounting-Request", request, len,
 		   FR_RADIUS_CODE_ACCOUNTING_RESPONSE);
 
 	len = make_valid(request, FR_RADIUS_CODE_COA_REQUEST);
 	request[1] = 44;
-	test_reply("CoA-NAK to a CoA-Request", &vctx, request, len, FR_RADIUS_CODE_COA_NAK);
+	sign_request(request);
+	test_reply("CoA-NAK to a CoA-Request", request, len, FR_RADIUS_CODE_COA_NAK);
 
 	len = make_valid(request, FR_RADIUS_CODE_DISCONNECT_REQUEST);
 	request[1] = 45;
-	test_reply("Disconnect-NAK to a Disconnect-Request", &vctx, request, len, FR_RADIUS_CODE_DISCONNECT_NAK);
+	sign_request(request);
+	test_reply("Disconnect-NAK to a Disconnect-Request", request, len, FR_RADIUS_CODE_DISCONNECT_NAK);
 }
 
-/** The encoder needs the original request, a valid Packet-Type, and a shared secret.
+/** The encoder needs a valid Packet-Type, the Request Authenticator for a reply, and a shared secret.
  */
 static void test_encode_errors(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_radius_bio_verify_t	vctx = test_secret_ctx();
-	uint8_t			request[MAX_PACKET_SIZE], reply[MAX_PACKET_SIZE];
+	fr_radius_ctx_t		no_secret = { };
+	uint8_t			vector[RADIUS_AUTH_VECTOR_LENGTH] = { 0x5a };
+	uint8_t			reply[MAX_PACKET_SIZE];
+	fr_radius_encode_ctx_t	encode_ctx;
 	fr_pair_list_t		list;
 	fr_pair_t		*vp;
-	size_t			len;
 
 	fr_pair_list_init(&list);
-	len = make_valid(request, FR_RADIUS_CODE_ACCESS_REQUEST);
+
+	encode_ctx = (fr_radius_encode_ctx_t) {
+		.common = &test_common,
+		.request_authenticator = vector,
+		.request_code = FR_RADIUS_CODE_ACCESS_REQUEST,
+		.id = 1,
+	};
 
 	TEST_CASE("no Packet-Type");
-	TEST_CHECK(fr_radius_bio_encode(reply, sizeof(reply), &list, request, len, &vctx) < 0);
+	TEST_CHECK(fr_radius_bio_encode(&list, reply, sizeof(reply), &encode_ctx) < 0);
 
 	vp = fr_pair_afrom_da(ctx, attr_packet_type);
 	TEST_ASSERT(vp != NULL);
 	vp->vp_uint32 = FR_RADIUS_CODE_ACCESS_REJECT;
 	fr_pair_append(&list, vp);
 
-	TEST_CASE("no original request");
-	TEST_CHECK(fr_radius_bio_encode(reply, sizeof(reply), &list, NULL, 0, &vctx) < 0);
-
-	TEST_CASE("an original request which is shorter than a header");
-	TEST_CHECK(fr_radius_bio_encode(reply, sizeof(reply), &list, request, RADIUS_HEADER_LENGTH - 1, &vctx) < 0);
-
 	TEST_CASE("an invalid Packet-Type");
 	vp->vp_uint32 = FR_RADIUS_CODE_MAX;
-	TEST_CHECK(fr_radius_bio_encode(reply, sizeof(reply), &list, request, len, &vctx) < 0);
+	TEST_CHECK(fr_radius_bio_encode(&list, reply, sizeof(reply), &encode_ctx) < 0);
+	vp->vp_uint32 = FR_RADIUS_CODE_ACCESS_REJECT;
 
 	TEST_CASE("an output buffer which is too small for the packet");
-	vp->vp_uint32 = FR_RADIUS_CODE_ACCESS_REJECT;
-	TEST_CHECK(fr_radius_bio_encode(reply, RADIUS_HEADER_LENGTH - 1, &list, request, len, &vctx) <= 0);
+	TEST_CHECK(fr_radius_bio_encode(&list, reply, RADIUS_HEADER_LENGTH - 1, &encode_ctx) <= 0);
+
+	TEST_CASE("a reply without the Request Authenticator");
+	encode_ctx.request_authenticator = NULL;
+	TEST_CHECK(fr_radius_bio_encode(&list, reply, sizeof(reply), &encode_ctx) < 0);
+	encode_ctx.request_authenticator = vector;
 
 	TEST_CASE("no shared secret");
-	vp->vp_uint32 = FR_RADIUS_CODE_ACCESS_REJECT;
-	vctx.common = (fr_radius_ctx_t) { };
-	TEST_CHECK(fr_radius_bio_encode(reply, sizeof(reply), &list, request, len, &vctx) < 0);
+	encode_ctx.common = &no_secret;
+	TEST_CHECK(fr_radius_bio_encode(&list, reply, sizeof(reply), &encode_ctx) < 0);
 
 	talloc_free(ctx);
 }
