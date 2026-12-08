@@ -45,7 +45,7 @@ ssize_t fr_radius_packet_encode(fr_packet_t *packet, fr_pair_list_t *list,
 {
 	ssize_t slen;
 	fr_radius_ctx_t common = {};
-	fr_radius_encode_ctx_t packet_ctx;
+	fr_radius_packet_ctx_t packet_ctx;
 
 	/*
 	 *	A 4K packet, aligned on 64-bits.
@@ -59,17 +59,18 @@ ssize_t fr_radius_packet_encode(fr_packet_t *packet, fr_pair_list_t *list,
 	common.secret = secret;
 	common.secret_length = talloc_strlen(secret);
 
-	packet_ctx = (fr_radius_encode_ctx_t) {
+	packet_ctx = (fr_radius_packet_ctx_t) {
 		.common = &common,
-		.request_authenticator = original ? original->data + 4 : NULL,
-		.rand_ctx = (fr_fast_rand_t) {
-			.a = fr_rand(),
-			.b = fr_rand(),
-		},
-		.request_code = original ? original->data[0] : 0,
-		.code = packet->code,
 		.id = packet->id,
 	};
+
+	/*
+	 *	A reply needs the request which the reply answers.
+	 */
+	if (original) {
+		packet_ctx.code = original->data[0];
+		memcpy(packet_ctx.vector, original->data + 4, sizeof(packet_ctx.vector));
+	}
 
 #if defined(__clang_analyzer__) || defined(__COVERITY__)
 	/*
@@ -79,7 +80,7 @@ ssize_t fr_radius_packet_encode(fr_packet_t *packet, fr_pair_list_t *list,
 	 */
 	memset(data, 0, sizeof(data));
 #endif
-	slen = fr_radius_encode(&FR_DBUFF_TMP(data, sizeof(data)), list, &packet_ctx);
+	slen = fr_radius_encode(&FR_DBUFF_TMP(data, sizeof(data)), list, &packet_ctx, packet->code);
 	if (slen < 0) return slen;
 
 	/*

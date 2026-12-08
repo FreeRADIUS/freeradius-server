@@ -212,11 +212,11 @@ fr_cmp_ret_t fr_radius_bio_duplicate_cmp(void const *one, void const *two)
 
 /** Decode a RADIUS packet into pairs
  *
- *  The caller initializes the decode context. When decoding a reply, the caller must set `request_code` and
- *  `request_authenticator` from the request.  If `request_code` is 0, the decoder is decoding a request.  The
- *  caller does not set `tmp_ctx` or `end`, because the decoder sets both fields.
+ *  The decoder puts `Packet-Type` first in `out`, with the Code of the packet.
  *
- *  The decode context is updated from the packet.
+ *  When decoding a request, the decoder fills in the packet context from the header of the request, so
+ *  that the caller can pass the same packet context to fr_radius_bio_encode() for the reply.  When decoding
+ *  a reply, the packet context MUST describe the request, e.g. from fr_radius_bio_encode().
  *
  *  The caller MUST pass a packet which the receive path has already checked, e.g. with
  *  fr_radius_bio_validate().  `data_len` MUST be the same as the Length field of the packet.  Any other input
@@ -230,17 +230,17 @@ fr_cmp_ret_t fr_radius_bio_duplicate_cmp(void const *one, void const *two)
  *  @param[out] out	the list which receives the decoded pairs.
  *  @param data		the packet to decode, which has already been checked.
  *  @param data_len	length of the packet, which is the same as the Length field of the packet.
- *  @param uctx		a #fr_radius_decode_ctx_t
+ *  @param uctx		a #fr_radius_packet_ctx_t
  *  @return
  *	- <0 on error.
  *	- the number of octets decoded.
  */
 ssize_t fr_radius_bio_decode(TALLOC_CTX *ctx, fr_pair_list_t *out, uint8_t *data, size_t data_len, void *uctx)
 {
-	fr_radius_decode_ctx_t		*decode_ctx = uctx;
-	TALLOC_CTX			*tmp_ctx;
+	fr_radius_packet_ctx_t		*packet_ctx = uctx;
 	fr_pair_t			*vp;
 	ssize_t				slen;
+	uint8_t				code = data[0];
 
 	/*
 	 *	The caller MUST already have verified the packet.  We do that again here, to catch programming
@@ -253,45 +253,20 @@ ssize_t fr_radius_bio_decode(TALLOC_CTX *ctx, fr_pair_list_t *out, uint8_t *data
 	{
 		size_t check_len = data_len;
 
-		fr_assert(fr_radius_ok(data, &check_len, UINT32_MAX, decode_ctx->common->require_message_authenticator,
-				       decode_ctx->common->radius_1_1, NULL));
+		fr_assert(fr_radius_ok(data, &check_len, UINT32_MAX, packet_ctx->common->require_message_authenticator,
+				       packet_ctx->common->radius_1_1, NULL));
 	}
 #endif
 
-	/*
-	 *	The caller may free the packet, so cache the fields which we will need later.
-	 */
-	decode_ctx->code = data[0];
-	decode_ctx->id = data[1];
-	memcpy(decode_ctx->vector, data + 4, sizeof(decode_ctx->vector));
-
-	if (!decode_ctx->request_code) decode_ctx->request_authenticator = NULL;
-
-	tmp_ctx = decode_ctx->tmp_ctx;
-	decode_ctx->tmp_ctx = talloc(ctx, uint8_t);
-	if (!decode_ctx->tmp_ctx) {
-		decode_ctx->tmp_ctx = tmp_ctx;
-		fr_strerror_const("Out of memory");
-		return -1;
-	}
-	decode_ctx->end = data + data_len;
-
-	slen = fr_radius_decode(ctx, out, data, data_len, decode_ctx);
-	talloc_free(decode_ctx->tmp_ctx);
-	decode_ctx->tmp_ctx = tmp_ctx;
-
+	slen = fr_radius_decode(ctx, out, data, data_len, packet_ctx);
 	if (slen < 0) {
-		if (!decode_ctx->request_code) decode_ctx->request_authenticator = NULL;
-
 		fr_strerror_printf_push("Failed decoding packet - %s",
-					fr_radius_decode_fail_reason[decode_ctx->reason]);
+					fr_radius_decode_fail_reason[packet_ctx->reason]);
 		return -1;
 	}
-
-	if (!decode_ctx->request_code) decode_ctx->request_authenticator = decode_ctx->vector;
 
 	MEM(vp = fr_pair_afrom_da(ctx, attr_packet_type));
-	vp->vp_uint32 = decode_ctx->code;
+	vp->vp_uint32 = code;
 	fr_pair_prepend(out, vp);
 
 	return slen;
@@ -299,28 +274,27 @@ ssize_t fr_radius_bio_decode(TALLOC_CTX *ctx, fr_pair_list_t *out, uint8_t *data
 
 /** Encode pairs into a RADIUS packet
  *
- *  The encoder takes the Code from `Packet-Type` in `in`, and sets `code` in the encode context.  The
- *  caller sets the other settings in the encode context.  For replies, the various fields must be updated by the decode function, from the associated request.
+ *  The encoder takes the Code from `Packet-Type` in `in`.
+ *
+ *  When encoding a request, the caller sets `id`, `token`, and `add_proxy_state` in the packet context.  The
+ *  encoder fills in the rest of the packet context from the encoded request, so that the caller can pass
+ *  the same packet context to fr_radius_bio_decode() for the reply.  When encoding a reply, the packet
+ *  context MUST describe the request, e.g. from fr_radius_bio_decode().
  *
  *  For legacy RADIUS, the encoder signs the packet with fr_radius_sign(), and the secret MUST be set.
  *  For RADIUS/1.1, the encoder skips signing the packet.
  *
- *  When encoding a request, fr_radius_encode() points `request_authenticator` at the Authenticator of
- *  the new packet in `data`.
- *
- *  The encoder does not check that `Packet-Type` matches `request_code`.
- *
  *  @param in		the pairs to encode, including `Packet-Type`.
  *  @param data		where the packet goes.
  *  @param data_len	the size of `data`.
- *  @param uctx		a #fr_radius_encode_ctx_t
+ *  @param uctx		a #fr_radius_packet_ctx_t
  *  @return
  *	- <0 on error.
  *	- the length of the packet.
  */
 ssize_t fr_radius_bio_encode(fr_pair_list_t *in, uint8_t *data, size_t data_len, void *uctx)
 {
-	fr_radius_encode_ctx_t		*encode_ctx = uctx;
+	fr_radius_packet_ctx_t		*packet_ctx = uctx;
 	fr_pair_t const			*vp;
 
 	vp = fr_pair_find_by_da(in, NULL, attr_packet_type);
@@ -334,10 +308,7 @@ ssize_t fr_radius_bio_encode(fr_pair_list_t *in, uint8_t *data, size_t data_len,
 		return -1;
 	}
 
-	encode_ctx->code = vp->vp_uint32;
-	encode_ctx->seen_message_authenticator = false;
-
-	return fr_radius_encode(&FR_DBUFF_TMP(data, data_len), in, encode_ctx);
+	return fr_radius_encode(&FR_DBUFF_TMP(data, data_len), in, packet_ctx, vp->vp_uint32);
 }
 
 /** The RADIUS settings and functions for managing packets.

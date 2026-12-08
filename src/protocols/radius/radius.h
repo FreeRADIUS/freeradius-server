@@ -144,8 +144,38 @@ typedef struct {
 	uint64_t		proxy_state;
 } fr_radius_ctx_t;
 
+/** The request of one exchange, which the encoder and the decoder share
+ *
+ *  A server passes one packet context to fr_radius_decode() for the request, and then to
+ *  fr_radius_encode() for the reply.  A client passes one packet context to fr_radius_encode() for the
+ *  request, and then to fr_radius_decode() for the reply.
+ *
+ *  When the encoder or the decoder handles a request, it fills in `code`, `id`, `vector`, and `token`
+ *  from the header of the request.  When the encoder or the decoder handles a reply, it reads those
+ *  fields, and does not change them.  The caller only sets `id`, `token`, and `add_proxy_state` before
+ *  encoding a request.
+ */
+typedef struct {
+	fr_radius_ctx_t const	*common;		//!< the settings of the connection
+
+	uint8_t			code;			//!< Code of the request
+	uint8_t			id;			//!< ID of the request
+	uint8_t			vector[RADIUS_AUTH_VECTOR_LENGTH]; //!< Request Authenticator
+	uint32_t		token;			//!< RADIUS/1.1 Token of the request
+
+	bool			add_proxy_state;	//!< add Proxy-State when encoding a request
+
+	fr_radius_decode_fail_t	reason;			//!< why the last decode failed
+} fr_radius_packet_ctx_t;
+
+/** Scratch fields for one call to the encoder
+ *
+ *  fr_radius_encode() builds this structure on the stack.  A caller only builds an encode context to
+ *  call a function which encodes one attribute, such as fr_radius_encode_pair().
+ */
 typedef struct {
 	fr_radius_ctx_t	const	*common;
+	fr_radius_packet_ctx_t	*packet;		//!< the exchange, NULL when encoding one attribute
 
 	uint8_t const		*request_authenticator;
 
@@ -153,36 +183,26 @@ typedef struct {
 
 	uint8_t			tag;			//!< current tag for encoding
 
-	uint8_t			request_code;
+	uint8_t			code;			//!< Code of the packet being encoded
 
-	uint8_t			code;
-	uint8_t			id;
-
-	uint32_t		token;			//!< Token to write into a RADIUS/1.1 header.
-
-	bool			add_proxy_state;       	//!< do we add a Proxy-State?
 	bool			seen_message_authenticator;
 	bool			foreign;		//!< are we in a foreign protocol?
 
 } fr_radius_encode_ctx_t;
 
+/** Scratch fields for one call to the decoder
+ *
+ *  fr_radius_decode() builds this structure on the stack.  A caller only builds a decode context to
+ *  call a function which decodes one attribute, such as fr_radius_decode_pair().
+ */
 typedef struct {
 	fr_radius_ctx_t const  	*common;
+	fr_radius_packet_ctx_t	*packet;		//!< the exchange, NULL when decoding one attribute
 
 	uint8_t const		*request_authenticator;
 
 	TALLOC_CTX		*tmp_ctx;		//!< for temporary things cleaned up during decoding
 	uint8_t const  		*end;			//!< end of the packet
-
-	fr_radius_decode_fail_t	reason;			//!< reason for decode failure
-
-	uint8_t			request_code;		//!< original code for the request.
-
-	uint8_t			code;			//!< Code from the header of the packet.
-	uint8_t			id;			//!< ID from the header of the packet.
-	uint8_t			vector[RADIUS_AUTH_VECTOR_LENGTH]; //!< Authenticator from the header of the packet.
-
-	uint32_t		token;			//!< Token read from a RADIUS/1.1 header.
 
 	fr_radius_tag_ctx_t    	**tags;			//!< for decoding tagged attributes
 	fr_pair_list_t		*tag_root;		//!< Where to insert tag attributes.
@@ -299,11 +319,12 @@ ssize_t		fr_radius_ascend_secret(fr_dbuff_t *dbuff, uint8_t const *in, size_t in
 
 ssize_t		fr_radius_recv_header(int sockfd, fr_ipaddr_t *src_ipaddr, uint16_t *src_port, unsigned int *code);
 
-ssize_t		fr_radius_encode(fr_dbuff_t *dbuff, fr_pair_list_t *vps, fr_radius_encode_ctx_t *packet_ctx) CC_HINT(nonnull);
+ssize_t		fr_radius_encode(fr_dbuff_t *dbuff, fr_pair_list_t *vps, fr_radius_packet_ctx_t *packet_ctx,
+				 fr_radius_packet_code_t code) CC_HINT(nonnull);
 
 ssize_t		fr_radius_decode(TALLOC_CTX *ctx, fr_pair_list_t *out,
 				 uint8_t *packet, size_t packet_len,
-				 fr_radius_decode_ctx_t *decode_ctx) CC_HINT(nonnull);
+				 fr_radius_packet_ctx_t *packet_ctx) CC_HINT(nonnull);
 
 ssize_t		fr_radius_decode_simple(TALLOC_CTX *ctx, fr_pair_list_t *out,
 					uint8_t *packet, size_t packet_len,

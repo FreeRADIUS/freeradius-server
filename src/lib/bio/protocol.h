@@ -71,10 +71,11 @@ typedef void *(*fr_protocol_dedup_ctx_t)(TALLOC_CTX *ctx, uint8_t const *packet,
  *			pairs, e.g. `Packet-Type`.
  *  @param data		the packet to decode.  The decoder may change the packet while decoding.
  *  @param data_len	length of the packet.
- *  @param uctx		the protocol decode context, e.g. #fr_radius_decode_ctx_t.  The decode context
- *			holds the settings, and the fields from the request when decoding a reply.  The
- *			decoder copies the header fields of the packet into the decode context, e.g. the
- *			RADIUS Code, ID, and Authenticator.
+ *  @param uctx		the protocol packet context, e.g. #fr_radius_packet_ctx_t.  The packet context
+ *			points to the settings, and describes the request of one exchange.  When decoding
+ *			a request, the decoder copies the header fields of the request into the packet
+ *			context, e.g. the RADIUS Code, ID, and Authenticator.  When decoding a reply, the
+ *			decoder reads the packet context.
  *  @return
  *	- <0 on error.
  *	- the number of octets decoded.
@@ -87,8 +88,9 @@ typedef ssize_t (*fr_bio_protocol_decode_t)(TALLOC_CTX *ctx, fr_pair_list_t *out
  *  @param in		the pairs to encode, including the protocol header pairs, e.g. `Packet-Type`.
  *  @param data		the buffer which receives the encoded packet.
  *  @param data_len	the size of `data`.
- *  @param uctx		the protocol encode context, e.g. #fr_radius_encode_ctx_t.  The encode context
- *			holds the settings, and the fields from the request when encoding a reply.
+ *  @param uctx		the protocol packet context, e.g. #fr_radius_packet_ctx_t.  When encoding a
+ *			reply, the packet context describes the request.  The same packet context can be
+ *			passed to the decoder, and then to the encoder.
  *  @return
  *	- <0 on error.
  *	- the length of the packet.

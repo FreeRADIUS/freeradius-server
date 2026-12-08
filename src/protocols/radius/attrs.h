@@ -48,3 +48,14 @@ extern HIDDEN fr_dict_attr_t const *attr_nas_filter_rule;
 #define FR_RADIUS_ALLOWED_REQUEST	(FR_RADIUS_CODE_DO_NOT_RESPOND)
 
 extern HIDDEN const fr_radius_packet_code_t allowed_packets[FR_RADIUS_CODE_MAX];
+
+/*
+ *	The encoder and the decoder, with a scratch structure which the caller fills in.  The test points
+ *	use these functions to set a fixed Request Authenticator, and a fixed random number generator.
+ */
+ssize_t		fr_radius_encode_scratch(fr_dbuff_t *dbuff, fr_pair_list_t *vps,
+					 fr_radius_encode_ctx_t *encode_ctx) CC_HINT(nonnull) HIDDEN;
+
+ssize_t		fr_radius_decode_scratch(TALLOC_CTX *ctx, fr_pair_list_t *out,
+					 uint8_t *packet, size_t packet_len,
+					 fr_radius_decode_ctx_t *decode_ctx) CC_HINT(nonnull) HIDDEN;

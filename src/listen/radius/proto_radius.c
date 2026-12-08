@@ -261,6 +261,17 @@ void proto_radius_log(fr_listen_instance_t const *li, fr_radius_decode_fail_t re
 }
 DIAG_ON(format-nonliteral)
 
+/** The settings and the request of one exchange
+ *
+ *  mod_decode() fills in the packet context from the request, and stores the packet context with the
+ *  request.  mod_encode() passes the same packet context to the encoder for the reply.
+ *  `request->async->packet_ctx` already holds the #fr_io_track_t, so the packet context is request data.
+ */
+typedef struct {
+	fr_radius_ctx_t		common;		//!< the settings, which `packet` points to.
+	fr_radius_packet_ctx_t	packet;		//!< the request of the exchange.
+} proto_radius_packet_ctx_t;
+
 /** Decode the packet
  *
  */
@@ -270,8 +281,7 @@ static int mod_decode(void const *instance, request_t *request, uint8_t *const d
 	fr_io_track_t const		*track = talloc_get_type_abort_const(request->async->packet_ctx, fr_io_track_t);
 	fr_io_address_t const  		*address = track->address;
 	fr_client_t			*client = UNCONST(fr_client_t *, address->radclient);
-	fr_radius_ctx_t			common_ctx;
-	fr_radius_decode_ctx_t		decode_ctx;
+	proto_radius_packet_ctx_t	*pctx;
 
 	fr_radius_require_ma_t		require_message_authenticator = client->require_message_authenticator_is_set ?
 									client->require_message_authenticator:
@@ -283,23 +293,22 @@ static int mod_decode(void const *instance, request_t *request, uint8_t *const d
 
 	fr_assert(data[0] < FR_RADIUS_CODE_MAX);
 
-	common_ctx = (fr_radius_ctx_t) {
+	MEM(pctx = talloc_zero(request, proto_radius_packet_ctx_t));
+
+	pctx->common = (fr_radius_ctx_t) {
 		.secret = client->secret,
 		.secret_length = talloc_strlen(client->secret),
 		.verify = client->active,
 		.tunnel_password_zeros = inst->tunnel_password_zeros,
 		.require_message_authenticator = (require_message_authenticator == FR_RADIUS_REQUIRE_MA_YES),
 		.limit_proxy_state = (limit_proxy_state == FR_RADIUS_LIMIT_PROXY_STATE_YES),
+#ifdef NAS_VIOLATES_RFC
+		.allow_vulnerable_clients = client->allow_vulnerable_clients,
+#endif
 	};
+	pctx->packet.common = &pctx->common;
 
 	request->packet->code = data[0];
-
-	decode_ctx = (fr_radius_decode_ctx_t) {
-		.common = &common_ctx,
-		.tmp_ctx = talloc(request, uint8_t),
-		/* decode figures out request_authenticator */
-		.end = data + data_len,
-	};
 
 	/*
 	 *	The verify() routine over-writes the request packet vector.
@@ -318,15 +327,15 @@ static int mod_decode(void const *instance, request_t *request, uint8_t *const d
 	 *	be no secret defined yet - so can't verify.
 	 */
 	if (fr_radius_decode(request->request_ctx, &request->request_pairs,
-			     data, data_len, &decode_ctx) < 0) {
-		talloc_free(decode_ctx.tmp_ctx);
-
-		proto_radius_log(track->li, decode_ctx.reason, &address->socket,
+			     data, data_len, &pctx->packet) < 0) {
+		proto_radius_log(track->li, pctx->packet.reason, &address->socket,
 				 "%s ID %u - decoding failed (%s)",
 				  fr_radius_packet_name[data[0]], data[1], fr_strerror());
+		talloc_free(pctx);
 		return -1;
 	}
-	talloc_free(decode_ctx.tmp_ctx);
+
+	MEM(request_data_add(request, &proto_radius, 0, pctx, true, false, false) >= 0);
 
 	/*
 	 *	Set the rest of the fields.
@@ -499,8 +508,7 @@ static ssize_t mod_encode(UNUSED void const *instance, request_t *request, uint8
 	uint32_t		error_cause = 0;
 	ssize_t			data_len;
 	fr_client_t const	*client;
-	fr_radius_ctx_t		common_ctx = {};
-	fr_radius_encode_ctx_t  encode_ctx;
+	proto_radius_packet_ctx_t *pctx;
 
 	client = address->radclient;
 	fr_assert(client);
@@ -646,26 +654,17 @@ static ssize_t mod_encode(UNUSED void const *instance, request_t *request, uint8
 		request->reply->socket.inet.src_ipaddr = client->src_ipaddr;
 	}
 
-	common_ctx = (fr_radius_ctx_t) {
-		.secret = client->secret,
-		.secret_length = talloc_strlen(client->secret),
-#ifdef NAS_VIOLATES_RFC
-		.allow_vulnerable_clients = client->allow_vulnerable_clients,
-#endif
-	};
-	encode_ctx = (fr_radius_encode_ctx_t) {
-		.common = &common_ctx,
-		.request_authenticator = request->packet->data + 4,
-		.rand_ctx = (fr_fast_rand_t) {
-			.a = fr_rand(),
-			.b = fr_rand(),
-		},
-		.request_code = request->packet->data[0],
-		.code = request->reply->code,
-		.id = request->reply->id,
-	};
+	/*
+	 *	mod_decode() stored the packet context, which describes the request.
+	 */
+	pctx = request_data_reference(request, &proto_radius, 0);
+	if (!pctx) {
+		REDEBUG("Cannot encode RADIUS reply - the request has no packet context");
+		return -1;
+	}
 
-	data_len = fr_radius_encode(&FR_DBUFF_TMP(buffer, buffer_len), &request->reply_pairs, &encode_ctx);
+	data_len = fr_radius_encode(&FR_DBUFF_TMP(buffer, buffer_len), &request->reply_pairs, &pctx->packet,
+				    request->reply->code);
 	if (data_len < 0) {
 		RPEDEBUG("Failed encoding RADIUS reply");
 		return -1;

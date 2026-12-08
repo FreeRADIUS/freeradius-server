@@ -2264,6 +2264,8 @@ static int decode_test_ctx(void **out, TALLOC_CTX *ctx, UNUSED fr_dict_t const *
 
 	test_ctx = talloc_zero(ctx, fr_radius_decode_ctx_t);
 	test_ctx->common = common = talloc_zero(test_ctx, fr_radius_ctx_t);
+	test_ctx->packet = talloc_zero(test_ctx, fr_radius_packet_ctx_t);
+	test_ctx->packet->common = common;
 
 	common->secret = talloc_strdup(common, "testing123");
 	common->secret_length = talloc_strlen(common->secret);
@@ -2345,7 +2347,16 @@ static ssize_t fr_radius_decode_proto(TALLOC_CTX *ctx, fr_pair_list_t *out,
 
 	test_ctx->end = data + packet_len;
 
-	return fr_radius_decode(ctx, out, UNCONST(uint8_t *, data), packet_len, test_ctx);
+	/*
+	 *	A reply needs a request.  The test pretends that the request has the code which the reply
+	 *	answers, and the Request Authenticator from decode_test_ctx().
+	 */
+	if ((data[0] < FR_RADIUS_CODE_MAX) && allowed_packets[data[0]] &&
+	    (allowed_packets[data[0]] != FR_RADIUS_ALLOWED_REQUEST)) {
+		test_ctx->packet->code = allowed_packets[data[0]];
+	}
+
+	return fr_radius_decode_scratch(ctx, out, UNCONST(uint8_t *, data), packet_len, test_ctx);
 }
 
 static ssize_t decode_pair(TALLOC_CTX *ctx, fr_pair_list_t *out, NDEBUG_UNUSED fr_dict_attr_t const *parent,

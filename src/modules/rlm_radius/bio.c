@@ -167,7 +167,7 @@ struct bio_request_s {
 	bool			proxied;		//!< is this request being proxied
 
 
-	uint8_t			code;			//!< Packet code.
+	fr_radius_packet_code_t	code;			//!< Packet code.
 	uint8_t			id;			//!< Last ID assigned to this packet.
 	uint32_t		token;			//!< Last Token assigned to this packet.  Only for RADIUS/1.1.
 	uint8_t			*packet;		//!< Packet we write to the network.
@@ -1850,7 +1850,7 @@ static fr_radius_decode_fail_t decode(TALLOC_CTX *ctx, fr_pair_list_t *reply, ui
 {
 	rlm_radius_t const	*inst = talloc_get_type_abort_const(h->ctx.inst, rlm_radius_t);
 	uint8_t			code;
-	fr_radius_decode_ctx_t	decode_ctx;
+	fr_radius_packet_ctx_t	packet_ctx;
 
 	*response_code = 0;	/* Initialise to keep the rest of the code happy */
 
@@ -1863,20 +1863,20 @@ static fr_radius_decode_fail_t decode(TALLOC_CTX *ctx, fr_pair_list_t *reply, ui
 	h->ctx.radius_ctx.verify = true;
 	h->ctx.radius_ctx.require_message_authenticator = REQUIRE_MA(h);
 
-	decode_ctx = (fr_radius_decode_ctx_t) {
+	/*
+	 *	The packet context describes the request which we sent.
+	 */
+	packet_ctx = (fr_radius_packet_ctx_t) {
 		.common = &h->ctx.radius_ctx,
-		.request_code = u->code,
-		.request_authenticator = request_authenticator,
-		.tmp_ctx = talloc(ctx, uint8_t),
-		.end = data + data_len,
+		.code = u->code,
+		.token = u->token,
 	};
+	memcpy(packet_ctx.vector, request_authenticator, sizeof(packet_ctx.vector));
 
-	if (fr_radius_decode(ctx, reply, data, data_len, &decode_ctx) < 0) {
-		talloc_free(decode_ctx.tmp_ctx);
+	if (fr_radius_decode(ctx, reply, data, data_len, &packet_ctx) < 0) {
 		RPEDEBUG("Failed reading packet");
-		return decode_ctx.reason;
+		return packet_ctx.reason;
 	}
-	talloc_free(decode_ctx.tmp_ctx);
 
 	code = data[0];
 
@@ -1925,7 +1925,7 @@ static fr_radius_decode_fail_t decode(TALLOC_CTX *ctx, fr_pair_list_t *reply, ui
 static int encode(bio_handle_t *h, request_t *request, bio_request_t *u, uint8_t id)
 {
 	ssize_t			packet_len;
-	fr_radius_encode_ctx_t	encode_ctx;
+	fr_radius_packet_ctx_t	packet_ctx;
 	rlm_radius_t const	*inst = h->ctx.inst;
 
 	fr_assert(inst->allowed[u->code]);
@@ -1940,13 +1940,8 @@ static int encode(bio_handle_t *h, request_t *request, bio_request_t *u, uint8_t
 	 */
 	fr_assert(u->packet_len >= (size_t) RADIUS_HEADER_LENGTH);
 
-	encode_ctx = (fr_radius_encode_ctx_t) {
+	packet_ctx = (fr_radius_packet_ctx_t) {
 		.common = &h->ctx.radius_ctx,
-		.rand_ctx = (fr_fast_rand_t) {
-			.a = fr_rand(),
-			.b = fr_rand(),
-		},
-		.code = u->code,
 		.id = id,
 		.token = u->token,
 		.add_proxy_state = u->proxied,
@@ -1968,14 +1963,14 @@ static int encode(bio_handle_t *h, request_t *request, bio_request_t *u, uint8_t
 		vp = fr_pair_find_by_da(&request->request_pairs, NULL, attr_event_timestamp);
 		if (vp) vp->vp_date = fr_time_to_unix_time(u->retry.updated);
 
-		encode_ctx.add_proxy_state = false;
+		packet_ctx.add_proxy_state = false;
 	}
 
 	/*
 	 *	Encode it, leaving room for Proxy-State if necessary.
 	 */
 	packet_len = fr_radius_encode(&FR_DBUFF_TMP(u->packet, u->packet_len),
-				      &request->request_pairs, &encode_ctx);
+				      &request->request_pairs, &packet_ctx, u->code);
 	if (packet_len < 0) {
 		RPERROR("Failed encoding packet");
 		u->packet = NULL;
@@ -1992,7 +1987,7 @@ static int encode(bio_handle_t *h, request_t *request, bio_request_t *u, uint8_t
 	 *	request->request_pairs, because multiple modules may be sending the packets at the same time.
 	 *	The encoder writes Proxy-State in network byte order.
 	 */
-	if (encode_ctx.add_proxy_state) RDEBUG2("Proxy-State = 0x%016" PRIx64, encode_ctx.common->proxy_state);
+	if (packet_ctx.add_proxy_state) RDEBUG2("Proxy-State = 0x%016" PRIx64, packet_ctx.common->proxy_state);
 
 	/*
 	 *	Update our version of the packet length.
@@ -3738,7 +3733,7 @@ static xlat_action_t xlat_radius_replicate(UNUSED TALLOC_CTX *ctx, UNUSED fr_dcu
 	ssize_t			packet_len;
 	uint8_t			buffer[4096];
 	fr_radius_ctx_t		radius_ctx;
-	fr_radius_encode_ctx_t	encode_ctx;
+	fr_radius_packet_ctx_t	packet_ctx;
 	fr_bio_fd_packet_ctx_t	addr;
 
 	XLAT_ARGS(args, &ipaddr, &port, &secret);
@@ -3775,13 +3770,8 @@ static xlat_action_t xlat_radius_replicate(UNUSED TALLOC_CTX *ctx, UNUSED fr_dcu
 		.proxy_state = 0,
 	};
 
-	encode_ctx = (fr_radius_encode_ctx_t) {
+	packet_ctx = (fr_radius_packet_ctx_t) {
 		.common = &radius_ctx,
-		.rand_ctx = (fr_fast_rand_t) {
-			.a = fr_rand(),
-			.b = fr_rand(),
-		},
-		.code = request->packet->code,
 		.id = thread->bio.id++ & 0xff,
 		.add_proxy_state = false,
 	};
@@ -3790,7 +3780,7 @@ static xlat_action_t xlat_radius_replicate(UNUSED TALLOC_CTX *ctx, UNUSED fr_dcu
 	 *	Encode the entire packet.
 	 */
 	packet_len = fr_radius_encode(&FR_DBUFF_TMP(buffer, sizeof(buffer)),
-				      &request->request_pairs, &encode_ctx);
+				      &request->request_pairs, &packet_ctx, request->packet->code);
 	if (packet_len < 0) {
 		RPERROR("Failed encoding replicated packet");
 		return XLAT_ACTION_FAIL;

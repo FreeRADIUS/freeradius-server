@@ -1061,19 +1061,66 @@ void *fr_radius_next_encodable(fr_dcursor_t *cursor, void *current, void *uctx)
 }
 
 
-ssize_t fr_radius_encode(fr_dbuff_t *dbuff, fr_pair_list_t *vps, fr_radius_encode_ctx_t *packet_ctx)
+/** Encode a packet, with a scratch structure which the caller fills in
+ *
+ *  The caller sets `common`, `packet`, `code`, and `rand_ctx` in the encode context.  The caller may set
+ *  `request_authenticator` to override the Request Authenticator of the packet context, which only the
+ *  test points do.
+ *
+ *  When encoding a request, the encoder sets `code` of the packet context, and copies the Authenticator
+ *  of the encoded packet into `vector` of the packet context.  When encoding a reply, the encoder reads
+ *  the packet context, and does not change the packet context.
+ */
+ssize_t fr_radius_encode_scratch(fr_dbuff_t *dbuff, fr_pair_list_t *vps, fr_radius_encode_ctx_t *encode_ctx)
 {
 	ssize_t			slen;
 	fr_pair_t const		*vp;
 	fr_dcursor_t		cursor;
 	fr_dbuff_t		work_dbuff, length_dbuff;
+	fr_radius_packet_ctx_t	*packet_ctx = encode_ctx->packet;
+	fr_radius_ctx_t const	*common = encode_ctx->common;
+	uint8_t			code = encode_ctx->code;
+	bool			is_request;
 
 	/*
 	 *	fr_radius_sign() needs the shared secret.  RADIUS/1.1 packets are not signed.
 	 */
-	if (!packet_ctx->common->radius_1_1 && !packet_ctx->common->secret) {
+	if (!common->radius_1_1 && !common->secret) {
 		fr_strerror_const("Cannot sign a packet without a shared secret");
 		return -1;
+	}
+
+	if (!code || (code >= FR_RADIUS_CODE_MAX) || !allowed_packets[code]) {
+		fr_strerror_printf("Cannot encode unknown packet code %d", code);
+		return -1;
+	}
+
+	is_request = (allowed_packets[code] == FR_RADIUS_ALLOWED_REQUEST);
+	if (is_request) {
+		packet_ctx->code = code;
+
+	} else {
+		if (!packet_ctx->code) {
+			fr_strerror_const("Cannot encode response without request");
+			return -1;
+		}
+
+		/*
+		 *	Protocol error can reply to any packet.
+		 *
+		 *	Status-Server can get any reply.
+		 *
+		 *	Otherwise the reply code must be associated with the request code.
+		 */
+		if ((allowed_packets[code] != packet_ctx->code) &&
+		    (code != FR_RADIUS_CODE_PROTOCOL_ERROR) &&
+		    (packet_ctx->code != FR_RADIUS_CODE_STATUS_SERVER)) {
+			fr_strerror_printf("Cannot encode %s in reply to %s",
+					   fr_radius_packet_name[code], fr_radius_packet_name[packet_ctx->code]);
+			return -1;
+		}
+
+		if (!encode_ctx->request_authenticator) encode_ctx->request_authenticator = packet_ctx->vector;
 	}
 
 	/*
@@ -1084,23 +1131,36 @@ ssize_t fr_radius_encode(fr_dbuff_t *dbuff, fr_pair_list_t *vps, fr_radius_encod
 	/*
 	 *	RADIUS/1.1 uses a hard-code ID of 0x00
 	 */
-	FR_DBUFF_IN_BYTES_RETURN(&work_dbuff, packet_ctx->code, packet_ctx->common->radius_1_1 ? 0x00 : packet_ctx->id);
+	FR_DBUFF_IN_BYTES_RETURN(&work_dbuff, code, common->radius_1_1 ? 0x00 : packet_ctx->id);
 	length_dbuff = FR_DBUFF(&work_dbuff);
 	FR_DBUFF_IN_RETURN(&work_dbuff, (uint16_t) RADIUS_HEADER_LENGTH);
 
-	switch (packet_ctx->code) {
-	case FR_RADIUS_CODE_ACCESS_REQUEST:
-	case FR_RADIUS_CODE_STATUS_SERVER:
-		packet_ctx->request_authenticator = fr_dbuff_current(&work_dbuff);
+	/*
+	 *	A RADIUS/1.1 request has the token, and then zeros.  A RADIUS/1.1 reply copies the header from
+	 *	the request, which _should_ include the token.
+	 */
+	if (common->radius_1_1) {
+		if (is_request) {
+			encode_ctx->request_authenticator = fr_dbuff_current(&work_dbuff);
 
-		/*
-		 *	Add in the token, and clear out the rest of the buffer.
-		 */
-		if (packet_ctx->common->radius_1_1) {
 			FR_DBUFF_IN_RETURN(&work_dbuff, packet_ctx->token);
 			FR_DBUFF_MEMSET_RETURN(&work_dbuff, 0, RADIUS_AUTH_VECTOR_LENGTH - sizeof(packet_ctx->token));
-			break;
+			goto header_done;
 		}
+
+#ifndef NDEBUG
+		if (fr_nbo_to_uint32(encode_ctx->request_authenticator) != packet_ctx->token) {
+			fr_assert("RADIUS/1.1 response is not copying the Request Token" == NULL);
+		}
+#endif
+		FR_DBUFF_IN_MEMCPY_RETURN(&work_dbuff, encode_ctx->request_authenticator, RADIUS_AUTH_VECTOR_LENGTH);
+		goto header_done;
+	}
+
+	switch (code) {
+	case FR_RADIUS_CODE_ACCESS_REQUEST:
+	case FR_RADIUS_CODE_STATUS_SERVER:
+		encode_ctx->request_authenticator = fr_dbuff_current(&work_dbuff);
 
 		/*
 		 *	Allow over-rides of the authentication vector for testing.
@@ -1117,36 +1177,6 @@ ssize_t fr_radius_encode(fr_dbuff_t *dbuff, fr_pair_list_t *vps, fr_radius_encod
 		}
 		break;
 
-	case FR_RADIUS_CODE_ACCESS_ACCEPT:
-	case FR_RADIUS_CODE_ACCESS_REJECT:
-	case FR_RADIUS_CODE_ACCESS_CHALLENGE:
-	case FR_RADIUS_CODE_ACCOUNTING_RESPONSE:
-	case FR_RADIUS_CODE_DISCONNECT_ACK:
-	case FR_RADIUS_CODE_DISCONNECT_NAK:
-	case FR_RADIUS_CODE_COA_ACK:
-	case FR_RADIUS_CODE_COA_NAK:
-	case FR_RADIUS_CODE_PROTOCOL_ERROR:
-		if (!packet_ctx->request_authenticator) {
-			fr_strerror_const("Cannot encode response without request");
-			return -1;
-		}
-
-	copy_request_authenticator:
-		/*
-		 *	For RADIUS/1.1, we just copy over the entire header from the request, which _should_
-		 *	include the token.
-		 */
-#ifndef NDEBUG
-		if (packet_ctx->common->radius_1_1) {
-			if (fr_nbo_to_uint32(packet_ctx->request_authenticator) != packet_ctx->token) {
-				fr_assert("RADIUS/1.1 response is not copying the Request Token" == NULL);
-			}
-		}
-#endif
-
-		FR_DBUFF_IN_MEMCPY_RETURN(&work_dbuff, packet_ctx->request_authenticator, RADIUS_AUTH_VECTOR_LENGTH);
-		break;
-
 	case FR_RADIUS_CODE_ACCOUNTING_REQUEST:
 	case FR_RADIUS_CODE_DISCONNECT_REQUEST:
 		/*
@@ -1159,28 +1189,27 @@ ssize_t fr_radius_encode(fr_dbuff_t *dbuff, fr_pair_list_t *vps, fr_radius_encod
 		 *	to say "don't do that!"
 		 */
 	case FR_RADIUS_CODE_COA_REQUEST:
-		if (packet_ctx->common->radius_1_1) goto copy_request_authenticator;
-
-		packet_ctx->request_authenticator = fr_dbuff_current(&work_dbuff);
+		encode_ctx->request_authenticator = fr_dbuff_current(&work_dbuff);
 
 		FR_DBUFF_MEMSET_RETURN(&work_dbuff, 0, RADIUS_AUTH_VECTOR_LENGTH);
 		break;
 
-	default:
-		fr_strerror_printf("Cannot encode unknown packet code %d", packet_ctx->code);
-		return -1;
+	default:		/* replies */
+		FR_DBUFF_IN_MEMCPY_RETURN(&work_dbuff, encode_ctx->request_authenticator, RADIUS_AUTH_VECTOR_LENGTH);
+		break;
 	}
 
+header_done:
 	/*
 	 *	RADIUS/1.1 can only be done over a secure transport.
 	 */
-	fr_assert(!packet_ctx->common->radius_1_1 || packet_ctx->common->secure_transport);
+	fr_assert(!common->radius_1_1 || common->secure_transport);
 
 	/*
 	 *	Always add Message-Authenticator after the packet
 	 *	header for insecure transport protocols.  RADIUS/1.1 packets are never signed.
 	 */
-	if (!packet_ctx->common->secure_transport) switch (packet_ctx->code) {
+	if (!common->secure_transport) switch (code) {
 	case FR_RADIUS_CODE_ACCESS_ACCEPT:
 	case FR_RADIUS_CODE_ACCESS_REJECT:
 	case FR_RADIUS_CODE_ACCESS_CHALLENGE:
@@ -1190,7 +1219,7 @@ ssize_t fr_radius_encode(fr_dbuff_t *dbuff, fr_pair_list_t *vps, fr_radius_encod
 		 *
 		 *	But only if there's no EAP-Message in the packet.
 		 */
-		if (packet_ctx->common->allow_vulnerable_clients && !fr_pair_find_by_da(vps, NULL, attr_eap_message)) {
+		if (common->allow_vulnerable_clients && !fr_pair_find_by_da(vps, NULL, attr_eap_message)) {
 			break;
 		}
 		FALL_THROUGH;
@@ -1202,7 +1231,7 @@ ssize_t fr_radius_encode(fr_dbuff_t *dbuff, fr_pair_list_t *vps, fr_radius_encod
 		FR_DBUFF_IN_BYTES_RETURN(&work_dbuff, FR_MESSAGE_AUTHENTICATOR, 0x12,
 					 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 					 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00);
-		packet_ctx->seen_message_authenticator = true;
+		encode_ctx->seen_message_authenticator = true;
 		break;
 
 	default:
@@ -1213,9 +1242,9 @@ ssize_t fr_radius_encode(fr_dbuff_t *dbuff, fr_pair_list_t *vps, fr_radius_encod
 	 *	If we're sending Protocol-Error, add in Original-Packet-Code manually.  If the user adds it
 	 *	later themselves, well, too bad.
 	 */
-	if (!packet_ctx->common->radius_1_1 && (packet_ctx->code == FR_RADIUS_CODE_PROTOCOL_ERROR)) {
+	if (!common->radius_1_1 && (code == FR_RADIUS_CODE_PROTOCOL_ERROR)) {
 		FR_DBUFF_IN_BYTES_RETURN(&work_dbuff, FR_EXTENDED_ATTRIBUTE_1, 0x07, 0x04 /* Original-Packet-Code */,
-					 0x00, 0x00, 0x00, packet_ctx->request_code);
+					 0x00, 0x00, 0x00, packet_ctx->code);
 	}
 
 	/*
@@ -1228,7 +1257,7 @@ ssize_t fr_radius_encode(fr_dbuff_t *dbuff, fr_pair_list_t *vps, fr_radius_encod
 		/*
 		 *	Encode an individual VP
 		 */
-		slen = fr_radius_encode_pair(&work_dbuff, &cursor, packet_ctx);
+		slen = fr_radius_encode_pair(&work_dbuff, &cursor, encode_ctx);
 		if (slen < 0) return slen;
 	} /* done looping over all attributes */
 
@@ -1236,8 +1265,8 @@ ssize_t fr_radius_encode(fr_dbuff_t *dbuff, fr_pair_list_t *vps, fr_radius_encod
 	 *	Add Proxy-State to the end of the packet if the caller requested it.
 	 */
 	if (packet_ctx->add_proxy_state) {
-		FR_DBUFF_IN_BYTES_RETURN(&work_dbuff, FR_PROXY_STATE, (uint8_t) (2 + sizeof(packet_ctx->common->proxy_state)));
-		FR_DBUFF_IN_RETURN(&work_dbuff, packet_ctx->common->proxy_state);
+		FR_DBUFF_IN_BYTES_RETURN(&work_dbuff, FR_PROXY_STATE, (uint8_t) (2 + sizeof(common->proxy_state)));
+		FR_DBUFF_IN_RETURN(&work_dbuff, common->proxy_state);
 	}
 
 	/*
@@ -1250,10 +1279,17 @@ ssize_t fr_radius_encode(fr_dbuff_t *dbuff, fr_pair_list_t *vps, fr_radius_encod
 	 *	RADIUS/1.1 packets are not signed.  fr_radius_sign() uses `request_authenticator` only for a
 	 *	reply.
 	 */
-	if (!packet_ctx->common->radius_1_1 &&
-	    (fr_radius_sign(fr_dbuff_start(&work_dbuff), packet_ctx->request_authenticator,
-			    (uint8_t const *) packet_ctx->common->secret, packet_ctx->common->secret_length) < 0)) {
+	if (!common->radius_1_1 &&
+	    (fr_radius_sign(fr_dbuff_start(&work_dbuff), encode_ctx->request_authenticator,
+			    (uint8_t const *) common->secret, common->secret_length) < 0)) {
 		return -1;
+	}
+
+	/*
+	 *	The decoder of the reply verifies the reply with the Authenticator of the signed request.
+	 */
+	if (is_request) {
+		memcpy(packet_ctx->vector, fr_dbuff_start(&work_dbuff) + 4, RADIUS_AUTH_VECTOR_LENGTH);
 	}
 
 	FR_PROTO_HEX_DUMP(fr_dbuff_start(&work_dbuff), fr_dbuff_used(&work_dbuff), "%s encoded packet", __FUNCTION__);
@@ -1261,18 +1297,91 @@ ssize_t fr_radius_encode(fr_dbuff_t *dbuff, fr_pair_list_t *vps, fr_radius_encod
 	return fr_dbuff_set(dbuff, &work_dbuff);
 }
 
-ssize_t	fr_radius_decode(TALLOC_CTX *ctx, fr_pair_list_t *out,
-			 uint8_t *packet, size_t packet_len,
-			 fr_radius_decode_ctx_t *decode_ctx)
+/** Encode a request or a reply
+ *
+ *  For legacy RADIUS, the encoder signs the packet with fr_radius_sign(), and the shared secret MUST be
+ *  set.  For RADIUS/1.1, the encoder does not sign the packet.
+ *
+ *  When `code` is a request code, the caller sets `id`, `token`, and `add_proxy_state` in the packet
+ *  context.  The encoder sets `code` and `vector` in the packet context from the encoded request.
+ *
+ *  When `code` is a reply code, the packet context MUST describe the request, e.g. from fr_radius_decode().
+ *  The encoder checks that `code` can answer the request, and signs the reply with `vector` as the Request
+ *  Authenticator.
+ *
+ * @param[out] dbuff		where the packet goes.
+ * @param[in] vps		the attributes to encode.
+ * @param[in] packet_ctx	the request of the exchange.
+ * @param[in] code		the code of the packet to encode.
+ * @return
+ *	- <0 on error.
+ *	- the length of the packet.
+ */
+ssize_t fr_radius_encode(fr_dbuff_t *dbuff, fr_pair_list_t *vps, fr_radius_packet_ctx_t *packet_ctx,
+			 fr_radius_packet_code_t code)
+{
+	fr_radius_encode_ctx_t	encode_ctx;
+
+	if (!code || (code >= FR_RADIUS_CODE_MAX)) {
+		fr_strerror_printf("Cannot encode unknown packet code %d", code);
+		return -1;
+	}
+
+	encode_ctx = (fr_radius_encode_ctx_t) {
+		.common = packet_ctx->common,
+		.packet = packet_ctx,
+		.rand_ctx = (fr_fast_rand_t) {
+			.a = fr_rand(),
+			.b = fr_rand(),
+		},
+		.code = code,
+	};
+
+	return fr_radius_encode_scratch(dbuff, vps, &encode_ctx);
+}
+
+/** Decode a packet, with a scratch structure which the caller fills in
+ *
+ *  The caller sets `common`, `packet`, `tmp_ctx`, and `end` in the decode context.  The caller may set
+ *  `request_authenticator` to override the Request Authenticator, which only the test points do.
+ *
+ *  When decoding a request, the decoder fills in the packet context from the header of the request.  When
+ *  decoding a reply, the decoder reads the packet context, and does not change the packet context.
+ */
+ssize_t	fr_radius_decode_scratch(TALLOC_CTX *ctx, fr_pair_list_t *out,
+				 uint8_t *packet, size_t packet_len,
+				 fr_radius_decode_ctx_t *decode_ctx)
 {
 	ssize_t			slen;
 	uint8_t const		*attr, *end;
+	fr_radius_packet_ctx_t	*packet_ctx = decode_ctx->packet;
+	unsigned int		code = packet[0];
+	bool			is_request;
 	static const uint8_t   	zeros[RADIUS_AUTH_VECTOR_LENGTH] = {};
 
-	decode_ctx->reason = FR_RADIUS_FAIL_NONE;
+	packet_ctx->reason = FR_RADIUS_FAIL_NONE;
 
-	if (!decode_ctx->request_authenticator) {
-		switch (packet[0]) {
+	if (!code || (code >= FR_RADIUS_CODE_MAX) || !allowed_packets[code]) {
+		fr_strerror_printf("Unknown packet code %u", code);
+		packet_ctx->reason = FR_RADIUS_FAIL_UNKNOWN_PACKET_CODE;
+		return -1;
+	}
+
+	is_request = (allowed_packets[code] == FR_RADIUS_ALLOWED_REQUEST);
+	if (is_request) {
+		/*
+		 *	fr_radius_verify() writes to the packet, so copy the header first.
+		 */
+		packet_ctx->code = code;
+		packet_ctx->id = packet[1];
+		memcpy(packet_ctx->vector, packet + 4, sizeof(packet_ctx->vector));
+
+		/*
+		 *	Copy the token over for RADIUS/1.1
+		 */
+		packet_ctx->token = decode_ctx->common->radius_1_1 ? fr_nbo_to_uint32(packet + 4) : 0;
+
+		if (!decode_ctx->request_authenticator) switch (code) {
 		case FR_RADIUS_CODE_ACCOUNTING_REQUEST:
 		case FR_RADIUS_CODE_COA_REQUEST:
 		case FR_RADIUS_CODE_DISCONNECT_REQUEST:
@@ -1282,37 +1391,20 @@ ssize_t	fr_radius_decode(TALLOC_CTX *ctx, fr_pair_list_t *out,
 			}
 			FALL_THROUGH;
 
-		case FR_RADIUS_CODE_ACCESS_REQUEST:
-		case FR_RADIUS_CODE_STATUS_SERVER:
-			decode_ctx->request_authenticator = packet + 4;
-			break;
-
 		default:
-			fr_strerror_const("No authentication vector passed for packet decode");
-			decode_ctx->reason = FR_RADIUS_FAIL_NO_MATCHING_REQUEST;
-			return -1;
+			decode_ctx->request_authenticator = packet_ctx->vector;
+			break;
 		}
-	}
 
-	/*
-	 *	Copy the token over for RADIUS/1.1
-	 */
-	if (decode_ctx->common->radius_1_1) decode_ctx->token = fr_nbo_to_uint32(packet + 4);
-
-	if (decode_ctx->request_code) {
-		unsigned int code = packet[0];
-
-		if (code >= FR_RADIUS_CODE_MAX) {
-			decode_ctx->reason = FR_RADIUS_FAIL_UNKNOWN_PACKET_CODE;
-			return -1;
-		}
-		if (decode_ctx->request_code >= FR_RADIUS_CODE_MAX) {
-			decode_ctx->reason = FR_RADIUS_FAIL_UNKNOWN_PACKET_CODE;
+	} else {
+		if (!packet_ctx->code) {
+			fr_strerror_const("No request was passed for reply decode");
+			packet_ctx->reason = FR_RADIUS_FAIL_NO_MATCHING_REQUEST;
 			return -1;
 		}
 
-		if (!allowed_packets[code] || (allowed_packets[code] == FR_RADIUS_ALLOWED_REQUEST)) {
-			decode_ctx->reason = FR_RADIUS_FAIL_UNEXPECTED_RESPONSE_CODE;
+		if (packet_ctx->code >= FR_RADIUS_CODE_MAX) {
+			packet_ctx->reason = FR_RADIUS_FAIL_UNKNOWN_PACKET_CODE;
 			return -1;
 		}
 
@@ -1323,12 +1415,14 @@ ssize_t	fr_radius_decode(TALLOC_CTX *ctx, fr_pair_list_t *out,
 		 *
 		 *	Otherwise the reply code must be associated with the request code we sent.
 		 */
-		if ((allowed_packets[code] != decode_ctx->request_code) &&
+		if ((allowed_packets[code] != packet_ctx->code) &&
 		    (code != FR_RADIUS_CODE_PROTOCOL_ERROR) &&
-		    (decode_ctx->request_code != FR_RADIUS_CODE_STATUS_SERVER)) {
-			decode_ctx->reason = FR_RADIUS_FAIL_UNEXPECTED_RESPONSE_CODE;
+		    (packet_ctx->code != FR_RADIUS_CODE_STATUS_SERVER)) {
+			packet_ctx->reason = FR_RADIUS_FAIL_UNEXPECTED_RESPONSE_CODE;
 			return -1;
 		}
+
+		if (!decode_ctx->request_authenticator) decode_ctx->request_authenticator = packet_ctx->vector;
 	}
 
 	/*
@@ -1338,8 +1432,6 @@ ssize_t	fr_radius_decode(TALLOC_CTX *ctx, fr_pair_list_t *out,
 		bool require_message_authenticator;
 		bool limit_proxy_state;
 
-		if (!decode_ctx->request_authenticator) decode_ctx->request_authenticator = zeros;
-
 		/*
 		 *	The BlastRADIUS mitigations are only applied to Access-* packets and Protocol-Error.
 		 *
@@ -1348,9 +1440,9 @@ ssize_t	fr_radius_decode(TALLOC_CTX *ctx, fr_pair_list_t *out,
 		 *
 		 *	limit_proxy_state applies only to requests.
 		 */
-		if (decode_ctx->request_code) {
+		if (!is_request) {
 			require_message_authenticator = decode_ctx->common->require_message_authenticator &&
-							(decode_ctx->request_code == FR_RADIUS_CODE_ACCESS_REQUEST);
+							(packet_ctx->code == FR_RADIUS_CODE_ACCESS_REQUEST);
 			limit_proxy_state = false;
 		} else {
 			require_message_authenticator = decode_ctx->common->require_message_authenticator &&
@@ -1362,7 +1454,7 @@ ssize_t	fr_radius_decode(TALLOC_CTX *ctx, fr_pair_list_t *out,
 		if (fr_radius_verify(packet, decode_ctx->request_authenticator,
 				     (uint8_t const *) decode_ctx->common->secret, decode_ctx->common->secret_length,
 				     require_message_authenticator, limit_proxy_state) < 0) {
-			decode_ctx->reason = FR_RADIUS_FAIL_VERIFY;
+			packet_ctx->reason = FR_RADIUS_FAIL_VERIFY;
 			return -1;
 		}
 	}
@@ -1385,7 +1477,7 @@ ssize_t	fr_radius_decode(TALLOC_CTX *ctx, fr_pair_list_t *out,
 
 		slen = fr_radius_decode_pair(ctx, out, attr, (end - attr), decode_ctx);
 		if (slen < 0) {
-			decode_ctx->reason = FR_RADIUS_FAIL_ATTRIBUTE_DECODE;
+			packet_ctx->reason = FR_RADIUS_FAIL_ATTRIBUTE_DECODE;
 			return slen;
 		}
 
@@ -1407,7 +1499,59 @@ ssize_t	fr_radius_decode(TALLOC_CTX *ctx, fr_pair_list_t *out,
 	return packet_len;
 }
 
+/** Decode a request or a reply
+ *
+ *  When the packet is a request, the decoder fills in the packet context from the header of the request.
+ *  When the packet is a reply, the packet context MUST describe the request, e.g. from fr_radius_encode().
+ *  The decoder checks that the reply answers the request, and verifies the reply with `vector` as the
+ *  Request Authenticator.
+ *
+ *  After a failed decode, `reason` in the packet context says why the decode failed.
+ *
+ * @param[in] ctx		talloc ctx for the pairs.
+ * @param[out] out		the list which receives the decoded pairs.
+ * @param[in] packet		the packet to decode.  fr_radius_verify() writes to the packet while
+ *				verifying the packet, and puts the original contents back.
+ * @param[in] packet_len	length of the packet.
+ * @param[in] packet_ctx	the request of the exchange.
+ * @return
+ *	- <0 on error.
+ *	- the number of octets decoded.
+ */
+ssize_t	fr_radius_decode(TALLOC_CTX *ctx, fr_pair_list_t *out,
+			 uint8_t *packet, size_t packet_len,
+			 fr_radius_packet_ctx_t *packet_ctx)
+{
+	ssize_t			slen;
+	fr_radius_decode_ctx_t	decode_ctx = {
+		.common = packet_ctx->common,
+		.packet = packet_ctx,
+		.end = packet + packet_len,
+	};
+
+	decode_ctx.tmp_ctx = talloc(ctx, uint8_t);
+	if (!decode_ctx.tmp_ctx) {
+		fr_strerror_const("Out of memory");
+		packet_ctx->reason = FR_RADIUS_FAIL_IO_ERROR;
+		return -1;
+	}
+
+	slen = fr_radius_decode_scratch(ctx, out, packet, packet_len, &decode_ctx);
+
+	talloc_free(decode_ctx.tmp_ctx);
+
+	/*
+	 *	fr_radius_decode_pair() allocates the tag cache in the NULL ctx.
+	 */
+	talloc_free(decode_ctx.tags);
+
+	return slen;
+}
+
 /** Simple wrapper for callers who just need a shared secret
+ *
+ *  When `vector` is NULL, the packet is a request.  Otherwise the packet is a reply, and `vector` is the
+ *  Request Authenticator of the request.
  *
  *  @note - All callers verify the packet via fr_radius_packet_verify() before calling this function.
  */
@@ -1415,22 +1559,27 @@ ssize_t	fr_radius_decode_simple(TALLOC_CTX *ctx, fr_pair_list_t *out,
 				uint8_t *packet, size_t packet_len,
 				uint8_t const *vector, char const *secret)
 {
-	ssize_t rcode;
 	fr_radius_ctx_t		common_ctx = {};
-	fr_radius_decode_ctx_t	packet_ctx = {};
+	fr_radius_packet_ctx_t	packet_ctx = {};
 
 	common_ctx.secret = secret;
 	common_ctx.secret_length = strlen(secret);
 
 	packet_ctx.common = &common_ctx;
-	packet_ctx.tmp_ctx = talloc(ctx, uint8_t);
-	packet_ctx.request_authenticator = vector;
-	packet_ctx.end = packet + packet_len;
 
-	rcode = fr_radius_decode(ctx, out, packet, packet_len, &packet_ctx);
-	talloc_free(packet_ctx.tmp_ctx);
+	/*
+	 *	The callers do not know the code of the request.  Any request code which the reply can answer
+	 *	is good enough, because fr_radius_decode() only uses the code of the request to check the code
+	 *	of the reply, and to decide whether Message-Authenticator is required.  common_ctx does not
+	 *	set `verify`, so the decoder does not check Message-Authenticator.
+	 */
+	if (vector && (packet[0] > 0) && (packet[0] < FR_RADIUS_CODE_MAX) &&
+	    allowed_packets[packet[0]] && (allowed_packets[packet[0]] != FR_RADIUS_ALLOWED_REQUEST)) {
+		packet_ctx.code = allowed_packets[packet[0]];
+		memcpy(packet_ctx.vector, vector, sizeof(packet_ctx.vector));
+	}
 
-	return rcode;
+	return fr_radius_decode(ctx, out, packet, packet_len, &packet_ctx);
 }
 
 int fr_radius_global_init(void)

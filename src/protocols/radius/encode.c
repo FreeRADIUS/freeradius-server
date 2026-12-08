@@ -1774,6 +1774,8 @@ static int encode_test_ctx(void **out, TALLOC_CTX *ctx, UNUSED fr_dict_t const *
 	if (!test_ctx) return -1;
 
 	test_ctx->common = common = talloc_zero(test_ctx, fr_radius_ctx_t);
+	test_ctx->packet = talloc_zero(test_ctx, fr_radius_packet_ctx_t);
+	test_ctx->packet->common = common;
 
 	common->secret = talloc_strdup(common, "testing123");
 	common->secret_length = talloc_strlen(common->secret);
@@ -1820,7 +1822,7 @@ static ssize_t fr_radius_encode_proto(TALLOC_CTX *ctx, fr_pair_list_t *vps, uint
 
 		MEM(packet_ctx->request_authenticator = p = talloc_zero_array(packet_ctx, uint8_t, 16));
 		fr_nbo_from_uint32(p, vp->vp_uint32);
-		packet_ctx->token = vp->vp_uint32;
+		packet_ctx->packet->token = vp->vp_uint32;
 
 	} else {
 		common->radius_1_1 = false;
@@ -1837,16 +1839,21 @@ static ssize_t fr_radius_encode_proto(TALLOC_CTX *ctx, fr_pair_list_t *vps, uint
 		}
 	}
 
+	/*
+	 *	A reply needs a request.  The test pretends that the request has the code which the reply
+	 *	answers, and the Request Authenticator from encode_test_ctx().
+	 */
 	packet_ctx->code = packet_type;
-	packet_ctx->request_code = allowed_packets[packet_type];
-	if (packet_ctx->request_code == FR_RADIUS_ALLOWED_REQUEST) packet_ctx->request_code = 0;
+	if (allowed_packets[packet_type] != FR_RADIUS_ALLOWED_REQUEST) {
+		packet_ctx->packet->code = allowed_packets[packet_type];
+	}
 	packet_ctx->seen_message_authenticator = false;
 
 	/*
-	 *	@todo - pass in packet_ctx to this function, so that we
-	 *	can leverage a consistent random number generator.
+	 *	fr_radius_encode_scratch() uses the random number generator of encode_test_ctx(), so that the
+	 *	output is the same for every run.
 	 */
-	return fr_radius_encode(&FR_DBUFF_TMP(data, data_len), vps, packet_ctx);
+	return fr_radius_encode_scratch(&FR_DBUFF_TMP(data, data_len), vps, packet_ctx);
 }
 
 /*
