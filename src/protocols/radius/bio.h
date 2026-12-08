@@ -31,20 +31,6 @@ RCSIDH(radius_bio_h, "$Id$")
 #include <freeradius-devel/bio/protocol.h>
 #include <freeradius-devel/util/retry.h>
 
-typedef struct {
-	fr_radius_ctx_t	common;				//!< the shared secret, and the other settings which
-							///< the RADIUS encoder and decoder share.
-
-	uint32_t	max_attributes;
-	uint32_t	max_packet_size;
-
-	bool		allowed[FR_RADIUS_CODE_MAX];	//!< allowed outgoing packet types
-
-	bool		require_message_authenticator;
-	bool		limit_proxy_state;
-	bool		datagram;	       		//!< is it a datagram socket?
-} fr_radius_bio_verify_t;
-
 int		fr_radius_bio_validate(void *uctx, size_t *want, uint8_t const *data, size_t data_len) CC_HINT(nonnull);
 
 ssize_t		fr_radius_bio_decode(TALLOC_CTX *ctx, fr_pair_list_t *out, uint8_t *data, size_t data_len,

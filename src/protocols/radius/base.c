@@ -1059,7 +1059,7 @@ ssize_t fr_radius_encode(fr_dbuff_t *dbuff, fr_pair_list_t *vps, fr_radius_encod
 	/*
 	 *	RADIUS/1.1 uses a hard-code ID of 0x00
 	 */
-	FR_DBUFF_IN_BYTES_RETURN(&work_dbuff, packet_ctx->code, packet_ctx->radius_1_1 ? 0x00 : packet_ctx->id);
+	FR_DBUFF_IN_BYTES_RETURN(&work_dbuff, packet_ctx->code, packet_ctx->common->radius_1_1 ? 0x00 : packet_ctx->id);
 	length_dbuff = FR_DBUFF(&work_dbuff);
 	FR_DBUFF_IN_RETURN(&work_dbuff, (uint16_t) RADIUS_HEADER_LENGTH);
 
@@ -1071,7 +1071,7 @@ ssize_t fr_radius_encode(fr_dbuff_t *dbuff, fr_pair_list_t *vps, fr_radius_encod
 		/*
 		 *	Add in the token, and clear out the rest of the buffer.
 		 */
-		if (packet_ctx->radius_1_1) {
+		if (packet_ctx->common->radius_1_1) {
 			FR_DBUFF_IN_RETURN(&work_dbuff, packet_ctx->token);
 			FR_DBUFF_MEMSET_RETURN(&work_dbuff, 0, RADIUS_AUTH_VECTOR_LENGTH - sizeof(packet_ctx->token));
 			break;
@@ -1112,7 +1112,7 @@ ssize_t fr_radius_encode(fr_dbuff_t *dbuff, fr_pair_list_t *vps, fr_radius_encod
 		 *	include the token.
 		 */
 #ifndef NDEBUG
-		if (packet_ctx->radius_1_1) {
+		if (packet_ctx->common->radius_1_1) {
 			if (fr_nbo_to_uint32(packet_ctx->request_authenticator) != packet_ctx->token) {
 				fr_assert("RADIUS/1.1 response is not copying the Request Token" == NULL);
 			}
@@ -1134,7 +1134,7 @@ ssize_t fr_radius_encode(fr_dbuff_t *dbuff, fr_pair_list_t *vps, fr_radius_encod
 		 *	to say "don't do that!"
 		 */
 	case FR_RADIUS_CODE_COA_REQUEST:
-		if (packet_ctx->radius_1_1) goto copy_request_authenticator;
+		if (packet_ctx->common->radius_1_1) goto copy_request_authenticator;
 
 		packet_ctx->request_authenticator = fr_dbuff_current(&work_dbuff);
 
@@ -1149,7 +1149,7 @@ ssize_t fr_radius_encode(fr_dbuff_t *dbuff, fr_pair_list_t *vps, fr_radius_encod
 	/*
 	 *	RADIUS/1.1 can only be done over a secure transport.
 	 */
-	fr_assert(!packet_ctx->radius_1_1 || packet_ctx->common->secure_transport);
+	fr_assert(!packet_ctx->common->radius_1_1 || packet_ctx->common->secure_transport);
 
 	/*
 	 *	Always add Message-Authenticator after the packet
@@ -1165,7 +1165,7 @@ ssize_t fr_radius_encode(fr_dbuff_t *dbuff, fr_pair_list_t *vps, fr_radius_encod
 		 *
 		 *	But only if there's no EAP-Message in the packet.
 		 */
-		if (packet_ctx->allow_vulnerable_clients && !fr_pair_find_by_da(vps, NULL, attr_eap_message)) {
+		if (packet_ctx->common->allow_vulnerable_clients && !fr_pair_find_by_da(vps, NULL, attr_eap_message)) {
 			break;
 		}
 		FALL_THROUGH;
@@ -1188,7 +1188,7 @@ ssize_t fr_radius_encode(fr_dbuff_t *dbuff, fr_pair_list_t *vps, fr_radius_encod
 	 *	If we're sending Protocol-Error, add in Original-Packet-Code manually.  If the user adds it
 	 *	later themselves, well, too bad.
 	 */
-	if (!packet_ctx->radius_1_1 && (packet_ctx->code == FR_RADIUS_CODE_PROTOCOL_ERROR)) {
+	if (!packet_ctx->common->radius_1_1 && (packet_ctx->code == FR_RADIUS_CODE_PROTOCOL_ERROR)) {
 		FR_DBUFF_IN_BYTES_RETURN(&work_dbuff, FR_EXTENDED_ATTRIBUTE_1, 0x07, 0x04 /* Original-Packet-Code */,
 					 0x00, 0x00, 0x00, packet_ctx->request_code);
 	}
@@ -1241,7 +1241,7 @@ ssize_t	fr_radius_decode(TALLOC_CTX *ctx, fr_pair_list_t *out,
 		case FR_RADIUS_CODE_ACCOUNTING_REQUEST:
 		case FR_RADIUS_CODE_COA_REQUEST:
 		case FR_RADIUS_CODE_DISCONNECT_REQUEST:
-			if (!decode_ctx->radius_1_1) {
+			if (!decode_ctx->common->radius_1_1) {
 				decode_ctx->request_authenticator = zeros;
 				break;
 			}
@@ -1262,7 +1262,7 @@ ssize_t	fr_radius_decode(TALLOC_CTX *ctx, fr_pair_list_t *out,
 	/*
 	 *	Copy the token over for RADIUS/1.1
 	 */
-	if (decode_ctx->radius_1_1) decode_ctx->token = fr_nbo_to_uint32(packet + 4);
+	if (decode_ctx->common->radius_1_1) decode_ctx->token = fr_nbo_to_uint32(packet + 4);
 
 	if (decode_ctx->request_code) {
 		unsigned int code = packet[0];
@@ -1299,12 +1299,12 @@ ssize_t	fr_radius_decode(TALLOC_CTX *ctx, fr_pair_list_t *out,
 	/*
 	 *	We can skip verification for dynamic client checks, and for RADIUS/1.1 where packets are unsigned.
 	 */
-	if (decode_ctx->verify && !decode_ctx->radius_1_1) {
+	if (decode_ctx->common->verify && !decode_ctx->common->radius_1_1) {
 		if (!decode_ctx->request_authenticator) decode_ctx->request_authenticator = zeros;
 
 		if (fr_radius_verify(packet, decode_ctx->request_authenticator,
 				     (uint8_t const *) decode_ctx->common->secret, decode_ctx->common->secret_length,
-				     decode_ctx->require_message_authenticator, decode_ctx->limit_proxy_state) < 0) {
+				     decode_ctx->common->require_message_authenticator, decode_ctx->common->limit_proxy_state) < 0) {
 			decode_ctx->reason = FR_RADIUS_FAIL_VERIFY;
 			return -1;
 		}
@@ -1321,7 +1321,7 @@ ssize_t	fr_radius_decode(TALLOC_CTX *ctx, fr_pair_list_t *out,
 		/*
 		 *	Silently omit Message-Authenticator for RADIUS/1.1
 		 */
-		if (unlikely(decode_ctx->radius_1_1 && (attr[0] == FR_MESSAGE_AUTHENTICATOR))) {
+		if (unlikely(decode_ctx->common->radius_1_1 && (attr[0] == FR_MESSAGE_AUTHENTICATOR))) {
 			attr += attr[1];
 			continue;
 		}

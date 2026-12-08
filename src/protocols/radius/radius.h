@@ -128,6 +128,18 @@ typedef struct {
 	size_t			secret_length;
 
 	bool			secure_transport;	//!< for TLS
+	bool			radius_1_1;		//!< RADIUS/1.1 header, with a Token and no authenticator.
+	bool			verify;			//!< can skip verify for dynamic clients
+	bool			require_message_authenticator;
+	bool			limit_proxy_state;	//!< Don't allow Proxy-State in requests
+	bool 			tunnel_password_zeros;  //!< check for trailing zeros on decode
+#ifdef NAS_VIOLATES_RFC
+	bool			allow_vulnerable_clients; //!< for vendors who violate the RFCs.
+#endif
+
+	uint32_t		max_attributes;		//!< 0 means no limit
+	uint32_t		max_packet_size;	//!< 0 means no limit
+	bool			allowed[FR_RADIUS_CODE_MAX];	//!< allowed packet types
 
 	uint64_t		proxy_state;
 } fr_radius_ctx_t;
@@ -147,14 +159,10 @@ typedef struct {
 	uint8_t			id;
 
 	uint32_t		token;			//!< Token to write into a RADIUS/1.1 header.
-	bool			radius_1_1;		//!< RADIUS/1.1 header, with a Token and no authenticator.
 
 	bool			add_proxy_state;       	//!< do we add a Proxy-State?
 	bool			seen_message_authenticator;
 	bool			foreign;		//!< are we in a foreign protocol?
-#ifdef NAS_VIOLATES_RFC
-	bool			allow_vulnerable_clients; //!< for vendors who violate the RFCs.
-#endif
 
 } fr_radius_encode_ctx_t;
 
@@ -175,12 +183,6 @@ typedef struct {
 	uint8_t			vector[RADIUS_AUTH_VECTOR_LENGTH]; //!< Authenticator from the header of the packet.
 
 	uint32_t		token;			//!< Token read from a RADIUS/1.1 header.
-	bool			radius_1_1;		//!< RADIUS/1.1 header, with a Token and no authenticator.
-
-	bool 			tunnel_password_zeros;  //!< check for trailing zeros on decode
-	bool			verify;			//!< can skip verify for dynamic clients
-	bool			require_message_authenticator;
-	bool			limit_proxy_state;	//!< Don't allow Proxy-State in requests
 
 	fr_radius_tag_ctx_t    	**tags;			//!< for decoding tagged attributes
 	fr_pair_list_t		*tag_root;		//!< Where to insert tag attributes.

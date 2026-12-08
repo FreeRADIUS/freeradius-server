@@ -286,6 +286,7 @@ static int mod_decode(void const *instance, request_t *request, uint8_t *const d
 	common_ctx = (fr_radius_ctx_t) {
 		.secret = client->secret,
 		.secret_length = talloc_strlen(client->secret),
+		.verify = client->active,
 	};
 
 	request->packet->code = data[0];
@@ -295,12 +296,11 @@ static int mod_decode(void const *instance, request_t *request, uint8_t *const d
 		.tmp_ctx = talloc(request, uint8_t),
 		/* decode figures out request_authenticator */
 		.end = data + data_len,
-		.verify = client->active,
 	};
 
 	if (request->packet->code == FR_RADIUS_CODE_ACCESS_REQUEST) {
-		decode_ctx.require_message_authenticator = (require_message_authenticator == FR_RADIUS_REQUIRE_MA_YES);
-		decode_ctx.limit_proxy_state = (limit_proxy_state == FR_RADIUS_LIMIT_PROXY_STATE_YES);
+		common_ctx.require_message_authenticator = (require_message_authenticator == FR_RADIUS_REQUIRE_MA_YES);
+		common_ctx.limit_proxy_state = (limit_proxy_state == FR_RADIUS_LIMIT_PROXY_STATE_YES);
 	}
 
 	/*
@@ -651,6 +651,9 @@ static ssize_t mod_encode(UNUSED void const *instance, request_t *request, uint8
 	common_ctx = (fr_radius_ctx_t) {
 		.secret = client->secret,
 		.secret_length = talloc_strlen(client->secret),
+#ifdef NAS_VIOLATES_RFC
+		.allow_vulnerable_clients = client->allow_vulnerable_clients,
+#endif
 	};
 	encode_ctx = (fr_radius_encode_ctx_t) {
 		.common = &common_ctx,
@@ -662,9 +665,6 @@ static ssize_t mod_encode(UNUSED void const *instance, request_t *request, uint8
 		.request_code = request->packet->data[0],
 		.code = request->reply->code,
 		.id = request->reply->id,
-#ifdef NAS_VIOLATES_RFC
-		.allow_vulnerable_clients = client->allow_vulnerable_clients,
-#endif
 	};
 
 	data_len = fr_radius_encode(&FR_DBUFF_TMP(buffer, buffer_len), &request->reply_pairs, &encode_ctx);

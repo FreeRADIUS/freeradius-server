@@ -36,7 +36,7 @@ RCSIDH(lib_bio_protocol_h, "$Id$")
 
 /** Check whether a packet is well-formed
  *
- *  @param uctx		protocol-specific settings, e.g. #fr_radius_bio_verify_t
+ *  @param uctx		protocol-specific settings, e.g. #fr_radius_ctx_t
  *  @param[out] want	how many octets the packet needs.  Set when returning 0 or 1.
  *  @param data		the data which has been read
  *  @param data_len	how much data has been read.  Always > 0.

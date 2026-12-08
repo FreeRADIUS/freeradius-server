@@ -452,7 +452,7 @@ static ssize_t encode_value(fr_dbuff_t *dbuff,
 		if (packet_ctx->tag) {
 			FR_DBUFF_IN_RETURN(&work_dbuff, (uint8_t)packet_ctx->tag);
 		} else if (TAG_VALID(vp->vp_strvalue[0]) ||
-			   (!packet_ctx->radius_1_1 &&
+			   (!packet_ctx->common->radius_1_1 &&
 			    (fr_radius_flag_encrypted(da) == RADIUS_FLAG_ENCRYPT_TUNNEL_PASSWORD))) {
 			FR_DBUFF_IN_RETURN(&work_dbuff, (uint8_t)0x00);
 		}
@@ -568,7 +568,7 @@ static ssize_t encode_value(fr_dbuff_t *dbuff,
 	 *
 	 *	Attributes with obfuscated values MUST be less than 128 bytes long.
 	 */
-	if (packet_ctx && !packet_ctx->radius_1_1) switch (fr_radius_flag_encrypted(da)) {
+	if (packet_ctx && !packet_ctx->common->radius_1_1) switch (fr_radius_flag_encrypted(da)) {
 	case RADIUS_FLAG_ENCRYPT_USER_PASSWORD:
 		/*
 		 *	Encode the password in place
@@ -1522,7 +1522,7 @@ static ssize_t encode_rfc(fr_dbuff_t *dbuff, fr_da_stack_t *da_stack, unsigned i
 	 *	We skip if we've already seen it, _or_ it's RADIUS/1.1, where it's not used.
 	 */
 	if (vp->da == attr_message_authenticator) {
-		if (!packet_ctx->radius_1_1 && !packet_ctx->seen_message_authenticator) {
+		if (!packet_ctx->common->radius_1_1 && !packet_ctx->seen_message_authenticator) {
 			FR_DBUFF_IN_BYTES_RETURN(&work_dbuff, (uint8_t)vp->da->attr, 18);
 			FR_DBUFF_MEMSET_RETURN(&work_dbuff, 0, RADIUS_MESSAGE_AUTHENTICATOR_LENGTH);
 
@@ -1795,6 +1795,7 @@ static int encode_test_ctx(void **out, TALLOC_CTX *ctx, UNUSED fr_dict_t const *
 static ssize_t fr_radius_encode_proto(TALLOC_CTX *ctx, fr_pair_list_t *vps, uint8_t *data, size_t data_len, void *proto_ctx)
 {
 	fr_radius_encode_ctx_t	*packet_ctx = talloc_get_type_abort(proto_ctx, fr_radius_encode_ctx_t);
+	fr_radius_ctx_t		*common = UNCONST(fr_radius_ctx_t *, packet_ctx->common); /* encode_test_ctx() allocates common */
 	uint32_t packet_type = FR_RADIUS_CODE_ACCESS_REQUEST;
 	fr_pair_t *vp;
 	ssize_t slen;
@@ -1814,17 +1815,17 @@ static ssize_t fr_radius_encode_proto(TALLOC_CTX *ctx, fr_pair_list_t *vps, uint
 	 *	If we find a Packet-Token, then it must be RADIUS/1.1.
 	 */
 	vp = fr_pair_find_by_da(vps, NULL, attr_packet_token);
-	if (vp && !packet_ctx->radius_1_1) {
+	if (vp && !common->radius_1_1) {
 		uint8_t *p;
 
-		packet_ctx->radius_1_1 = true;
+		common->radius_1_1 = true;
 
 		MEM(packet_ctx->request_authenticator = p = talloc_zero_array(packet_ctx, uint8_t, 16));
 		fr_nbo_from_uint32(p, vp->vp_uint32);
 		packet_ctx->token = vp->vp_uint32;
 
 	} else {
-		packet_ctx->radius_1_1 = false;
+		common->radius_1_1 = false;
 	}
 
 	/*
@@ -1853,7 +1854,7 @@ static ssize_t fr_radius_encode_proto(TALLOC_CTX *ctx, fr_pair_list_t *vps, uint
 	/*
 	 *	RADIUS/1.1 packets are not signed.
 	 */
-	if (!packet_ctx->radius_1_1 &&
+	if (!common->radius_1_1 &&
 	    (fr_radius_sign(data, request_authenticator,
 			    (uint8_t const *) packet_ctx->common->secret, talloc_strlen(packet_ctx->common->secret)) < 0)) {
 		return -1;

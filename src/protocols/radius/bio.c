@@ -31,7 +31,7 @@ RCSID("$Id$")
 
 /** Check whether a packet holds a well-formed RADIUS packet
  *
- *  @param uctx		a #fr_radius_bio_verify_t
+ *  @param uctx		a #fr_radius_ctx_t
  *  @param[out] want	how many octets the packet needs.  Always set.
  *    - on return 0, how many octets we want to get before there's a complete packet
  *    - on return 1, how many octets there are in the packet (will be <= data_len_
@@ -48,7 +48,7 @@ RCSID("$Id$")
  */
 int fr_radius_bio_validate(void *uctx, size_t *want, uint8_t const *data, size_t data_len)
 {
-	fr_radius_bio_verify_t const *verify = uctx;
+	fr_radius_ctx_t const *verify = uctx;
 	size_t total_len, packet_len;
 
 	if (data_len < RADIUS_HEADER_LENGTH) {
@@ -83,7 +83,7 @@ int fr_radius_bio_validate(void *uctx, size_t *want, uint8_t const *data, size_t
 	 *	and that is wrong.
 	 */
 	if (!fr_radius_ok(data, &packet_len, verify->max_attributes, verify->require_message_authenticator,
-			  false, NULL)) {
+			  verify->radius_1_1, NULL)) {
 		*want = packet_len;
 		return -1;
 	}
@@ -106,7 +106,7 @@ int fr_radius_bio_validate(void *uctx, size_t *want, uint8_t const *data, size_t
  */
 fr_bio_verify_action_t fr_radius_bio_verify(UNUSED fr_bio_t *bio, void *verify_ctx, UNUSED void *packet_ctx, const void *data, size_t *size)
 {
-	fr_radius_bio_verify_t *uctx = verify_ctx;
+	fr_radius_ctx_t *uctx = verify_ctx;
 	size_t		want;
 
 	switch (fr_radius_bio_validate(uctx, &want, data, *size)) {
@@ -138,9 +138,6 @@ fr_bio_verify_action_t fr_radius_bio_verify(UNUSED fr_bio_t *bio, void *verify_c
 fr_bio_verify_action_t fr_radius_bio_verify_datagram(UNUSED fr_bio_t *bio, void *verify_ctx, UNUSED void *packet_ctx, const void *data, size_t *size)
 {
 	size_t		want;
-	fr_radius_bio_verify_t *uctx = verify_ctx;
-
-	uctx->datagram = true;	/* @todo - hack until the callers are updated */
 
 	if (fr_radius_bio_validate(verify_ctx, &want, data, *size) != 1) return FR_BIO_VERIFY_DISCARD;
 
@@ -252,8 +249,8 @@ ssize_t fr_radius_bio_decode(TALLOC_CTX *ctx, fr_pair_list_t *out, uint8_t *data
 	{
 		size_t check_len = data_len;
 
-		fr_assert(fr_radius_ok(data, &check_len, UINT32_MAX, decode_ctx->require_message_authenticator,
-				       decode_ctx->radius_1_1, NULL));
+		fr_assert(fr_radius_ok(data, &check_len, UINT32_MAX, decode_ctx->common->require_message_authenticator,
+				       decode_ctx->common->radius_1_1, NULL));
 	}
 #endif
 
@@ -334,7 +331,7 @@ ssize_t fr_radius_bio_encode(fr_pair_list_t *in, uint8_t *data, size_t data_len,
 		return -1;
 	}
 
-	if (!encode_ctx->radius_1_1 && !encode_ctx->common->secret) {
+	if (!encode_ctx->common->radius_1_1 && !encode_ctx->common->secret) {
 		fr_strerror_const("Cannot sign a packet without a shared secret");
 		return -1;
 	}
@@ -349,7 +346,7 @@ ssize_t fr_radius_bio_encode(fr_pair_list_t *in, uint8_t *data, size_t data_len,
 	 *	The encoder does not sign RADIUS/1.1 packets.  fr_radius_sign() uses `request_authenticator`
 	 *	only for a reply.
 	 */
-	if (!encode_ctx->radius_1_1 &&
+	if (!encode_ctx->common->radius_1_1 &&
 	    (fr_radius_sign(data, encode_ctx->request_authenticator, (uint8_t const *) encode_ctx->common->secret,
 			    encode_ctx->common->secret_length) < 0)) return -1;
 

@@ -116,9 +116,9 @@ static fr_bio_cb_funcs_t test_cb = {
 
 /** Make a verify context which allows Access-Request and Access-Accept.
  */
-static fr_radius_bio_verify_t test_ctx(void)
+static fr_radius_ctx_t test_ctx(void)
 {
-	return (fr_radius_bio_verify_t) {
+	return (fr_radius_ctx_t) {
 		.max_attributes = 200,
 		.max_packet_size = MAX_PACKET_SIZE,
 		.allowed = {
@@ -162,7 +162,7 @@ static size_t make_valid(uint8_t *out, uint8_t code)
 
 /** Call the stream verify callback on a buffer holding in_buffer bytes.
  */
-static fr_bio_verify_action_t stream_verify(fr_radius_bio_verify_t *ctx, uint8_t const *buf, size_t in_buffer,
+static fr_bio_verify_action_t stream_verify(fr_radius_ctx_t *ctx, uint8_t const *buf, size_t in_buffer,
 					    size_t *size_out)
 {
 	fr_bio_t	dummy = {};
@@ -177,7 +177,7 @@ static fr_bio_verify_action_t stream_verify(fr_radius_bio_verify_t *ctx, uint8_t
 
 /** Call the datagram verify callback on a buffer holding in_buffer bytes.
  */
-static fr_bio_verify_action_t datagram_verify(fr_radius_bio_verify_t *ctx, uint8_t const *buf, size_t in_buffer,
+static fr_bio_verify_action_t datagram_verify(fr_radius_ctx_t *ctx, uint8_t const *buf, size_t in_buffer,
 					      size_t *size_out)
 {
 	fr_bio_t	dummy = {};
@@ -198,7 +198,7 @@ static fr_bio_verify_action_t datagram_verify(fr_radius_bio_verify_t *ctx, uint8
  */
 static void test_stream_short_buffer(void)
 {
-	fr_radius_bio_verify_t	ctx = test_ctx();
+	fr_radius_ctx_t	ctx = test_ctx();
 	uint8_t			buf[MAX_PACKET_SIZE];
 	size_t			size;
 	size_t			in_buffer;
@@ -221,7 +221,7 @@ static void test_stream_short_buffer(void)
  */
 static void test_stream_one_packet(void)
 {
-	fr_radius_bio_verify_t	ctx = test_ctx();
+	fr_radius_ctx_t	ctx = test_ctx();
 	uint8_t			buf[MAX_PACKET_SIZE];
 	size_t			len, size;
 
@@ -245,7 +245,7 @@ static void test_stream_one_packet(void)
  */
 static void test_stream_partial_packet(void)
 {
-	fr_radius_bio_verify_t	ctx = test_ctx();
+	fr_radius_ctx_t	ctx = test_ctx();
 	uint8_t			buf[MAX_PACKET_SIZE];
 	size_t			len, size;
 
@@ -264,7 +264,7 @@ static void test_stream_partial_packet(void)
  */
 static void test_stream_unknown_code(void)
 {
-	fr_radius_bio_verify_t	ctx = test_ctx();
+	fr_radius_ctx_t	ctx = test_ctx();
 	uint8_t			buf[MAX_PACKET_SIZE];
 	size_t			len, size;
 	uint8_t			code;
@@ -291,7 +291,7 @@ static void test_stream_unknown_code(void)
  */
 static void test_stream_not_allowed(void)
 {
-	fr_radius_bio_verify_t	ctx = test_ctx();
+	fr_radius_ctx_t	ctx = test_ctx();
 	uint8_t			buf[MAX_PACKET_SIZE];
 	size_t			len, size;
 
@@ -306,7 +306,7 @@ static void test_stream_not_allowed(void)
  */
 static void test_stream_too_many_attributes(void)
 {
-	fr_radius_bio_verify_t	ctx = test_ctx();
+	fr_radius_ctx_t	ctx = test_ctx();
 	uint8_t			buf[MAX_PACKET_SIZE];
 	uint8_t const		attrs[] = { 1, 3, 'a', 1, 3, 'b', 1, 3, 'c' };
 	size_t			len, size;
@@ -330,7 +330,7 @@ static void test_stream_too_many_attributes(void)
  */
 static void test_stream_fatal(void)
 {
-	fr_radius_bio_verify_t	ctx = test_ctx();
+	fr_radius_ctx_t	ctx = test_ctx();
 	uint8_t			buf[MAX_PACKET_SIZE];
 	size_t			len, size;
 	uint8_t const		*attrs;
@@ -382,7 +382,7 @@ static void test_stream_fatal(void)
  */
 static void test_stream_too_large(void)
 {
-	fr_radius_bio_verify_t	ctx = test_ctx();
+	fr_radius_ctx_t	ctx = test_ctx();
 	uint8_t			buf[MAX_PACKET_SIZE];
 	uint8_t			attrs[200];
 	size_t			len, size, i;
@@ -420,7 +420,7 @@ static void test_stream_too_large(void)
  */
 static void test_datagram_one_packet(void)
 {
-	fr_radius_bio_verify_t	ctx = test_ctx();
+	fr_radius_ctx_t	ctx = test_ctx();
 	uint8_t			buf[MAX_PACKET_SIZE];
 	size_t			len, size;
 
@@ -440,7 +440,7 @@ static void test_datagram_one_packet(void)
  */
 static void test_datagram_discard(void)
 {
-	fr_radius_bio_verify_t	ctx = test_ctx();
+	fr_radius_ctx_t	ctx = test_ctx();
 	uint8_t			buf[MAX_PACKET_SIZE];
 	uint8_t const		attrs[] = { 1, 3, 'a', 1, 3, 'b', 1, 3, 'c' };
 	size_t			len, size;
@@ -501,7 +501,7 @@ static void test_datagram_discard(void)
 
 /** A memory bio in front of a pipe, which stands in for the network.
  */
-static fr_bio_t *test_mem_alloc(TALLOC_CTX *ctx, fr_bio_t **source_p, fr_radius_bio_verify_t *vctx)
+static fr_bio_t *test_mem_alloc(TALLOC_CTX *ctx, fr_bio_t **source_p, fr_radius_ctx_t *vctx)
 {
 	fr_bio_t *mem, *source;
 
@@ -529,7 +529,7 @@ static ssize_t test_source_write(fr_bio_t *source, uint8_t const *data, size_t s
 static void test_mem_unknown_code_keeps_next_packet(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_radius_bio_verify_t	vctx = test_ctx();
+	fr_radius_ctx_t	vctx = test_ctx();
 	fr_bio_t		*mem, *source;
 	uint8_t			in[MAX_PACKET_SIZE], good[MAX_PACKET_SIZE], out[MAX_PACKET_SIZE];
 	size_t			len;
@@ -561,7 +561,7 @@ done:
 static void test_mem_split_packet(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_radius_bio_verify_t	vctx = test_ctx();
+	fr_radius_ctx_t	vctx = test_ctx();
 	fr_bio_t		*mem, *source;
 	uint8_t			in[MAX_PACKET_SIZE], out[MAX_PACKET_SIZE];
 	size_t			len;
@@ -600,7 +600,7 @@ done:
 static void test_mem_two_packets(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_radius_bio_verify_t	vctx = test_ctx();
+	fr_radius_ctx_t	vctx = test_ctx();
 	fr_bio_t		*mem, *source;
 	uint8_t			in[MAX_PACKET_SIZE], out[MAX_PACKET_SIZE];
 	size_t			len;
@@ -630,7 +630,7 @@ done:
 static void test_mem_fatal(void)
 {
 	TALLOC_CTX		*ctx = talloc_init_const("test");
-	fr_radius_bio_verify_t	vctx = test_ctx();
+	fr_radius_ctx_t	vctx = test_ctx();
 	fr_bio_t		*mem, *source;
 	uint8_t			in[MAX_PACKET_SIZE], out[MAX_PACKET_SIZE];
 	size_t			len;
@@ -657,7 +657,7 @@ done:
  */
 static void test_validate_incomplete(void)
 {
-	fr_radius_bio_verify_t	ctx = test_ctx();
+	fr_radius_ctx_t	ctx = test_ctx();
 	uint8_t			buf[MAX_PACKET_SIZE];
 	size_t			len, want, data_len;
 
@@ -694,7 +694,7 @@ static void test_validate_incomplete(void)
  */
 static void test_validate_too_large(void)
 {
-	fr_radius_bio_verify_t	ctx = test_ctx();
+	fr_radius_ctx_t	ctx = test_ctx();
 	uint8_t			buf[MAX_PACKET_SIZE];
 	uint8_t			attrs[60];
 	size_t			len, want, i;
@@ -736,7 +736,7 @@ static void test_validate_too_large(void)
  */
 static void test_validate_malformed(void)
 {
-	fr_radius_bio_verify_t	ctx = test_ctx();
+	fr_radius_ctx_t	ctx = test_ctx();
 	uint8_t			buf[MAX_PACKET_SIZE];
 	uint8_t const		attrs[] = { 1, 3, 'a', 1, 3, 'b', 1, 3, 'c' };
 	size_t			len, want;
@@ -783,6 +783,35 @@ static void test_validate_malformed(void)
 	TEST_CHECK_LEN(want, len);
 }
 
+/** RADIUS/1.1 does not use Message-Authenticator, so validation does not check Message-Authenticator.
+ */
+static void test_validate_radius_1_1(void)
+{
+	fr_radius_ctx_t	ctx = test_ctx();
+	uint8_t			buf[MAX_PACKET_SIZE];
+	uint8_t const		bad_ma[] = { FR_MESSAGE_AUTHENTICATOR, 3, 'a' };
+	size_t			len, want;
+
+	TEST_CASE("Message-Authenticator is required, and missing");
+	ctx.require_message_authenticator = true;
+	len = make_valid(buf, FR_RADIUS_CODE_ACCESS_REQUEST);
+	TEST_CHECK(fr_radius_bio_validate(&ctx, &want, buf, len) < 0);
+
+	ctx.radius_1_1 = true;
+	TEST_CHECK(fr_radius_bio_validate(&ctx, &want, buf, len) == 1);
+	TEST_CHECK_LEN(want, len);
+
+	TEST_CASE("Message-Authenticator has the wrong length");
+	ctx.require_message_authenticator = false;
+	ctx.radius_1_1 = false;
+	len = make_packet(buf, FR_RADIUS_CODE_ACCESS_REQUEST, bad_ma, sizeof(bad_ma));
+	TEST_CHECK(fr_radius_bio_validate(&ctx, &want, buf, len) < 0);
+
+	ctx.radius_1_1 = true;
+	TEST_CHECK(fr_radius_bio_validate(&ctx, &want, buf, len) == 1);
+	TEST_CHECK_LEN(want, len);
+}
+
 /*
  *	fr_radius_bio_decode() and fr_radius_bio_encode().
  */
@@ -790,6 +819,7 @@ static void test_validate_malformed(void)
 static fr_radius_ctx_t const test_common = {
 	.secret = TEST_SECRET,
 	.secret_length = sizeof(TEST_SECRET) - 1,
+	.verify = true,
 };
 
 /** Make a decode context which verifies packets with the shared secret.
@@ -798,7 +828,6 @@ static fr_radius_decode_ctx_t test_decode_ctx(void)
 {
 	return (fr_radius_decode_ctx_t) {
 		.common = &test_common,
-		.verify = true,
 	};
 }
 
@@ -1036,6 +1065,7 @@ TEST_LIST = {
 	{ "validate_incomplete",		test_validate_incomplete },
 	{ "validate_too_large",			test_validate_too_large },
 	{ "validate_malformed",			test_validate_malformed },
+	{ "validate_radius_1_1",		test_validate_radius_1_1 },
 	{ "decode_request",			test_decode_request },
 	{ "encode_reply",			test_encode_reply },
 	{ "encode_errors",			test_encode_errors },

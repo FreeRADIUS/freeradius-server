@@ -940,6 +940,7 @@ static void bio_tls_connected(fr_bio_t *bio)
 	 */
 	if (tls_conn->tls_session->alpn_id == FR_RADIUS_ALPN_RADIUS_1_1) {
 		h->radius_1_1 = true;
+		h->ctx.radius_ctx.radius_1_1 = true;
 		h->ctx.radius_ctx.secure_transport = true;
 	}
 	MEM(h->tt = radius_track_alloc(h, h->radius_1_1));
@@ -1858,15 +1859,19 @@ static fr_radius_decode_fail_t decode(TALLOC_CTX *ctx, fr_pair_list_t *reply, ui
 
 	RHEXDUMP3(data, data_len, "Read packet");
 
+	/*
+	 *	REQUIRE_MA(h) can change while the connection is open, so update the setting before each
+	 *	decode.  h->ctx.radius_ctx belongs to this connection, which runs in one thread.
+	 */
+	h->ctx.radius_ctx.verify = true;
+	h->ctx.radius_ctx.require_message_authenticator = REQUIRE_MA(h);
+
 	decode_ctx = (fr_radius_decode_ctx_t) {
 		.common = &h->ctx.radius_ctx,
 		.request_code = u->code,
 		.request_authenticator = request_authenticator,
 		.tmp_ctx = talloc(ctx, uint8_t),
 		.end = data + data_len,
-		.verify = true,
-		.require_message_authenticator = REQUIRE_MA(h),
-		.radius_1_1 = h->radius_1_1,
 	};
 
 	if (fr_radius_decode(ctx, reply, data, data_len, &decode_ctx) < 0) {
@@ -1947,7 +1952,6 @@ static int encode(bio_handle_t *h, request_t *request, bio_request_t *u, uint8_t
 		.code = u->code,
 		.id = id,
 		.token = u->token,
-		.radius_1_1 = h->radius_1_1,
 		.add_proxy_state = u->proxied,
 	};
 

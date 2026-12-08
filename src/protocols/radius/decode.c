@@ -172,7 +172,7 @@ static ssize_t fr_radius_decode_tunnel_password(uint8_t passwd[static 256], size
 	/*
 	 *	Check trailing bytes
 	 */
-	if (packet_ctx->tunnel_password_zeros) for (i = embedded_len; i < (encrypted_len - 1); i++) {	/* -1 for length field */
+	if (packet_ctx->common->tunnel_password_zeros) for (i = embedded_len; i < (encrypted_len - 1); i++) {	/* -1 for length field */
 		if (passwd[i] != 0) {
 			fr_strerror_printf("Trailing garbage in Tunnel Password "
 					   "(shared secret is probably incorrect!)");
@@ -1700,7 +1700,7 @@ ssize_t fr_radius_decode_pair_value(TALLOC_CTX *ctx, fr_pair_list_t *out,
 	 *	Obfuscate attributes which are marked that way, unless
 	 *	we're doing RADIUS/1.1.
 	 */
-	encrypt = packet_ctx->radius_1_1 ? RADIUS_FLAG_ENCRYPT_NONE : fr_radius_flag_encrypted(parent);
+	encrypt = packet_ctx->common->radius_1_1 ? RADIUS_FLAG_ENCRYPT_NONE : fr_radius_flag_encrypted(parent);
 
 	/*
 	 *	Decrypt the attribute.
@@ -2281,6 +2281,7 @@ static ssize_t fr_radius_decode_proto(TALLOC_CTX *ctx, fr_pair_list_t *out,
 				      uint8_t const *data, size_t data_len, void *proto_ctx)
 {
 	fr_radius_decode_ctx_t	*test_ctx = talloc_get_type_abort(proto_ctx, fr_radius_decode_ctx_t);
+	fr_radius_ctx_t		*common = UNCONST(fr_radius_ctx_t *, test_ctx->common); /* decode_test_ctx() allocates common */
 	fr_radius_decode_fail_t reason;
 	fr_pair_t	*vp;
 	size_t		packet_len = data_len;
@@ -2290,9 +2291,9 @@ static ssize_t fr_radius_decode_proto(TALLOC_CTX *ctx, fr_pair_list_t *out,
 	/*
 	 *	Hack: if the Reserved field is all zeros, then we just mangle the ctx to RADIUS/1.1.
 	 */
-	test_ctx->radius_1_1 = ((data_len >= RADIUS_HEADER_LENGTH) && (memcmp(data + 4 + 4, zeros, sizeof(zeros)) == 0));
+	common->radius_1_1 = ((data_len >= RADIUS_HEADER_LENGTH) && (memcmp(data + 4 + 4, zeros, sizeof(zeros)) == 0));
 
-	if (!fr_radius_ok(data, &packet_len, 200, false, test_ctx->radius_1_1, &reason)) {
+	if (!fr_radius_ok(data, &packet_len, 200, false, common->radius_1_1, &reason)) {
 		fr_strerror_printf("Packet failed verification - %s", fr_radius_decode_fail_reason[reason]);
 		return -1;
 	}
@@ -2310,7 +2311,7 @@ static ssize_t fr_radius_decode_proto(TALLOC_CTX *ctx, fr_pair_list_t *out,
 	vp->vp_uint32 = data[0];
 	fr_pair_append(out, vp);
 
-	if (!test_ctx->radius_1_1) {
+	if (!common->radius_1_1) {
 		vp = fr_pair_afrom_da(ctx, attr_packet_authentication_vector);
 		if (!vp) {
 			fr_strerror_const("Failed creating Packet-Authentication-Vector");
