@@ -84,6 +84,21 @@ MSG_ACTIVE = "marking connection as active"
 #  The packet code of a status check.
 #
 STATUS_SERVER = 12
+
+ACCESS_REQUEST = 1
+ACCESS_ACCEPT = 2
+ACCOUNTING_REQUEST = 4
+ACCOUNTING_RESPONSE = 5
+
+#
+#  The code of the reply which the home server sends for each request code.  The home server answers a
+#  status check with an Access-Accept.
+#
+REPLY_CODE = {
+    ACCESS_REQUEST: ACCESS_ACCEPT,
+    ACCOUNTING_REQUEST: ACCOUNTING_RESPONSE,
+    STATUS_SERVER: ACCESS_ACCEPT,
+}
 MSG_DUP_IGNORED = "Ignoring retransmit from client"
 
 failed = []
@@ -100,6 +115,24 @@ def access_request(ident):
     """An Access-Request with one User-Name attribute, and a random authenticator."""
     attrs = b"\x01" + bytes([2 + 8]) + b"user%04d" % ident
     return struct.pack("!BBH", 1, ident & 0xff, 20 + len(attrs)) + os.urandom(16) + attrs
+
+
+def accounting_request(ident, secret=SECRET):
+    """
+    An Accounting-Request with Acct-Status-Type = Start and one User-Name attribute.  The Request
+    Authenticator is the MD5 hash of the packet with a zero authenticator, and the secret (RFC 2866
+    Section 3).
+    """
+    attrs = b"\x28\x06" + struct.pack("!I", 1)
+    attrs += b"\x01" + bytes([2 + 8]) + b"user%04d" % ident
+    head = struct.pack("!BBH", ACCOUNTING_REQUEST, ident & 0xff, 20 + len(attrs))
+    return head + hashlib.md5(head + bytes(16) + attrs + secret).digest() + attrs
+
+
+def reply_is_signed(request, reply, secret=SECRET):
+    """True when the Response Authenticator of the reply is correct for the request."""
+    return (len(reply) >= 20 and
+            hashlib.md5(reply[:4] + request[4:20] + reply[20:] + secret).digest() == reply[4:20])
 
 
 def user_of(packet):
@@ -123,18 +156,21 @@ def attrs_of(packet):
 
 
 def reply_to(packet, secret=SECRET):
-    """An Access-Accept for the Access-Request, with a valid Response-Authenticator."""
+    """
+    The reply to the request, with a valid Response-Authenticator.  REPLY_CODE gives the code of the
+    reply, e.g. an Access-Accept for an Access-Request.
+    """
     code, ident, length = struct.unpack("!BBH", packet[:4])
-    head = struct.pack("!BBH", 2, ident, 20)
+    head = struct.pack("!BBH", REPLY_CODE[code], ident, 20)
     return head + hashlib.md5(head + packet[4:20] + secret).digest()
 
 
 def reply_to_1_1(packet):
     """
-    An Access-Accept for a RADIUS/1.1 Access-Request.  The reply is not signed, and
-    copies the Token and the reserved octets from the request (RFC 9765 Section 4).
+    The reply to a RADIUS/1.1 request.  REPLY_CODE gives the code of the reply.  The reply is
+    not signed, and copies the Token and the reserved octets from the request (RFC 9765 Section 4).
     """
-    return struct.pack("!BBH", 2, 0, 20) + packet[4:20]
+    return struct.pack("!BBH", REPLY_CODE[packet[0]], 0, 20) + packet[4:20]
 
 
 class Home:
@@ -366,7 +402,7 @@ def finish(lines):
 
 def send(ident, packet=None, sock=None):
     """
-    Send an Access-Request to radiusd, like a NAS does.
+    Send a packet to radiusd, like a NAS does.  The packet is an Access-Request unless the caller passes one.
 
     A duplicate has to come from the same source port as the original packet, so
     the caller passes the socket which sent the original packet.
@@ -739,19 +775,24 @@ def tls_reply(sock):
         return b""
 
 
-def check_radius_1_1(home, reply):
-    """The checks for a connection which negotiated radius/1.1, see RFC 9765 Sections 4 and 5."""
+def check_radius_1_1(home, reply, request_code=ACCESS_REQUEST):
+    """
+    The checks for a connection which negotiated radius/1.1, see RFC 9765 Sections 4 and 5.  The NAS
+    sent one request with the code `request_code`.
+    """
     check(home.selected == ALPN_RADIUS_1_1, f"home server negotiated {ALPN_RADIUS_1_1} ({home.selected})")
     check(home.count == 1, f"home server received one packet ({home.count})")
     if not home.packets:
         return
 
     packet = home.packets[0]
+    check(packet[0] == request_code, f"the code in the header is {request_code} ({packet[0]})")
     check(packet[1] == 0, f"the ID in the header is zero ({packet[1]})")
     check(packet[8:20] == bytes(12), "the reserved octets in the header are zero")
     check(all(attr != MESSAGE_AUTHENTICATOR for attr, _ in attrs_of(packet)),
           "the packet has no Message-Authenticator")
-    check(len(reply) >= 20 and reply[0] == 2, f"NAS received an Access-Accept ({len(reply)} octets)")
+    check(len(reply) >= 20 and reply[0] == REPLY_CODE[request_code],
+          f"NAS received a reply with code {REPLY_CODE[request_code]} ({len(reply)} octets)")
 
 
 def check_radius_1_0(home, reply):
@@ -863,6 +904,26 @@ def tls_chap():
         challenge = [value for attr, value in attrs if attr == CHAP_CHALLENGE]
         check(challenge == [packet[4:20]], "the module added a CHAP-Challenge which is the Request Authenticator of the NAS")
         check(any(attr == CHAP_PASSWORD for attr, _ in attrs), "the packet has the CHAP-Password")
+
+    radiusd.stop()
+    home.close()
+    finish(radiusd.lines)
+
+
+def tls_acct_1_1():
+    """
+    mode = proxy over RADIUS/TLS with both ALPN names enabled.  The home server
+    picks radius/1.1.  The NAS sends an Accounting-Request.  A RADIUS/1.1
+    Accounting-Request has the Token and zeros in the header, the same as an
+    Access-Request (RFC 9765 Section 4).
+    """
+    home, radiusd = tls_start([ALPN_RADIUS_1_1, ALPN_RADIUS_1_0])
+    packet = accounting_request(1)
+    sock, _ = send(1, packet)
+    reply = tls_reply(sock)
+
+    check_radius_1_1(home, reply, ACCOUNTING_REQUEST)
+    check(reply_is_signed(packet, reply), "the Accounting-Response to the NAS has a valid Response Authenticator")
 
     radiusd.stop()
     home.close()
