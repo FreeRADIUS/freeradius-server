@@ -469,11 +469,12 @@ static fr_cmp_ret_t cmp_table_entry(void const *one, void const *two)
 {
 	rlm_rate_limit_entry_t const *a = (rlm_rate_limit_entry_t const *) one;
 	rlm_rate_limit_entry_t const *b = (rlm_rate_limit_entry_t const *) two;
+	fr_cmp_ret_t rcode;
 
-	if (a->key_len < b->key_len) return CMP_LT;
-	if (a->key_len > b->key_len) return CMP_GT;
+	rcode = CMP(a->key_len, b->key_len);
+	if (rcode != 0) return rcode;
 
-	return memcmp(a->key, b->key, a->key_len);
+	return CMP(memcmp(a->key, b->key, a->key_len), 0);
 }
 
 /*
