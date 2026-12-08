@@ -673,12 +673,6 @@ static ssize_t mod_encode(UNUSED void const *instance, request_t *request, uint8
 		return -1;
 	}
 
-	if (fr_radius_sign(buffer, request->packet->data + 4,
-			   (uint8_t const *) client->secret, talloc_strlen(client->secret)) < 0) {
-		RPEDEBUG("Failed signing RADIUS reply");
-		return -1;
-	}
-
 	fr_packet_net_from_pairs(request->reply, &request->reply_pairs);
 
 	if (RDEBUG_ENABLED) {

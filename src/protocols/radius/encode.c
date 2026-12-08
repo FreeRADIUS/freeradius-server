@@ -1798,8 +1798,6 @@ static ssize_t fr_radius_encode_proto(TALLOC_CTX *ctx, fr_pair_list_t *vps, uint
 	fr_radius_ctx_t		*common = UNCONST(fr_radius_ctx_t *, packet_ctx->common); /* encode_test_ctx() allocates common */
 	uint32_t packet_type = FR_RADIUS_CODE_ACCESS_REQUEST;
 	fr_pair_t *vp;
-	ssize_t slen;
-	uint8_t const *request_authenticator = NULL;
 
 	vp = fr_pair_find_by_da(vps, NULL, attr_packet_type);
 	if (vp) {
@@ -1842,25 +1840,12 @@ static ssize_t fr_radius_encode_proto(TALLOC_CTX *ctx, fr_pair_list_t *vps, uint
 	packet_ctx->code = packet_type;
 	packet_ctx->request_code = allowed_replies[packet_type];
 	packet_ctx->seen_message_authenticator = false;
-	if (packet_ctx->request_code) request_authenticator = packet_ctx->request_authenticator;
 
 	/*
 	 *	@todo - pass in packet_ctx to this function, so that we
 	 *	can leverage a consistent random number generator.
 	 */
-	slen = fr_radius_encode(&FR_DBUFF_TMP(data, data_len), vps, packet_ctx);
-	if (slen <= 0) return slen;
-
-	/*
-	 *	RADIUS/1.1 packets are not signed.
-	 */
-	if (!common->radius_1_1 &&
-	    (fr_radius_sign(data, request_authenticator,
-			    (uint8_t const *) packet_ctx->common->secret, talloc_strlen(packet_ctx->common->secret)) < 0)) {
-		return -1;
-	}
-
-	return slen;
+	return fr_radius_encode(&FR_DBUFF_TMP(data, data_len), vps, packet_ctx);
 }
 
 /*

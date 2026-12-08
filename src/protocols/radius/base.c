@@ -1052,6 +1052,14 @@ ssize_t fr_radius_encode(fr_dbuff_t *dbuff, fr_pair_list_t *vps, fr_radius_encod
 	fr_dbuff_t		work_dbuff, length_dbuff;
 
 	/*
+	 *	fr_radius_sign() needs the shared secret.  RADIUS/1.1 packets are not signed.
+	 */
+	if (!packet_ctx->common->radius_1_1 && !packet_ctx->common->secret) {
+		fr_strerror_const("Cannot sign a packet without a shared secret");
+		return -1;
+	}
+
+	/*
 	 *	The RADIUS header can't do more than 64K of data.
 	 */
 	work_dbuff = FR_DBUFF_MAX(dbuff, 65535);
@@ -1220,6 +1228,16 @@ ssize_t fr_radius_encode(fr_dbuff_t *dbuff, fr_pair_list_t *vps, fr_radius_encod
 	 *
 	 */
 	fr_dbuff_in(&length_dbuff, (uint16_t) (fr_dbuff_used(&work_dbuff)));
+
+	/*
+	 *	RADIUS/1.1 packets are not signed.  fr_radius_sign() uses `request_authenticator` only for a
+	 *	reply.
+	 */
+	if (!packet_ctx->common->radius_1_1 &&
+	    (fr_radius_sign(fr_dbuff_start(&work_dbuff), packet_ctx->request_authenticator,
+			    (uint8_t const *) packet_ctx->common->secret, packet_ctx->common->secret_length) < 0)) {
+		return -1;
+	}
 
 	FR_PROTO_HEX_DUMP(fr_dbuff_start(&work_dbuff), fr_dbuff_used(&work_dbuff), "%s encoded packet", __FUNCTION__);
 

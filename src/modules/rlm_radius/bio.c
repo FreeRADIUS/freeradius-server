@@ -166,7 +166,6 @@ struct bio_request_s {
 	bool			status_check;		//!< is this packet a status check?
 	bool			proxied;		//!< is this request being proxied
 
-	fr_pair_list_t		extra;			//!< VPs for debugging, like Proxy-State.
 
 	uint8_t			code;			//!< Packet code.
 	uint8_t			id;			//!< Last ID assigned to this packet.
@@ -273,7 +272,6 @@ static void bio_tracking_entry_log(fr_log_t const *log, fr_log_type_t log_type, 
 static void bio_request_reset(bio_request_t *u)
 {
 	TALLOC_FREE(u->packet);
-	fr_pair_list_free(&u->extra);
 
 	/*
 	 *	Can have packet put no u->rr
@@ -320,7 +318,6 @@ static void CC_HINT(nonnull) status_check_alloc(bio_handle_t *h)
 	h->status_u = u;
 
 	h->status_request = request;
-	fr_pair_list_init(&u->extra);
 
 	/*
 	 *	Status checks are prioritized over any other packet
@@ -1991,36 +1988,16 @@ static int encode(bio_handle_t *h, request_t *request, bio_request_t *u, uint8_t
 	fr_assert((size_t) packet_len <= u->packet_len);
 
 	/*
-	 *	Add Proxy-State to the "extra" list.  It has been added
-	 *	to the encoded packet by `fr_radius_encode`.
-	 *
-	 *	We need to add it here, and NOT in
-	 *	request->request_pairs, because multiple modules
-	 *	may be sending the packets at the same time.
+	 *	fr_radius_encode() added Proxy-State to the end of the packet, and not to
+	 *	request->request_pairs, because multiple modules may be sending the packets at the same time.
+	 *	The encoder writes Proxy-State in network byte order.
 	 */
-	if (encode_ctx.add_proxy_state) {
-		fr_pair_t	*vp;
-
-		MEM(vp = fr_pair_afrom_da(u, attr_proxy_state));
-		fr_pair_value_memdup(vp, (uint8_t const *) &inst->common_ctx.proxy_state, sizeof(inst->common_ctx.proxy_state), false);
-		fr_pair_append(&u->extra, vp);
-	}
+	if (encode_ctx.add_proxy_state) RDEBUG2("Proxy-State = 0x%016" PRIx64, encode_ctx.common->proxy_state);
 
 	/*
 	 *	Update our version of the packet length.
 	 */
 	u->packet_len = packet_len;
-
-	/*
-	 *	Now that we're done mangling the packet, sign it.  RADIUS/1.1 packets are not signed.
-	 */
-	if (!h->radius_1_1 &&
-	    (fr_radius_sign(u->packet, NULL, (uint8_t const *) h->ctx.radius_ctx.secret,
-			    h->ctx.radius_ctx.secret_length) < 0)) {
-		RPERROR("Failed signing packet");
-		u->packet = NULL;
-		return -1;
-	}
 
 	MEM(u->packet = talloc_memdup(u, h->buffer, packet_len));
 
@@ -2587,7 +2564,6 @@ static void mod_write(request_t *request, trunk_request_t *treq, bio_handle_t *h
 	 *	@todo - When logging Message-Authenticator, don't print its' value.
 	 */
 	log_request_proto_pair_list(L_DBG_LVL_2, request, NULL, &request->request_pairs, NULL);
-	if (!fr_pair_list_empty(&u->extra)) log_request_proto_pair_list(L_DBG_LVL_2, request, NULL, &u->extra, NULL);
 
 	packet = u->packet;
 	packet_len = u->packet_len;
@@ -3325,7 +3301,7 @@ static void request_fail(request_t *request, NDEBUG_UNUSED void *preq, void *rct
 
 	fr_assert(u == preq);
 
-	fr_assert(!u->rr && !u->packet && fr_pair_list_empty(&u->extra) && !fr_timer_armed(u->ev));	/* Dealt with by request_conn_release */
+	fr_assert(!u->rr && !u->packet && !fr_timer_armed(u->ev));	/* Dealt with by request_conn_release */
 
 	fr_assert(state != TRUNK_REQUEST_STATE_INIT);
 
@@ -3353,7 +3329,7 @@ static void request_complete(request_t *request, NDEBUG_UNUSED void *preq, void 
 
 	fr_assert(u == preq);
 
-	fr_assert(!u->rr && !u->packet && fr_pair_list_empty(&u->extra) && !fr_timer_armed(u->ev));	/* Dealt with by request_conn_release */
+	fr_assert(!u->rr && !u->packet && !fr_timer_armed(u->ev));	/* Dealt with by request_conn_release */
 
 	/*
 	 *	The trunk frees the status check treq after this callback.  Clear the pointer so that
@@ -3497,7 +3473,6 @@ static int mod_enqueue(bio_request_t **p_u, fr_retry_config_t const **p_retry_co
 	u->code = request->packet->code;
 	u->priority = request->priority;
 	u->recv_time = request->async->recv_time;
-	fr_pair_list_init(&u->extra);
 
 	u->retry.count = 1;
 
@@ -3818,14 +3793,6 @@ static xlat_action_t xlat_radius_replicate(UNUSED TALLOC_CTX *ctx, UNUSED fr_dcu
 				      &request->request_pairs, &encode_ctx);
 	if (packet_len < 0) {
 		RPERROR("Failed encoding replicated packet");
-		return XLAT_ACTION_FAIL;
-	}
-
-	/*
-	 *	Sign it.
-	 */
-	if (fr_radius_sign(buffer, NULL, (uint8_t const *) radius_ctx.secret, radius_ctx.secret_length) < 0) {
-		RPERROR("Failed signing replicated packet");
 		return XLAT_ACTION_FAIL;
 	}
 

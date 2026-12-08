@@ -656,8 +656,7 @@ static int radius_fixups(rlm_radius_t const *inst, request_t *request)
 		     vp = fr_dcursor_next(&cursor)) {
 			if (vp->vp_length != sizeof(inst->common_ctx.proxy_state)) continue;
 
-			if (memcmp(vp->vp_octets, &inst->common_ctx.proxy_state,
-				   sizeof(inst->common_ctx.proxy_state)) == 0) {
+			if (fr_nbo_to_uint64(vp->vp_octets) == inst->common_ctx.proxy_state) {
 
 				/*
 				 *	Cancel proxying when there are two instances of the same Proxy-State

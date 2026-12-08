@@ -99,6 +99,11 @@ ssize_t fr_radius_packet_encode(fr_packet_t *packet, fr_pair_list_t *list,
 
 	memcpy(packet->data, data, packet->data_len);
 
+	/*
+	 *	fr_radius_encode() signed the packet, so the Authenticator is final.
+	 */
+	memcpy(packet->vector, packet->data + 4, RADIUS_AUTH_VECTOR_LENGTH);
+
 	return 0;
 }
 
@@ -310,14 +315,6 @@ ssize_t fr_radius_packet_send(fr_packet_t *packet, fr_pair_list_t *list,
 		 *	Encode the packet.
 		 */
 		if (fr_radius_packet_encode(packet, list, original, secret) < 0) {
-			return -1;
-		}
-
-		/*
-		 *	Re-sign it, including updating the
-		 *	Message-Authenticator.
-		 */
-		if (fr_radius_packet_sign(packet, original, secret) < 0) {
 			return -1;
 		}
 

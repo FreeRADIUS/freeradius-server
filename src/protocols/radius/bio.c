@@ -318,7 +318,6 @@ ssize_t fr_radius_bio_encode(fr_pair_list_t *in, uint8_t *data, size_t data_len,
 {
 	fr_radius_encode_ctx_t		*encode_ctx = uctx;
 	fr_pair_t const			*vp;
-	ssize_t				slen;
 
 	vp = fr_pair_find_by_da(in, NULL, attr_packet_type);
 	if (!vp) {
@@ -331,26 +330,10 @@ ssize_t fr_radius_bio_encode(fr_pair_list_t *in, uint8_t *data, size_t data_len,
 		return -1;
 	}
 
-	if (!encode_ctx->common->radius_1_1 && !encode_ctx->common->secret) {
-		fr_strerror_const("Cannot sign a packet without a shared secret");
-		return -1;
-	}
-
 	encode_ctx->code = vp->vp_uint32;
 	encode_ctx->seen_message_authenticator = false;
 
-	slen = fr_radius_encode(&FR_DBUFF_TMP(data, data_len), in, encode_ctx);
-	if (slen <= 0) return slen;
-
-	/*
-	 *	The encoder does not sign RADIUS/1.1 packets.  fr_radius_sign() uses `request_authenticator`
-	 *	only for a reply.
-	 */
-	if (!encode_ctx->common->radius_1_1 &&
-	    (fr_radius_sign(data, encode_ctx->request_authenticator, (uint8_t const *) encode_ctx->common->secret,
-			    encode_ctx->common->secret_length) < 0)) return -1;
-
-	return slen;
+	return fr_radius_encode(&FR_DBUFF_TMP(data, data_len), in, encode_ctx);
 }
 
 /** The RADIUS settings and functions for managing packets.
