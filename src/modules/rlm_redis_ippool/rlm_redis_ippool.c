@@ -2333,11 +2333,20 @@ static void ipaddr_inc(fr_ipaddr_t *addr, uint8_t prefix)
 {
 	switch (addr->af) {
 	case AF_INET:
+#ifdef __clang_analyzer__
+		/* cond assert to satisfy clang scan */
+		if (!fr_cond_assert((prefix > 0) && (prefix <= 32))) return;
+#endif
 		addr->addr.v4.s_addr = htonl(ntohl(addr->addr.v4.s_addr) + ((uint32_t)1 << (32 - prefix)));
 		break;
 	case AF_INET6:
 	{
 		uint128_t ip_curr;
+
+#ifdef __clang_analyzer__
+		/* cond assert to satisfy clang scan */
+		if (!fr_cond_assert((prefix > 0) && (prefix <= 128))) return;
+#endif
 
 		/* Don't be tempted to cast */
 		memcpy(&ip_curr, addr->addr.v6.s6_addr, sizeof(ip_curr));
