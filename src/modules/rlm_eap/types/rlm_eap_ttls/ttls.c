@@ -133,6 +133,51 @@ static int diameter_verify(REQUEST *request, uint8_t const *data, unsigned int d
 
 
 /*
+ *	Check the challenge in a CHAP-Challenge or MS-CHAP-Challenge attribute.
+ *
+ *	The challenge must come from the current TLS session.  Otherwise the peer could choose the challenge,
+ *	and anyone who observed a CHAP exchange outside of the tunnel could replay that exchange inside the
+ *	tunnel for that user.
+ *
+ *	The length check is loose, and the Id (the first octet of the response to the challenge) is not
+ *	checked.  If the challenge is correct, then that's good enough.
+ *
+ *	@return
+ *	- true if the attribute is not a challenge, or the challenge is correct.
+ *	- false if the challenge has the wrong length or the wrong value.
+ */
+static bool challenge_ok(REQUEST *request, SSL *ssl, VALUE_PAIR const *vp)
+{
+	uint8_t	challenge[17];
+
+	if (!vp) return true;
+
+	if (!(((vp->da->vendor == 0) && (vp->da->attr == PW_CHAP_CHALLENGE)) ||
+	      ((vp->da->vendor == VENDORPEC_MICROSOFT) && (vp->da->attr == PW_MSCHAP_CHALLENGE)))) {
+		return true;
+	}
+
+	if ((vp->vp_length < 8) || (vp->vp_length > 16)) {
+		RDEBUG("Tunneled challenge has invalid length");
+		return false;
+	}
+
+	/*
+	 *	TLSv1.3 exports a different key depending on the length
+	 *	requested so ask for *exactly* what the spec requires
+	 */
+	eapttls_gen_challenge(ssl, challenge, vp->vp_length + 1);
+
+	if (memcmp(challenge, vp->vp_octets, vp->vp_length) != 0) {
+		RDEBUG("Tunneled challenge is incorrect");
+		return false;
+	}
+
+	return true;
+}
+
+
+/*
  *	Convert diameter attributes to our VALUE_PAIR's
  */
 static VALUE_PAIR *diameter2vp(REQUEST *request, REQUEST *fake, SSL *ssl,
@@ -242,12 +287,11 @@ static VALUE_PAIR *diameter2vp(REQUEST *request, REQUEST *fake, SSL *ssl,
 		 *	RADIUS VSAs are handled as Diameter attributes
 		 *	with Vendor-Id == 0, and the VSA data packed
 		 *	into the "String" field as per normal.
-		 *
-		 *	EXCEPT for the MS-CHAP attributes.
 		 */
 		if ((vendor == 0) && (attr == PW_VENDOR_SPECIFIC)) {
 			ssize_t decoded;
 			uint8_t buffer[256];
+			VALUE_PAIR *check;
 
 			buffer[0] = PW_VENDOR_SPECIFIC;
 			buffer[1] = size + 2;
@@ -265,6 +309,16 @@ static VALUE_PAIR *diameter2vp(REQUEST *request, REQUEST *fake, SSL *ssl,
 				REDEBUG2("diameter2vp failed to entirely decode VSA");
 				fr_pair_list_free(&vp);
 				goto raw;
+			}
+
+			/*
+			 *	A VSA can hold multiple attributes, so check them all.
+			 */
+			for (check = vp; check; check = check->next) {
+				if (!challenge_ok(request, ssl, check)) {
+					fr_pair_list_free(&vp);
+					goto fail;
+				}
 			}
 
 			fr_cursor_merge(&out, vp);
@@ -381,51 +435,9 @@ static VALUE_PAIR *diameter2vp(REQUEST *request, REQUEST *fake, SSL *ssl,
 			goto raw;
 		}
 
-		/*
-		 *	Ensure that the client is using the
-		 *	correct challenge.  This weirdness is
-		 *	to protect against against replay
-		 *	attacks, where anyone observing the
-		 *	CHAP exchange could pose as that user,
-		 *	by simply choosing to use the same
-		 *	challenge.
-		 *
-		 *	By using a challenge based on
-		 *	information from the current session,
-		 *	we can guarantee that the client is
-		 *	not *choosing* a challenge.
-		 *
-		 *	We're a little forgiving in that we
-		 *	have loose checks on the length, and
-		 *	we do NOT check the Id (first octet of
-		 *	the response to the challenge)
-		 *
-		 *	But if the client gets the challenge correct,
-		 *	we're not too worried about the Id.
-		 */
-		if (((vp->da->vendor == 0) && (vp->da->attr == PW_CHAP_CHALLENGE)) ||
-		    ((vp->da->vendor == VENDORPEC_MICROSOFT) && (vp->da->attr == PW_MSCHAP_CHALLENGE))) {
-			uint8_t	challenge[17];
-
-			if ((vp->vp_length < 8) ||
-			    (vp->vp_length > 16)) {
-				RDEBUG("Tunneled challenge has invalid length");
-				fr_pair_list_free(&vp);
-				goto fail;
-			}
-
-			/*
-			 *	TLSv1.3 exports a different key depending on the length
-			 *	requested so ask for *exactly* what the spec requires
-			 */
-			eapttls_gen_challenge(ssl, challenge, vp->vp_length + 1);
-
-			if (memcmp(challenge, vp->vp_octets,
-				   vp->vp_length) != 0) {
-				RDEBUG("Tunneled challenge is incorrect");
-				fr_pair_list_free(&vp);
-				goto fail;
-			}
+		if (!challenge_ok(request, ssl, vp)) {
+			fr_pair_list_free(&vp);
+			goto fail;
 		}
 
 		/*
