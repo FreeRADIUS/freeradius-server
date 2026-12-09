@@ -1,0 +1,69 @@
+#
+#  PRE: switch
+#
+#  A switch over a prefix runs the case with the longest prefix of the
+#  value.
+#
+FreeRADIUS-Client-IP-Prefix := 10.1.2.3/32
+
+switch FreeRADIUS-Client-IP-Prefix {
+	case 10.0.0.0/8 {
+		test_fail
+	}
+
+	case 10.1.0.0/16 {
+		reply.Filter-Id := 'ten-one'
+	}
+
+	case {
+		test_fail
+	}
+}
+
+if (reply.Filter-Id != 'ten-one') {
+	test_fail
+}
+
+FreeRADIUS-Client-IP-Prefix := 10.2.3.4/32
+
+switch FreeRADIUS-Client-IP-Prefix {
+	case 10.0.0.0/8 {
+		reply.Filter-Id := 'ten'
+	}
+
+	case 10.1.0.0/16 {
+		test_fail
+	}
+
+	case {
+		test_fail
+	}
+}
+
+if (reply.Filter-Id != 'ten') {
+	test_fail
+}
+
+FreeRADIUS-Client-IP-Prefix := 192.168.1.1/32
+
+switch FreeRADIUS-Client-IP-Prefix {
+	case 10.0.0.0/8 {
+		test_fail
+	}
+
+	case 10.1.0.0/16 {
+		test_fail
+	}
+
+	case {
+		reply.Filter-Id := 'default'
+	}
+}
+
+if (reply.Filter-Id != 'default') {
+	test_fail
+}
+
+reply -= Filter-Id[*]
+
+success
