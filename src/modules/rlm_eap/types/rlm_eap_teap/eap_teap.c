@@ -838,6 +838,16 @@ VALUE_PAIR *eap_teap_teap2vp(REQUEST *request, UNUSED SSL *ssl, uint8_t const *d
 		}
 
 		/*
+		 *	eap_teap_verify() checks TLVs by their full 14-bit type, but the dictionary lookup
+		 *	below keeps only the low 8 bits of the type.  We therefore ignore types which are
+		 *	known to be invalid.
+		 */
+		if (attr > 0xff) {
+			RDEBUG3("Phase 2: Skipping unknown attribute %u", attr);
+			goto next_attr;
+		}
+
+		/*
 		 *	Look up the TLV.
 		 *
 		 *	For now, if it doesn't exist, ignore it.
@@ -1906,10 +1916,21 @@ static PW_CODE eap_teap_process_tlvs(REQUEST *request, eap_handler_t *eap_sessio
 				 *	is a signal that we have a password response, and not an EAP-Message.
 				 */
 			case EAP_TEAP_TLV_BASIC_PASSWORD_AUTH_RESP:
+				p = vp->vp_octets;
+
+				/*
+				 *	eap_teap_verify() has already checked the lengths.  Check them again
+				 *	here, for defense in depth.
+				 */
+				if ((vp->vp_length < 4) || !p[0] || ((size_t) (p[0] + 1) >= vp->vp_length) ||
+				    !p[p[0] + 1] || ((size_t) (p[p[0] + 1] + p[0] + 2) > vp->vp_length)) {
+					REDEBUG("Phase 2: Basic-Password-Auth-Resp TLV has invalid User-Name or Password length - rejecting the session");
+					code = PW_CODE_ACCESS_REJECT;
+					break;
+				}
+
 				MEM(copy = fr_pair_copy(fake->packet, vp));
 				fr_pair_add(&fake->packet->vps, copy);
-
-				p = vp->vp_octets;
 
 				MEM(copy = fr_pair_afrom_num(fake->packet, PW_USER_NAME, 0));
 				fr_pair_value_bstrncpy(copy, p + 1, p[0]);
