@@ -74,7 +74,7 @@ RCSID("$Id$")
 #define WITH_PATH_COMPRESSION
 #endif
 
-//#define WITH_NODE_COMPRESSION
+#define WITH_NODE_COMPRESSION
 
 #ifdef WITH_NODE_COMPRESSION
 #ifndef WITH_PATH_COMPRESSION
@@ -982,21 +982,20 @@ static int trie_add_edge(fr_trie_t *trie, uint16_t chunk, fr_trie_t *child)
 		for (i = 0; i < comp->used; i++) {
 			if (comp->index[i] < chunk) continue;
 
-			if (comp->index[edge] == chunk) return -1;
+			if (comp->index[i] == chunk) return -1;
 
 			edge = i;
 			break;
 		}
 
-		if (edge == MAX_COMP_EDGES) return -1;
-
 		/*
 		 *	Move the nodes up so that we have room for the
-		 *	new edge.
+		 *	new edge.  Start from the last edge, so that
+		 *	each edge is copied before it is overwritten.
 		 */
-		for (i = edge; i < comp->used; i++) {
-			comp->index[i + 1] = comp->index[i];
-			comp->trie[i + 1] = comp->trie[i];
+		for (i = comp->used; i > edge; i--) {
+			comp->index[i] = comp->index[i - 1];
+			comp->trie[i] = comp->trie[i - 1];
 		}
 
 		comp->index[edge] = chunk;
@@ -1023,86 +1022,126 @@ static int trie_add_edge(fr_trie_t *trie, uint16_t chunk, fr_trie_t *child)
 }
 #endif
 
-#if 0
-/** Split a compressed at bits
- *
- */
 #ifdef WITH_NODE_COMPRESSION
-static fr_trie_t *trie_comp_split(TALLOC_CTX *ctx, fr_trie_comp_t *comp, int start_bit, int bits)
+/** Allocate a node which can hold more than one edge
+ *
+ *  A compressed node needs at least 3 bits.  For 1 or 2 bits a 2^N-way
+ *  node is no larger than a compressed node.
+ */
+static fr_trie_t *trie_fanout_alloc(TALLOC_CTX *ctx, int bits)
 {
-	int i;
-	fr_trie_comp_t *split;
+	if (bits > 2) return (fr_trie_t *) fr_trie_comp_alloc(ctx, bits);
 
-	/*
-	 *	Can't split zero bits, more bits than the node has, or
-	 *	a node which has 1 bit.
-	 */
-	if ((bits == 0) || (bits >= comp->bits)) {
+	return (fr_trie_t *) trie_node_alloc(ctx, bits);
+}
+
+/** Split a compressed node at bits
+ *
+ *  The leading "bits" of each edge go into a new node.  The remaining
+ *  bits of each edge go into a child of the new node.  Edges which
+ *  share their leading bits share a child.
+ *
+ *  The children of "comp" are moved to the new nodes, and are not
+ *  copied.  On success the caller must free "comp" with talloc_free(),
+ *  and not with trie_free().
+ *
+ * @param ctx		the talloc ctx
+ * @param comp		the node to split
+ * @param start_bit	the bit where "comp" starts in the key
+ * @param bits		how many leading bits go into the new node
+ * @return
+ *	- NULL on error.  "comp" is unchanged.
+ *	- the new node, which replaces "comp".
+ */
+static CC_HINT(nonnull(2)) fr_trie_t *trie_comp_split(TALLOC_CTX *ctx, fr_trie_comp_t *comp, int start_bit, int bits)
+{
+	int		i, j, k;
+	int		child_bits, child_start;
+	int		num_children = 0;
+	uint16_t	child_mask;
+	fr_trie_t	*split;
+	fr_trie_t	*children[MAX_COMP_EDGES];
+
+	if ((bits <= 0) || (bits >= comp->bits)) {
 		fr_strerror_printf("invalid value for comp split (%d / %d)", bits, comp->bits);
 		return NULL;
 	}
 
-	split = fr_trie_comp_alloc(ctx, bits);
+	split = trie_fanout_alloc(ctx, bits);
 	if (!split) return NULL;
 
-	if (start_bit > 7) start_bit &= 0x07;
-
-	// walk over the edges, seeing how many edges have the same before bits
-	//
-	// if all have the same bits, then split by creating a path
-	// node, and then a child split node.
+	child_bits = comp->bits - bits;
+	child_start = (start_bit + bits) & 0x07;
+	child_mask = (uint16_t) ((1 << child_bits) - 1);
 
 	/*
-	 *	Walk over each edge, inserting the first chunk into
-	 *	the new node, and the split node...
+	 *	The edges are ordered smallest to largest, so the
+	 *	edges which share their leading bits are next to each
+	 *	other.  "i" is the first edge of a group, and "j" is
+	 *	the first edge of the next group.
 	 */
-	for (i = 0; i < comp->used; i++) {
-		int j, where;
-		uint16_t before, after;
-		uint8_t key[2];
-		fr_trie_path_t *path;
+	for (i = 0; i < comp->used; i = j) {
+		uint16_t	before = comp->index[i] >> child_bits;
+		fr_trie_t	*child;
 
-		before = i >> (comp->bits - bits);
-		after = i & ((1 << bits) - 1);
+		for (j = i + 1; j < comp->used; j++) {
+			if ((comp->index[j] >> child_bits) != before) break;
+		}
 
-		write_chunk(&key[0], start_bit, comp->bits, i);
+		/*
+		 *	One edge has these leading bits.  The rest of
+		 *	the edge is a path.
+		 */
+		if ((j - i) == 1) {
+			uint8_t		key[2] = { 0, 0 };
+			fr_trie_path_t	*path;
 
-		// see if "before" was already used in the newly created node.
+			write_chunk(&key[0], child_start, child_bits, comp->index[i] & child_mask);
 
-		where = 0;
+			path = fr_trie_path_alloc(ctx, &key[0], child_start, child_start + child_bits);
+			if (!path) goto fail;
 
-		for (j = 0; j < split->used; j++) {
-			if (before == split->index[j]) {
-				where = j;
-				break;
+			path->trie = comp->trie[i];
+			child = (fr_trie_t *) path;
+
+		/*
+		 *	More than one edge has these leading bits.
+		 *	The rest of each edge goes into another node.
+		 */
+		} else {
+			child = trie_fanout_alloc(ctx, child_bits);
+			if (!child) goto fail;
+
+			for (k = i; k < j; k++) {
+				if (trie_add_edge(child, comp->index[k] & child_mask, comp->trie[k]) < 0) {
+					fr_strerror_printf("failed adding edge in comp split at %d", __LINE__);
+					talloc_free(child);
+					goto fail;
+				}
 			}
 		}
 
-		if (split->index[where]) {
-			// the children MUST be different
-			// create another compressed node as a child, and go from there.
+		children[num_children++] = child;
 
-		} else {
-			split->index[split->used] = before;
-			path = fr_trie_path_alloc(ctx, &key[0], start_bit, start_bit + bits);
-			if (!path) goto fail;
-
-			split->trie[split->used++] = (fr_trie_t *) path;
-			path->trie = comp->trie[i];
+		if (trie_add_edge(split, before, child) < 0) {
+			fr_strerror_printf("failed adding edge in comp split at %d", __LINE__);
+			goto fail;
 		}
 	}
 
-	return (fr_trie_t *) split;
+	return split;
 
 fail:
-	for (i = 0; i < split->used; i++) {
-		talloc_free(split->trie[i]);
-	}
+	/*
+	 *	Free the nodes which were allocated here, and not the
+	 *	children of "comp" which those nodes point to.
+	 */
+	for (i = 0; i < num_children; i++) talloc_free(children[i]);
 	talloc_free(split);
+
 	return NULL;
 }
 #endif	/* WITH_NODE_COMPRESSION */
-#endif
 
 /* MATCH FUNCTIONS */
 
@@ -1678,9 +1717,22 @@ static CC_HINT(nonnull(2,3,6)) int trie_comp_insert(TALLOC_CTX *ctx, fr_trie_t *
 	MPRINT3("%.*scomp insert start %d end %d with key %02x%02x data %s\n",
 		start_bit, spaces, start_bit, end_bit, key[0], key[1], (char *) data);
 
+	/*
+	 *	The key ends inside this node.  Split the node at the
+	 *	end of the key, and insert the key into the (now
+	 *	fitting) node.
+	 */
 	if ((end_bit - start_bit) < comp->bits) {
-		fr_strerror_printf("Not implemented at %d", __LINE__);
-		return -1;
+		fr_trie_t *split;
+
+		split = trie_comp_split(ctx, comp, start_bit, end_bit - start_bit);
+		if (!split) return -1;
+
+		talloc_free(comp);
+		*trie_p = split;
+
+		MPRINT3("%.*srecurse at %d\n", start_bit, spaces, __LINE__);
+		return trie_key_insert(ctx, trie_p, key, start_bit, end_bit, data);
 	}
 
 	chunk = get_chunk(key, start_bit, comp->bits);
@@ -1731,7 +1783,7 @@ static CC_HINT(nonnull(2,3,6)) int trie_comp_insert(TALLOC_CTX *ctx, fr_trie_t *
 		fr_cond_assert(trie != NULL);
 
 		if (trie_add_edge((fr_trie_t *) comp, chunk, trie) < 0) {
-			talloc_free(trie); // @todo - there may be multiple nodes here?
+			trie_free(trie);
 			return -1;
 		}
 
@@ -1742,12 +1794,25 @@ static CC_HINT(nonnull(2,3,6)) int trie_comp_insert(TALLOC_CTX *ctx, fr_trie_t *
 	}
 
 	/*
-	 *	All edges are used.  Create an N-way node.
+	 *	All edges are used, and a 2^N-way node of this many
+	 *	bits is too large.  Split the node, and insert the key
+	 *	into the smaller node.
 	 */
+	if (comp->bits > MAX_NODE_BITS) {
+		fr_trie_t *split;
+
+		split = trie_comp_split(ctx, comp, start_bit, MAX_NODE_BITS);
+		if (!split) return -1;
+
+		talloc_free(comp);
+		*trie_p = split;
+
+		MPRINT3("%.*srecurse at %d\n", start_bit, spaces, __LINE__);
+		return trie_key_insert(ctx, trie_p, key, start_bit, end_bit, data);
+	}
 
 	/*
-	 *	@todo - limit bits by calling
-	 *	trie_comp_split()?
+	 *	All edges are used.  Create an N-way node.
 	 */
 	bits = comp->bits;
 
