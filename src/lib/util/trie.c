@@ -3164,7 +3164,7 @@ static int arg2key(char *arg, char **key, int *length)
 
 	if (*arg != '{') {
 		*key = arg;
-		*length = BITSOF(strlen(arg));
+		*length = (int) BITSOF(strlen(arg));
 		return 0;
 	}
 
@@ -3174,7 +3174,7 @@ static int arg2key(char *arg, char **key, int *length)
 		return -1;
 	}
 
-	bits = BITSOF(strlen(p + 1));
+	bits = (int) BITSOF(strlen(p + 1));
 	if (!bits) {
 		MPRINT("No key found in in '%s'\n", arg);
 		return -1;
@@ -3618,10 +3618,10 @@ static int command_lcp(UNUSED fr_trie_t *ft, int argc, char **argv, char *out, s
 
 	if (argc == 2) {
 		key1 = (uint8_t const *) argv[0];
-		keylen1 = BITSOF(strlen(argv[0]));
+		keylen1 = (int) BITSOF(strlen(argv[0]));
 
 		key2 = (uint8_t const *) argv[1];
-		keylen2 = BITSOF(strlen(argv[1]));
+		keylen2 = (int) BITSOF(strlen(argv[1]));
 		start_bit = 0;
 
 	} else if (argc == 5) {
