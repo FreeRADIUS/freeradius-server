@@ -2463,7 +2463,7 @@ static int redis_ippool_subnet_arg_parse(fr_value_box_t *start, fr_value_box_t *
 	if ((prefix - subnetlen) > IPPOOL_MAX_ADDRESSES_BITS) {
 		fr_strerror_printf("Splitting %pV/%u into /%u blocks gives 2^%u blocks, more than the limit of %u "
 				   "for one call.  Use a shorter block prefix, or split the subnet across several calls",
-		       start, subnetlen, prefix, prefix - subnetlen, IPPOOL_MAX_ADDRESSES);
+		       start, subnetlen, prefix, (unsigned int)(prefix - subnetlen), IPPOOL_MAX_ADDRESSES);
 		return -1;
 	}
 	*num_addr = (size_t)1 << (prefix - subnetlen);
