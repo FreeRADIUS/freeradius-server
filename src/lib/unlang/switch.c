@@ -529,11 +529,7 @@ static unlang_t *unlang_compile_switch(unlang_t *parent, unlang_compile_ctx_t *u
 				goto error;
 			}
 			if (insert_ret > 0) {
-				if (gext->ht->type == FR_HTRIE_TRIE) {
-					fr_htrie_find_prefix((void **)&single, gext->ht, single);
-				} else {
-					fr_htrie_find((void **)&single, gext->ht, single);
-				}
+				fr_htrie_find((void **)&single, gext->ht, single);
 
 				cf_log_err(subci, "Failed inserting 'case' statement.  Is there a duplicate?");
 

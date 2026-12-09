@@ -190,11 +190,11 @@ static bool insert_entry(CONF_SECTION *conf, rlm_csv_t *inst, rlm_csv_entry_t *e
 
 	fr_assert(e != NULL);
 
-	if (inst->trie->type == FR_HTRIE_TRIE) {
-		fr_htrie_find_prefix((void **)&old, inst->trie, e);
-	} else {
-		fr_htrie_find((void **)&old, inst->trie, e);
-	}
+	/*
+	 *	Look for an entry with the same key.  An entry whose
+	 *	key is a prefix of this key is a different entry.
+	 */
+	fr_htrie_find((void **)&old, inst->trie, e);
 	if (old) {
 		if (!inst->allow_multiple_keys && !inst->multiple_index_fields) {
 			cf_log_err(conf, "%s[%d]: Multiple entries are disallowed", inst->filename, lineno);
