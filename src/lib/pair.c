@@ -36,12 +36,33 @@ RCSID("$Id$")
  */
 static int _fr_pair_free(VALUE_PAIR *vp)
 {
-	if (vp->da && vp->da->flags.secret && vp->data.ptr) {
-		volatile uint8_t *volatile p =  (volatile uint8_t *volatile) vp->data.ptr;
-		size_t i = vp->vp_length;
+	if (vp->da && vp->da->flags.secret) {
+		volatile uint8_t *volatile p;
+		size_t i;
 
-		while (i--) {
-			*(p++) = 0;
+		switch (vp->da->type) {
+		/*
+		 *	Strings and octets keep their value in a separate buffer.
+		 */
+		case PW_TYPE_STRING:
+		case PW_TYPE_OCTETS:
+			p = (volatile uint8_t *volatile) vp->data.ptr;
+			i = vp->vp_length;
+			break;
+
+		/*
+		 *	Other types use vp->data.  Just zero the entire thing for safety.
+		 */
+		default:
+			p = (volatile uint8_t *volatile) &vp->data;
+			i = sizeof(vp->data);
+			break;
+		}
+
+		if (p) {
+			while (i--) {
+				*(p++) = 0;
+			}
 		}
 	}
 
