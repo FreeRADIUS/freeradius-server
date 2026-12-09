@@ -488,6 +488,19 @@ static int vp2diameter(REQUEST *request, tls_session_t *tls_session, VALUE_PAIR 
 	total = 0;
 
 	for (vp = fr_cursor_init(&cursor, &first); vp; vp = fr_cursor_next(&cursor)) {
+		switch (vp->da->type) {
+		case PW_TYPE_INTEGER:
+		case PW_TYPE_DATE:
+		case PW_TYPE_INTEGER64:
+		case PW_TYPE_IPV4_ADDR:
+		case PW_TYPE_STRING:
+		case PW_TYPE_OCTETS:
+			break;
+
+		default:
+			continue;
+		}
+
 		/*
 		 *	Too much data: die.
 		 */
@@ -563,9 +576,11 @@ static int vp2diameter(REQUEST *request, tls_session_t *tls_session, VALUE_PAIR 
 
 		case PW_TYPE_STRING:
 		case PW_TYPE_OCTETS:
-		default:
 			memcpy(p, vp->vp_strvalue, vp->vp_length);
 			length = vp->vp_length;
+			break;
+
+		default:
 			break;
 		}
 
