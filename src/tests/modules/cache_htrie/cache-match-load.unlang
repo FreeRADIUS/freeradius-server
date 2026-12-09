@@ -1,0 +1,94 @@
+#
+#  PRE: cache-method-logic
+#
+#  "match { load = ... }" chooses how load and status find an entry.  cache_load_exact and cache_load_prefix both use a
+#  prefix trie.  The test cache-subnet covers a trie where "load" is not
+#  set.
+#
+NAS-Port := 1
+
+Filter-Id := 'user1'
+
+cache_load_exact.store
+if (!updated) {
+	test_fail
+}
+
+cache_load_prefix.store
+if (!updated) {
+	test_fail
+}
+
+#
+#  0. Both find the entry by the key of the entry.
+#
+cache_load_exact.status
+if (!ok) {
+	test_fail
+}
+
+cache_load_prefix.status
+if (!ok) {
+	test_fail
+}
+
+#
+#  1. "user1" is a prefix of "user1/aa".  Only "load = prefix" finds the
+#     entry.
+#
+Filter-Id := 'user1/aa'
+
+cache_load_exact.status
+if (!notfound) {
+	test_fail
+}
+
+cache_load_prefix.status
+if (!ok) {
+	test_fail
+}
+
+#
+#  2. "user1" is not a prefix of "user2".  Neither finds an entry.
+#
+Filter-Id := 'user2'
+
+cache_load_exact.status
+if (!notfound) {
+	test_fail
+}
+
+cache_load_prefix.status
+if (!notfound) {
+	test_fail
+}
+
+#
+#  3. "match { clear }" is not set, so clear removes the entry whose key
+#     is equal to the key.  No entry has the key "user1/aa".
+#
+Filter-Id := 'user1/aa'
+
+cache_load_prefix.clear
+if (!notfound) {
+	test_fail
+}
+
+Filter-Id := 'user1'
+
+cache_load_prefix.status
+if (!ok) {
+	test_fail
+}
+
+cache_load_exact.clear
+if (!ok) {
+	test_fail
+}
+
+cache_load_prefix.clear
+if (!ok) {
+	test_fail
+}
+
+test_pass

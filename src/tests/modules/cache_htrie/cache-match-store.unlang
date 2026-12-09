@@ -1,0 +1,89 @@
+#
+#  PRE: cache-method-logic
+#
+#  "match { store = ... }" chooses how store, update, and ttl find an
+#  existing entry.  cache_store_exact and cache_store_prefix both use a
+#  prefix trie, and both load by the whole key, so that status shows
+#  which entries each cache has.
+#
+NAS-Port := 1
+
+Filter-Id := 'user1'
+
+cache_store_exact.store
+if (!updated) {
+	test_fail
+}
+
+cache_store_prefix.store
+if (!updated) {
+	test_fail
+}
+
+#
+#  0. "user1" is a prefix of "user1/aa".  With "store = exact", store
+#     adds an entry for "user1/aa".  With "store = prefix", store finds
+#     the entry for "user1", and does not add an entry.
+#
+Filter-Id := 'user1/aa'
+
+cache_store_exact.store
+if (!updated) {
+	test_fail
+}
+
+cache_store_prefix.store
+if (!noop) {
+	test_fail
+}
+
+cache_store_exact.status
+if (!ok) {
+	test_fail
+}
+
+cache_store_prefix.status
+if (!notfound) {
+	test_fail
+}
+
+#
+#  1. With "store = exact", ttl does not find an entry for "user1/bb".
+#     With "store = prefix", ttl finds the entry for "user1".
+#
+Filter-Id := 'user1/bb'
+control.Cache-TTL := 30
+
+cache_store_exact.ttl
+if (!notfound) {
+	test_fail
+}
+
+cache_store_prefix.ttl
+if (!updated) {
+	test_fail
+}
+
+#
+#  2. "store" does not change which entries clear removes.
+#
+Filter-Id := 'user1/aa'
+
+cache_store_exact.clear
+if (!ok) {
+	test_fail
+}
+
+Filter-Id := 'user1'
+
+cache_store_exact.clear
+if (!ok) {
+	test_fail
+}
+
+cache_store_prefix.clear
+if (!ok) {
+	test_fail
+}
+
+test_pass
