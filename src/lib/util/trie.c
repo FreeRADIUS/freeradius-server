@@ -957,6 +957,72 @@ static CC_HINT(nonnull(2)) fr_trie_t *trie_key_alloc(TALLOC_CTX *ctx, uint8_t co
 #endif
 
 
+/* ADD EDGES */
+
+#ifdef WITH_PATH_COMPRESSION
+/** Add an edge to a node.
+ *
+ *  This function is so that we can abstract 2^N-way nodes, or
+ *  compressed edge nodes.
+ */
+static int trie_add_edge(fr_trie_t *trie, uint16_t chunk, fr_trie_t *child)
+{
+	fr_trie_node_t *node;
+
+#ifdef WITH_NODE_COMPRESSION
+	if (trie->type == FR_TRIE_COMP) {
+		fr_trie_comp_t *comp = (fr_trie_comp_t *) trie;
+		int i, edge;
+
+		if (chunk >= (1 << comp->bits)) return -1;
+
+		if (comp->used >= MAX_COMP_EDGES) return -1;
+
+		edge = comp->used;
+		for (i = 0; i < comp->used; i++) {
+			if (comp->index[i] < chunk) continue;
+
+			if (comp->index[edge] == chunk) return -1;
+
+			edge = i;
+			break;
+		}
+
+		if (edge == MAX_COMP_EDGES) return -1;
+
+		/*
+		 *	Move the nodes up so that we have room for the
+		 *	new edge.
+		 */
+		for (i = edge; i < comp->used; i++) {
+			comp->index[i + 1] = comp->index[i];
+			comp->trie[i + 1] = comp->trie[i];
+		}
+
+		comp->index[edge] = chunk;
+		comp->trie[edge] = child;
+
+		comp->used++;
+		VERIFY(comp);
+		return 0;
+	}
+#endif
+
+	if (trie->type != FR_TRIE_NODE) return -1;
+
+	node = (fr_trie_node_t *) trie;
+
+	if (chunk >= (1 << node->bits)) return -1;
+
+	if (node->trie[chunk] != NULL) return -1;
+
+	node->used++;
+	node->trie[chunk] = child;
+
+	return 0;
+}
+#endif
+
 #if 0
 /** Split a compressed at bits
  *
@@ -1036,72 +1102,6 @@ fail:
 	return NULL;
 }
 #endif	/* WITH_NODE_COMPRESSION */
-#endif
-
-/* ADD EDGES */
-
-#ifdef WITH_PATH_COMPRESSION
-/** Add an edge to a node.
- *
- *  This function is so that we can abstract 2^N-way nodes, or
- *  compressed edge nodes.
- */
-static int trie_add_edge(fr_trie_t *trie, uint16_t chunk, fr_trie_t *child)
-{
-	fr_trie_node_t *node;
-
-#ifdef WITH_NODE_COMPRESSION
-	if (trie->type == FR_TRIE_COMP) {
-		fr_trie_comp_t *comp = (fr_trie_comp_t *) trie;
-		int i, edge;
-
-		if (chunk >= (1 << comp->bits)) return -1;
-
-		if (comp->used >= MAX_COMP_EDGES) return -1;
-
-		edge = comp->used;
-		for (i = 0; i < comp->used; i++) {
-			if (comp->index[i] < chunk) continue;
-
-			if (comp->index[edge] == chunk) return -1;
-
-			edge = i;
-			break;
-		}
-
-		if (edge == MAX_COMP_EDGES) return -1;
-
-		/*
-		 *	Move the nodes up so that we have room for the
-		 *	new edge.
-		 */
-		for (i = edge; i < comp->used; i++) {
-			comp->index[i + 1] = comp->index[i];
-			comp->trie[i + 1] = comp->trie[i];
-		}
-
-		comp->index[edge] = chunk;
-		comp->trie[edge] = child;
-
-		comp->used++;
-		VERIFY(comp);
-		return 0;
-	}
-#endif
-
-	if (trie->type != FR_TRIE_NODE) return -1;
-
-	node = (fr_trie_node_t *) trie;
-
-	if (chunk >= (1 << node->bits)) return -1;
-
-	if (node->trie[chunk] != NULL) return -1;
-
-	node->used++;
-	node->trie[chunk] = child;
-
-	return 0;
-}
 #endif
 
 /* MATCH FUNCTIONS */
