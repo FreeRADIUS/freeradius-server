@@ -136,11 +136,16 @@ static int cf_htrie_key_parse(TALLOC_CTX *ctx, void *out, tmpl_rules_t const *t_
 	fr_assert(!fr_type_is_void(inst->ktype));
 
 	/*
-	 *	If we're not automatically determining the htrie type,
-	 *	or the ktype hasn't changed, then don't bother figuring
+	 *	The user set the htrie type.  Don't replace that type
+	 *	with the type for the key.
+	 */
+	if (!inst->htrie_auto) goto finish;
+
+	/*
+	 *	If the ktype hasn't changed, then don't bother figuring
 	 *	out the htrie type.
 	 */
-	if ((!inst->htrie_auto || (old_ktype == inst->ktype)) && !set_type) goto finish;
+	if ((old_ktype == inst->ktype) && !set_type) goto finish;
 
 	/*
 	 *	We need to figure out the htrie type based on the key type
