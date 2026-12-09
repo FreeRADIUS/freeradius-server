@@ -2979,43 +2979,46 @@ int fr_trie_delete(fr_trie_t *ft, void const *data)
 typedef struct {
 	uint8_t		key[MAX_KEY_BYTES + 1];	//!< Key of the first entry found.
 	size_t		keylen;			//!< Length of the key in bits.
-	bool		found;			//!< Whether the walk found an entry.
+	void		*data;			//!< Data of the first entry found, or NULL.
 } trie_first_ctx_t;
 
-/** Copy the key of the first entry which a walk visits, and stop the walk
+/** Copy the key and the data of the first entry which a walk visits, and stop the walk
  *
  */
-static int _trie_first_cb(uint8_t const *key, size_t keylen, UNUSED void *data, void *uctx)
+static int _trie_first_cb(uint8_t const *key, size_t keylen, void *data, void *uctx)
 {
 	trie_first_ctx_t *first = uctx;
 
 	memcpy(first->key, key, BYTES(keylen));
 	first->keylen = keylen;
-	first->found = true;
+	first->data = data;
 
 	return -1;
 }
 
-/** Remove every entry whose key begins with a prefix, and free the data (if a free function was specified)
+/** Find the first entry whose key begins with a prefix
  *
  *  The prefix is the key of "data".  An entry whose key is equal to
- *  the prefix is removed.
+ *  the prefix begins with the prefix.  The first entry is the entry
+ *  with the smallest key.
  *
- * @param[in] ft	to remove data from.
+ * @param[out] first	the key and the data of the entry.  first->data
+ *			is NULL when no entry begins with the prefix.
+ * @param[in] ft	to search in.
  * @param[in] data	which has the prefix as its key.
  * @return
- *	- >=0 the number of entries which were removed.
+ *	- 0 on success.  Check first->data for the result.
  *	- <0 on error.
  */
-CC_NO_UBSAN(function) /* UBSAN: false positive - htrie call with first argument of void * trips --fsanitize=function */
-int fr_trie_delete_prefix(fr_trie_t *ft, void const *data)
+CC_NO_UBSAN(function) /* UBSAN: false positive - get_key call with last argument of void * trips --fsanitize=function */
+static int trie_first_prefix(trie_first_ctx_t *first, fr_trie_t *ft, void const *data)
 {
-	fr_trie_user_t		*user = (fr_trie_user_t *) ft;
-	fr_trie_ctx_t		*uctx = talloc_get_type_abort(user->data, fr_trie_ctx_t);
-	uint8_t			*key;
-	size_t			keylen;
-	int			removed = 0;
-	trie_first_ctx_t	first;
+	fr_trie_user_t	*user = (fr_trie_user_t *) ft;
+	fr_trie_ctx_t	*uctx = talloc_get_type_abort(user->data, fr_trie_ctx_t);
+	uint8_t		*key;
+	size_t		keylen;
+
+	first->data = NULL;
 
 	key = &uctx->buffer[0];
 	keylen = sizeof(uctx->buffer) * 8;
@@ -3030,21 +3033,79 @@ int fr_trie_delete_prefix(fr_trie_t *ft, void const *data)
 	}
 
 	/*
+	 *	The callback stops the walk at the first entry, which
+	 *	makes the walk return an error.
+	 */
+	(void) fr_trie_walk_prefix(ft, key, keylen, first, _trie_first_cb);
+
+	return 0;
+}
+
+/** Find the first entry whose key begins with a prefix, returning the data
+ *
+ *  The prefix is the key of "data".  An entry whose key is equal to
+ *  the prefix begins with the prefix.  The first entry is the entry
+ *  with the smallest key.
+ *
+ *  A caller which removes each entry that this function finds, and
+ *  calls this function again, visits every entry which begins with
+ *  the prefix.  The caller does not need a walk callback, and may
+ *  remove the entry in any way.
+ *
+ * @param[out] found	the first entry, or NULL if no entry begins with the prefix.
+ * @param[in] ft	to search in.
+ * @param[in] data	which has the prefix as its key.
+ * @return
+ *	- 0 on success.  Check found for the result.
+ *	- <0 on error.
+ */
+CC_NO_UBSAN(function) /* UBSAN: false positive - htrie call with first argument of void * trips --fsanitize=function */
+int fr_trie_first_prefix(void **found, fr_trie_t *ft, void const *data)
+{
+	trie_first_ctx_t first;
+
+	*found = NULL;
+
+	if (trie_first_prefix(&first, ft, data) < 0) return -1;
+
+	*found = first.data;
+
+	return 0;
+}
+
+/** Remove every entry whose key begins with a prefix, and free the data (if a free function was specified)
+ *
+ *  The prefix is the key of "data".  An entry whose key is equal to
+ *  the prefix is removed.
+ *
+ * @param[in] ft	to remove data from.
+ * @param[in] data	which has the prefix as its key.
+ * @return
+ *	- >=0 the number of entries which were removed.
+ *	- <0 on error.
+ */
+int fr_trie_delete_prefix(fr_trie_t *ft, void const *data)
+{
+	fr_trie_user_t		*user = (fr_trie_user_t *) ft;
+	fr_trie_ctx_t		*uctx = talloc_get_type_abort(user->data, fr_trie_ctx_t);
+	int			removed = 0;
+	trie_first_ctx_t	first;
+
+	/*
 	 *	A remove can free the nodes which a walk is standing
 	 *	on, so the entries cannot be removed from inside one
-	 *	walk.  Find the first entry below the prefix, stop the
-	 *	walk, and remove that entry by its own key.  Repeat
-	 *	until the walk does not find an entry.
+	 *	walk.  Find the first entry below the prefix, and
+	 *	remove that entry by its own key.  Repeat until no
+	 *	entry is found.
 	 */
 	for (;;) {
 		void *found;
 
-		first.found = false;
-		(void) fr_trie_walk_prefix(ft, key, keylen, &first, _trie_first_cb);
-		if (!first.found) break;
+		if (trie_first_prefix(&first, ft, data) < 0) return -1;
+		if (!first.data) break;
 
 		found = fr_trie_remove_by_key(ft, first.key, first.keylen);
-		if (!fr_cond_assert(found != NULL)) return -1;
+		if (!fr_cond_assert(found == first.data)) return -1;
 
 		if (uctx->free_data) uctx->free_data(found);
 		removed++;

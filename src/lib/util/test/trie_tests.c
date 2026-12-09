@@ -886,17 +886,25 @@ static void test_trie_delete_prefix(void)
 }
 
 /*
- *	Only a prefix trie can delete by prefix.  The other stores must
- *	refuse, and must not remove anything.
+ *	Only a prefix trie can find by prefix.  A caller removes the
+ *	items which begin with a prefix by finding the first item, and
+ *	deleting that item, until no item is found.
  */
-static void test_htrie_delete_prefix(void)
+static void test_htrie_first_prefix(void)
 {
 	fr_htrie_t	*ht;
 	model_t		*model;
 	model_entry_t	*a, *b, *c, prefix;
+	void		*found = NULL;
+	int		removed = 0;
 
-	model = talloc_zero(NULL, model_t);
-	TEST_ASSERT(model != NULL);
+	/*
+	 *	The clang static analyser does not see that TEST_ASSERT() aborts
+	 *	the test, and reports the writes to the entries below as writes
+	 *	through NULL.  The analyser models the exit of MEM() as never
+	 *	returning.
+	 */
+	MEM(model = talloc_zero(NULL, model_t));
 
 	a = &model->entry[0];
 	b = &model->entry[1];
@@ -907,32 +915,36 @@ static void test_htrie_delete_prefix(void)
 	memset(&prefix, 0, sizeof(prefix));
 	memcpy(prefix.key, "user1/", 6); prefix.keylen = 48;
 
-	TEST_CASE("A htrie of type trie deletes the entries below the prefix");
-	ht = fr_htrie_alloc(model, FR_HTRIE_TRIE, NULL, NULL, model_get_key, model_free_data);
+	TEST_CASE("A htrie of type trie finds the items which begin with the prefix, in key order");
+	ht = fr_htrie_alloc(model, FR_HTRIE_TRIE, NULL, NULL, model_get_key, NULL);
 	TEST_ASSERT(ht != NULL);
 
-	TEST_CHECK(fr_htrie_insert(ht, a) == 0);
-	TEST_CHECK(fr_htrie_insert(ht, b) == 0);
 	TEST_CHECK(fr_htrie_insert(ht, c) == 0);
+	TEST_CHECK(fr_htrie_insert(ht, b) == 0);
+	TEST_CHECK(fr_htrie_insert(ht, a) == 0);
 
-	model_free_count = 0;
-	TEST_CHECK(fr_htrie_delete_prefix(ht, &prefix) == 2);
-	TEST_CHECK(model_free_count == 2);
-	TEST_CHECK(a->visited && b->visited && !c->visited);
+	TEST_CHECK((fr_htrie_first_prefix(&found, ht, &prefix) == 0) && (found == a));
 
-	{
-		void *found = NULL;
+	while ((fr_htrie_first_prefix(&found, ht, &prefix) == 0) && found) {
+		TEST_CHECK(found == ((removed == 0) ? a : b));
+		TEST_CHECK(fr_htrie_delete(ht, found) == 0);
+		removed++;
 
-		TEST_CHECK((fr_htrie_match(&found, ht, c) == 0) && (found == c));
+		if (removed > 2) break;
 	}
+	TEST_CHECK(removed == 2);
+	TEST_MSG("removed %d items, expected 2", removed);
+
+	TEST_CHECK((fr_htrie_match(&found, ht, c) == 0) && (found == c));
 	talloc_free(ht);
 
-	TEST_CASE("A htrie of type rb refuses to delete by prefix");
+	TEST_CASE("A htrie of type rb returns an error");
 	ht = fr_htrie_alloc(model, FR_HTRIE_RB, NULL, model_entry_cmp, NULL, NULL);
 	TEST_ASSERT(ht != NULL);
 
 	TEST_CHECK(fr_htrie_insert(ht, c) == 0);
-	TEST_CHECK(fr_htrie_delete_prefix(ht, &prefix) < 0);
+	TEST_CHECK(fr_htrie_first_prefix(&found, ht, &prefix) < 0);
+	TEST_CHECK(found == NULL);
 	TEST_CHECK(fr_htrie_num_elements(ht) == 1);
 
 	talloc_free(model);
@@ -952,6 +964,6 @@ TEST_LIST = {
 	{ "trie_model_dense",		test_trie_model_dense },
 	{ "trie_model_sparse",		test_trie_model_sparse },
 	{ "trie_delete_prefix",		test_trie_delete_prefix },
-	{ "htrie_delete_prefix",	test_htrie_delete_prefix },
+	{ "htrie_first_prefix",		test_htrie_first_prefix },
 	TEST_TERMINATOR
 };

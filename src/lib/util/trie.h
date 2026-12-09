@@ -87,6 +87,8 @@ int		fr_trie_remove(void **removed, fr_trie_t *ft, void const *data) CC_HINT(non
 
 int		fr_trie_delete(fr_trie_t *ft, void const *data) CC_HINT(nonnull);
 
+int		fr_trie_first_prefix(void **found, fr_trie_t *ft, void const *data) CC_HINT(nonnull);
+
 int		fr_trie_delete_prefix(fr_trie_t *ft, void const *data) CC_HINT(nonnull);
 
 unsigned int	fr_trie_num_elements(fr_trie_t *ft) CC_HINT(nonnull); /* always returns 0 */
