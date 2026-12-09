@@ -1,0 +1,76 @@
+#
+#  The files module finds an entry by the longest prefix of the key, or
+#  by a key which is equal to the key.  The file "prefix" has 0.0.0.0/0,
+#  10.0.0.0/8, and 10.1.0.0/16.  "subnet" does not set "match", and the
+#  test "prefix" covers "subnet".
+#
+
+#
+#  0. "match = prefix" finds the entry for the subnet of an address.
+#
+FreeRADIUS-Client-IP-Prefix := 10.2.3.4/32
+
+subnet_prefix
+
+if (reply.Reply-Message != "10/8 subnet") {
+	test_fail
+}
+
+if (control.FreeRADIUS-Client-IP-Prefix != 10.0.0.0/8) {
+	test_fail
+}
+
+reply -= Reply-Message[*]
+control -= FreeRADIUS-Client-IP-Prefix[*]
+
+#
+#  1. "match = exact" does not find an entry for an address inside a
+#     subnet, and does not fall back to 0.0.0.0/0.
+#
+subnet_exact
+
+if (reply.Reply-Message) {
+	test_fail
+}
+
+if (control.FreeRADIUS-Client-IP-Prefix) {
+	test_fail
+}
+
+#
+#  2. "match = exact" finds an entry by the subnet of the entry.
+#
+FreeRADIUS-Client-IP-Prefix := 10.0.0.0/8
+
+subnet_exact
+
+if (reply.Reply-Message != "10/8 subnet") {
+	test_fail
+}
+
+if (control.FreeRADIUS-Client-IP-Prefix != 10.0.0.0/8) {
+	test_fail
+}
+
+reply -= Reply-Message[*]
+control -= FreeRADIUS-Client-IP-Prefix[*]
+
+#
+#  3. With "match = exact", Fall-Through in the entry for 10.1.0.0/16
+#     does not continue to the entry for 10.0.0.0/8.
+#
+FreeRADIUS-Client-IP-Prefix := 10.1.0.0/16
+
+subnet_exact
+
+if (reply.Reply-Message[0] != '10.1/16 subnet') {
+	test_fail
+}
+
+if (reply.Reply-Message[*] =~ /10\/8/) {
+	test_fail
+}
+
+reply -= Reply-Message[*]
+
+test_pass

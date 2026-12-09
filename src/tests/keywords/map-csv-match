@@ -1,0 +1,86 @@
+#
+#  PRE: map
+#
+#  The csv module finds a row by the longest prefix of the key, or by a
+#  key which is equal to the key.  csv-subnet.conf has 10.0.0.0/8, and
+#  10.1.0.0/16 inside 10.0.0.0/8.  The module must load both rows.
+#
+
+#
+#  0. "match" is not set, and the key is a prefix.  The module matches
+#     by prefix.
+#
+FreeRADIUS-Client-IP-Prefix := 10.1.2.3/32
+map csv_subnet FreeRADIUS-Client-IP-Prefix {
+	reply.Filter-Id := 'name'
+}
+if (reply.Filter-Id != 'ten-one') {
+	test_fail
+}
+reply -= Filter-Id[*]
+
+FreeRADIUS-Client-IP-Prefix := 10.2.3.4/32
+map csv_subnet FreeRADIUS-Client-IP-Prefix {
+	reply.Filter-Id := 'name'
+}
+if (reply.Filter-Id != 'ten') {
+	test_fail
+}
+reply -= Filter-Id[*]
+
+FreeRADIUS-Client-IP-Prefix := 192.168.1.1/32
+map csv_subnet FreeRADIUS-Client-IP-Prefix {
+	reply.Filter-Id := 'name'
+}
+if (reply.Filter-Id) {
+	test_fail
+}
+
+#
+#  1. "match = prefix" matches by prefix.
+#
+FreeRADIUS-Client-IP-Prefix := 10.1.2.3/32
+map csv_subnet_prefix FreeRADIUS-Client-IP-Prefix {
+	reply.Filter-Id := 'name'
+}
+if (reply.Filter-Id != 'ten-one') {
+	test_fail
+}
+reply -= Filter-Id[*]
+
+#
+#  2. "match = exact" does not find a row for an address inside a
+#     subnet.
+#
+map csv_subnet_exact FreeRADIUS-Client-IP-Prefix {
+	reply.Filter-Id := 'name'
+}
+if (reply.Filter-Id) {
+	test_fail
+}
+
+#
+#  3. "match = exact" finds each row by the subnet of the row.  The row
+#     for 10.1.0.0/16 is a row of its own, and not a second row for
+#     10.0.0.0/8.
+#
+FreeRADIUS-Client-IP-Prefix := 10.1.0.0/16
+map csv_subnet_exact FreeRADIUS-Client-IP-Prefix {
+	reply.Filter-Id := 'name'
+}
+if (reply.Filter-Id != 'ten-one') {
+	test_fail
+}
+reply -= Filter-Id[*]
+
+FreeRADIUS-Client-IP-Prefix := 10.0.0.0/8
+map csv_subnet_exact FreeRADIUS-Client-IP-Prefix {
+	reply.Filter-Id := 'name'
+}
+if (reply.Filter-Id != 'ten') {
+	test_fail
+}
+
+reply -= Filter-Id[*]
+
+success
