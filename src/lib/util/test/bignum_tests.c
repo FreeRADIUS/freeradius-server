@@ -30,6 +30,15 @@ static void test_init(void);
 #include <freeradius-devel/util/bignum.h>
 #include <freeradius-devel/util/version.h>
 
+/*
+ *	The clang static analyser does not see that a failed TEST_CHECK()
+ *	fails the test.  The analyser follows the path where a function
+ *	under test returned an error and wrote nothing, and reports the
+ *	next read of the output buffer as a read of an undefined value.
+ *
+ *	Each test initialises its output buffer to zero.
+ */
+
 static TALLOC_CTX *autofree;
 
 static void test_init(void)
@@ -55,6 +64,13 @@ static uint8_t const serial[] = {
 };
 
 #ifdef HAVE_OPENSSL_BN_H
+/*
+ *	A BIGNUM test which expects a first byte of zero from the first
+ *	write initialises the first byte of its output buffer to POISON.
+ *	A function which writes nothing then still fails the test.
+ */
+#define POISON 0xa5
+
 /*
  *	The negative of `serial`, in 20-byte two's complement.  Only the
  *	BIGNUM tests use the negative serial.
@@ -99,7 +115,7 @@ static void test_trim(void)
 
 static void test_copy_fixed(void)
 {
-	uint8_t		buff[4];
+	uint8_t		buff[4] = {};
 	fr_dbuff_t	out;
 	fr_dbuff_t	*in;
 	ssize_t		slen;
@@ -181,7 +197,7 @@ static void check_round_trip(uint8_t const *in, size_t inlen, char const *dec, s
 	BN_CTX	*ctx = fr_bignum_bn_ctx();
 	BIGNUM	*bn;
 	char	*out_dec;
-	uint8_t	out[64];
+	uint8_t	out[64] = { POISON };
 
 	TEST_ASSERT(ctx != NULL);
 	BN_CTX_start(ctx);
@@ -224,7 +240,7 @@ static void test_to_bn_reuse(void)
 {
 	BN_CTX	*ctx = fr_bignum_bn_ctx();
 	BIGNUM	*bn;
-	uint8_t	out[1];
+	uint8_t	out[1] = { POISON };
 
 	TEST_ASSERT(ctx != NULL);
 	BN_CTX_start(ctx);
@@ -255,7 +271,7 @@ static void test_from_bn_fixed(void)
 {
 	BN_CTX	*ctx = fr_bignum_bn_ctx();
 	BIGNUM	*bn;
-	uint8_t	out[4];
+	uint8_t	out[4] = {};
 	ssize_t	slen;
 
 	TEST_ASSERT(ctx != NULL);
