@@ -1016,8 +1016,7 @@ int eapttls_process(eap_handler_t *handler, tls_session_t *tls_session)
 	/*
 	 *	Allocate a fake REQUEST structure.
 	 */
-	fake = request_alloc_fake(request);
-	rad_assert(!fake->packet->vps);
+	MEM(fake = request_alloc_fake(request));
 
 	fake->eap_inner_tunnel = true;
 
@@ -1062,8 +1061,7 @@ int eapttls_process(eap_handler_t *handler, tls_session_t *tls_session)
 				/*
 				 *	Create & remember a User-Name
 				 */
-				t->username = fr_pair_make(t, NULL, "User-Name", NULL, T_OP_EQ);
-				rad_assert(t->username != NULL);
+				MEM(t->username = fr_pair_make(t, NULL, "User-Name", NULL, T_OP_EQ));
 
 				fr_pair_value_bstrncpy(t->username, vp->vp_octets + 5, vp->vp_length - 5);
 
@@ -1076,8 +1074,7 @@ int eapttls_process(eap_handler_t *handler, tls_session_t *tls_session)
 				 */
 				if (t->default_method != 0) {
 					RDEBUG("Setting default EAP type for tunneled EAP session");
-					vp = fr_pair_afrom_num(fake, PW_EAP_TYPE, 0);
-					rad_assert(vp != NULL);
+					MEM(vp = fr_pair_afrom_num(fake, PW_EAP_TYPE, 0));
 					vp->vp_integer = t->default_method;
 					fr_pair_add(&fake->config, vp);
 				}
@@ -1195,7 +1192,9 @@ int eapttls_process(eap_handler_t *handler, tls_session_t *tls_session)
 	chbind = eap_chbind_vp2packet(fake, fake->packet->vps);
 	if (chbind) {
 		PW_CODE chbind_code;
-		CHBIND_REQ *req = talloc_zero(fake, CHBIND_REQ);
+		CHBIND_REQ *req;
+
+		MEM(req = talloc_zero(fake, CHBIND_REQ));
 
 		RDEBUG("received chbind request");
 		req->request = chbind;
@@ -1268,7 +1267,7 @@ int eapttls_process(eap_handler_t *handler, tls_session_t *tls_session)
 			/*
 			 *	Set up the callbacks for the tunnel
 			 */
-			tunnel = talloc_zero(request, eap_tunnel_data_t);
+			MEM(tunnel = talloc_zero(request, eap_tunnel_data_t));
 			tunnel->tls_session = tls_session;
 			tunnel->callback = eapttls_postproxy;
 

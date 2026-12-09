@@ -291,8 +291,7 @@ static void eap_teap_append_crypto_binding(REQUEST *request, tls_session_t *tls_
 
 	buflen = sizeof(struct crypto_binding_buffer) - 1/*outer_tlvs*/ + olen;
 
-	buf = talloc_zero_array(request, uint8_t, buflen);
-	rad_assert(buf != NULL);
+	MEM(buf = talloc_zero_array(request, uint8_t, buflen));
 
 	cbb = (struct crypto_binding_buffer *)buf;
 
@@ -799,6 +798,7 @@ VALUE_PAIR *eap_teap_teap2vp(REQUEST *request, UNUSED SSL *ssl, uint8_t const *d
 	VALUE_PAIR	*first = NULL;
 	VALUE_PAIR	*vp = NULL;
 	DICT_ATTR const *da;
+	vp_cursor_t	cursor;
 
 	if (!teap_da) {
 		teap_da = dict_attrbyvalue(PW_FREERADIUS_EAP_TEAP_TLV, VENDORPEC_FREERADIUS);
@@ -806,8 +806,7 @@ VALUE_PAIR *eap_teap_teap2vp(REQUEST *request, UNUSED SSL *ssl, uint8_t const *d
 	}
 
 	if (!out) {
-		out = talloc(request, vp_cursor_t);
-		rad_assert(out != NULL);
+		out = &cursor;
 		fr_cursor_init(out, &first);
 	}
 
@@ -1696,8 +1695,7 @@ static PW_CODE eap_teap_validate_crypto_binding(REQUEST *request, UNUSED eap_han
 
 	buflen = sizeof(struct crypto_binding_buffer) - 1/*outer_tlvs*/ + olen;
 
-	buf = talloc_zero_array(request, uint8_t, buflen);
-	rad_assert(buf != NULL);
+	MEM(buf = talloc_zero_array(request, uint8_t, buflen));
 
 	cbb = (struct crypto_binding_buffer *)buf;
 
@@ -1871,8 +1869,7 @@ static PW_CODE eap_teap_process_tlvs(REQUEST *request, eap_handler_t *eap_sessio
 	/*
 	 * Allocate a fake REQUEST structure.
 	 */
-	fake = request_alloc_fake(request);
-	rad_assert(!fake->packet->vps);
+	MEM(fake = request_alloc_fake(request));
 
 	fake->eap_inner_tunnel = true;
 

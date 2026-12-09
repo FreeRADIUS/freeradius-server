@@ -129,18 +129,18 @@ static int eap_fast_init_keys(REQUEST *request, tls_session_t *tls_session)
 		return -1;
 	}
 	ksize = ret;
-	buf = talloc_size(request, ksize + sizeof(*t->keyblock));
+	MEM(buf = talloc_size(request, ksize + sizeof(*t->keyblock)));
 
-	t->keyblock = talloc(t, eap_fast_keyblock_t);
+	MEM(t->keyblock = talloc(t, eap_fast_keyblock_t));
 
 	eap_fast_tls_gen_challenge(tls_session->ssl, SSL_version(tls_session->ssl), buf, ksize + sizeof(*t->keyblock), "key expansion");
 	memcpy(t->keyblock, &buf[ksize], sizeof(*t->keyblock));
 	memset(buf, 0, ksize + sizeof(*t->keyblock));
 
-	t->simck = talloc_size(t, EAP_FAST_SIMCK_LEN);
+	MEM(t->simck = talloc_size(t, EAP_FAST_SIMCK_LEN));
 	memcpy(t->simck, t->keyblock, EAP_FAST_SKS_LEN);	/* S-IMCK[0] = session_key_seed */
 
-	t->cmk = talloc_size(t, EAP_FAST_CMK_LEN);	/* note that CMK[0] is not defined */
+	MEM(t->cmk = talloc_size(t, EAP_FAST_CMK_LEN));	/* note that CMK[0] is not defined */
 	t->imckc = 0;
 
 	talloc_free(buf);
@@ -169,10 +169,10 @@ static void eap_fast_update_icmk(REQUEST *request, tls_session_t *tls_session, u
          *
          * RFC 4851 section 5.4 - EAP Master Session Key Generation
          */
-	t->msk = talloc_size(t, EAP_FAST_KEY_LEN);
+	MEM(t->msk = talloc_size(t, EAP_FAST_KEY_LEN));
 	T_PRF(t->simck, EAP_FAST_SIMCK_LEN, "Session Key Generating Function", NULL, 0, t->msk, EAP_FAST_KEY_LEN);
 
-	t->emsk = talloc_size(t, EAP_EMSK_LEN);
+	MEM(t->emsk = talloc_size(t, EAP_EMSK_LEN));
 	T_PRF(t->simck, EAP_FAST_SIMCK_LEN, "Extended Session Key Generating Function", NULL, 0, t->emsk, EAP_EMSK_LEN);
 }
 
@@ -657,6 +657,7 @@ VALUE_PAIR *eap_fast_fast2vp(REQUEST *request, SSL *ssl, uint8_t const *data, si
 	VALUE_PAIR	*first = NULL;
 	VALUE_PAIR	*vp = NULL;
 	DICT_ATTR const *da;
+	vp_cursor_t	cursor;
 
 	if (!fast_da) {
 		fast_da = dict_attrbyvalue(PW_FREERADIUS_EAP_FAST_TLV, VENDORPEC_FREERADIUS);
@@ -664,8 +665,7 @@ VALUE_PAIR *eap_fast_fast2vp(REQUEST *request, SSL *ssl, uint8_t const *data, si
 	}
 
 	if (!out) {
-		out = talloc(request, vp_cursor_t);
-		rad_assert(out != NULL);
+		out = &cursor;
 		fr_cursor_init(out, &first);
 	}
 
@@ -955,8 +955,7 @@ static PW_CODE eap_fast_eap_payload(REQUEST *request, eap_handler_t *eap_session
 	/*
 	 * Allocate a fake REQUEST structure.
 	 */
-	fake = request_alloc_fake(request);
-	rad_assert(!fake->packet->vps);
+	MEM(fake = request_alloc_fake(request));
 
 	fake->eap_inner_tunnel = true;
 

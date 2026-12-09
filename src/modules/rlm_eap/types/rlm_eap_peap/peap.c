@@ -789,8 +789,7 @@ rlm_rcode_t eappeap_process(eap_handler_t *handler, tls_session_t *tls_session, 
 		return RLM_MODULE_REJECT;
 	}
 
-	fake = request_alloc_fake(request);
-	rad_assert(!fake->packet->vps);
+	MEM(fake = request_alloc_fake(request));
 
 	fake->eap_inner_tunnel = true;
 
@@ -1032,7 +1031,7 @@ rlm_rcode_t eappeap_process(eap_handler_t *handler, tls_session_t *tls_session, 
 			/*
 			 *	Set up the callbacks for the tunnel
 			 */
-			tunnel = talloc_zero(request, eap_tunnel_data_t);
+			MEM(tunnel = talloc_zero(request, eap_tunnel_data_t));
 			tunnel->tls_session = tls_session;
 			tunnel->callback = eappeap_postproxy;
 
