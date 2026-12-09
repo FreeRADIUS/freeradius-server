@@ -40,13 +40,18 @@ foreach i (%range(20)) {
 	#  The map only lists the replica after a remap succeeds, so keep
 	#  remapping until one does.
 	#
-	timeout 1s {
-		if (%redis.remap() == 'success') {
-			redisreplica = %redis.node(control.IP-Pool.Name, 1)
-			if (redisreplica != '') {
-				break
+	try {
+		timeout 1s {
+			if (%redis.remap() == 'success') {
+				redisreplica = %redis.node(control.IP-Pool.Name, 1)
+				if (redisreplica != '') {
+					break
+				}
 			}
 		}
+	}
+	catch timeout {
+		ok
 	}
 	%delay(0.5)
 }
@@ -97,8 +102,13 @@ if (takeoverresult != 'OK') {
 
 #  Allow time for the takeover to propagate to other nodes
 foreach i (%range(20)) {
-	timeout 1s {
-		%redis.remap(%{redisreplica})
+	try {
+		timeout 1s {
+			%redis.remap(%{redisreplica})
+		}
+	}
+	catch timeout {
+		ok
 	}
 
 	if (%redis.node(control.IP-Pool.Name, 0) == redisreplica) {
@@ -118,12 +128,17 @@ foreach i (%range(20)) {
 	#  node sits in the trunk backlog with no timeout of its own, so cap
 	#  each attempt rather than letting one hang until max_request_time.
 	#
-	timeout 2s {
-		redis_ippool.recv.Access-Request
-		if (updated) {
-			allocresult = 'ok'
-			break
+	try {
+		timeout 2s {
+			redis_ippool.recv.Access-Request
+			if (updated) {
+				allocresult = 'ok'
+				break
+			}
 		}
+	}
+	catch timeout {
+		ok
 	}
 	%delay(0.5)
 }

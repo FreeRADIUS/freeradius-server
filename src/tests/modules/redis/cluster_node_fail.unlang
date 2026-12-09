@@ -44,15 +44,22 @@ if (takeoverresult != 'OK') {
 foreach i (%range(20)) {
 	#
 	#  Keep remapping the cluster.  The remap can wait on a node which is
-	#  not answering, so bound each attempt and retry.
+	#  not answering, so bound each attempt and retry.  An attempt which
+	#  runs out of time returns timeout, which ends the request unless
+	#  it is caught.
 	#
-	timeout 1s {
-		try {
-			%redis.remap(%{redisreplica})
+	try {
+		timeout 1s {
+			try {
+				%redis.remap(%{redisreplica})
+			}
+			catch fail {
+				ok
+			}
 		}
-		catch fail {
-			ok
-		}
+	}
+	catch timeout {
+		ok
 	}
 
 	if (%redis.node('b', 0) == redisreplica) {
