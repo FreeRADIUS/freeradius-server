@@ -1157,13 +1157,24 @@ int eapttls_process(eap_handler_t *handler, tls_session_t *tls_session)
 			}
 
 			/*
+			 *	NEVER copy MS-CHAP-Challenge, for the same reason as CHAP-Challenge
+			 *	below.  The challenge in the tunnel must come from the TLS session, and
+			 *	challenge_ok() checks the challenge only when diameter2vp() decodes it.
+			 *	A copy from outside of the tunnel would skip that check.
+			 */
+			if ((vp->da->vendor == VENDORPEC_MICROSOFT) && (vp->da->attr == PW_MSCHAP_CHALLENGE)) {
+				continue;
+			}
+
+			/*
 			 *	Some attributes are handled specially.
 			 */
 			if (!vp->da->vendor) switch (vp->da->attr) {
+
 			/*
 			 *	NEVER copy Message-Authenticator,
-			 *	EAP-Message, or State.  They're
-			 *	only for outside of the tunnel.
+			 *	EAP-Message, or State.  They're only
+			 *	for outside of the tunnel.
 			 */
 			case PW_USER_NAME:
 			case PW_USER_PASSWORD:
