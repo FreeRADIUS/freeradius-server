@@ -1198,6 +1198,36 @@ static inline CC_HINT(always_inline) int virtual_server_compile_finally_sections
 	return 0;
 }
 
+/** Warn about subsections of a listen section which aren't parsed.
+ *
+ *  A misspelled subsection, such as `limt { ... }`, would otherwise be ignored without a warning.  This check
+ *  runs after every protocol module has been instantiated.
+ *
+ * @param[in] cs	the listen section, or a parsed subsection of the listen section.
+ */
+static void listen_warn_unused(CONF_SECTION *cs)
+{
+	cf_section_foreach(cs, subcs) {
+		char const *name = cf_section_name1(subcs);
+		char const *name2;
+
+		/*
+		 *	A parsed subsection can still hold a misspelled subsection.
+		 */
+		if (cf_item_is_parsed(subcs)) {
+			listen_warn_unused(subcs);
+			continue;
+		}
+
+		name2 = cf_section_name2(subcs);
+		if (!name2) {
+			cf_log_warn(subcs, "Ignoring '%s {' - it is unused", name);
+		} else {
+			cf_log_warn(subcs, "Ignoring '%s %s {' - it is unused", name, name2);
+		}
+	}
+}
+
 /*
  *	Check for 'send FOO' and 'recv BAR' which are unused.
  */
@@ -2054,6 +2084,18 @@ int virtual_servers_instantiate(void)
 	if (modules_instantiate(proto_modules) < 0) {
 		PERROR("Failed instantiating protocol modules");
 		return -1;
+	}
+
+	/*
+	 *	The listeners and the transports have now parsed every subsection, check for mis-spellings.
+	 */
+	for (i = 0; i < server_cnt; i++) {
+		CONF_SECTION *server_cs = virtual_servers[i]->server_cs;
+		CONF_SECTION *listen_cs = NULL;
+
+		while ((listen_cs = cf_section_find_next(server_cs, listen_cs, "listen", CF_IDENT_ANY))) {
+			listen_warn_unused(listen_cs);
+		}
 	}
 
 	return 0;

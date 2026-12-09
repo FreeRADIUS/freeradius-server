@@ -573,8 +573,12 @@ TCP transport.
 Since UDP and TCP are similar, the majority of the configuration items
 are the same for both of them.
 
+The `tcp` subsection below is commented out, because this listener has
+`transport = udp`.  The server warns about a subsection of a `listen`
+section which the server does not use.
+
 ----
-		tcp {
+##		tcp {
 ----
 
 ipaddr:: The IP address where FreeRADIUS accepts packets.
@@ -583,7 +587,7 @@ It has the same definition and meaning as the UDP `ipaddr`
 configuration above.
 
 ----
-			ipaddr = *
+##			ipaddr = *
 
 ----
 
@@ -595,7 +599,7 @@ port:: the TCP where FreeRADIUS accepts packets.
 The default port for Access-Accept packets is `1812`.
 
 ----
-			port = 1812
+##			port = 1812
 
 ----
 
@@ -618,7 +622,7 @@ source networks.
 If dynamic clients are not allowed, then this section is ignored.
 
 ----
-			networks {
+##			networks {
 ----
 
 allow:: Allow packets from a network.
@@ -638,11 +642,11 @@ The allow / deny checks are organised by address. The order of the
 items given here does not matter.
 
 ----
-				allow = 127/8
-				allow = 192.0.2/24
+##				allow = 127/8
+##				allow = 192.0.2/24
 #				deny = 127.0.0/24
-			}
-		}
+##			}
+##		}
 	}
 
 	listen authentication {
