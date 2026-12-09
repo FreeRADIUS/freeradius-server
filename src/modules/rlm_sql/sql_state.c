@@ -176,7 +176,7 @@ int sql_state_entries_from_cs(fr_trie_t *states, CONF_SECTION *cs)
 		/*
 		 *	No existing match, create a new entry
 		 */
-		entry = fr_trie_match_by_key(states, state, len );
+		entry = fr_trie_find_by_key(states, state, len );
 		if (!entry) {
 			MEM(entry = talloc(states, sql_state_entry_t));
 			entry->sql_state = talloc_strdup(entry, state);
@@ -203,5 +203,5 @@ int sql_state_entries_from_cs(fr_trie_t *states, CONF_SECTION *cs)
  */
 sql_state_entry_t const *sql_state_entry_find(fr_trie_t const *states, char const *sql_state)
 {
-	return fr_trie_lookup_by_key(states, sql_state, strlen(sql_state) * 8);
+	return fr_trie_find_prefix_by_key(states, sql_state, strlen(sql_state) * 8);
 }

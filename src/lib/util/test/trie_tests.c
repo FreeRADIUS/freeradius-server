@@ -64,17 +64,17 @@ static void test_trie_insert_lookup(void)
 	TEST_CHECK(fr_trie_insert_by_key(ft, key3, 32, data3) == 0);
 
 	TEST_CASE("Exact lookup finds correct data");
-	found = fr_trie_lookup_by_key(ft, key1, 32);
+	found = fr_trie_find_prefix_by_key(ft, key1, 32);
 	TEST_CHECK(found == data1);
 
-	found = fr_trie_lookup_by_key(ft, key2, 32);
+	found = fr_trie_find_prefix_by_key(ft, key2, 32);
 	TEST_CHECK(found == data2);
 
-	found = fr_trie_lookup_by_key(ft, key3, 32);
+	found = fr_trie_find_prefix_by_key(ft, key3, 32);
 	TEST_CHECK(found == data3);
 
 	TEST_CASE("Lookup non-existent key returns NULL");
-	found = fr_trie_lookup_by_key(ft, missing, 32);
+	found = fr_trie_find_prefix_by_key(ft, missing, 32);
 	TEST_CHECK(found == NULL);
 
 	talloc_free(ft);
@@ -100,7 +100,7 @@ static void test_trie_insert_duplicate(void)
 	TEST_CHECK(fr_trie_insert_by_key(ft, key, 32, data2) < 0);
 
 	TEST_CASE("Original data is preserved");
-	TEST_CHECK(fr_trie_lookup_by_key(ft, key, 32) == data1);
+	TEST_CHECK(fr_trie_find_prefix_by_key(ft, key, 32) == data1);
 
 	talloc_free(ft);
 }
@@ -130,49 +130,49 @@ static void test_trie_longest_prefix(void)
 		uint8_t	k24[] = { 10, 0, 0 };
 
 		TEST_CHECK(fr_trie_insert_by_key(ft, k8, 8, net8) == 0);
-		found = fr_trie_match_by_key(ft, k8, 8);
+		found = fr_trie_find_by_key(ft, k8, 8);
 		TEST_CHECK(found == net8);
 
 		TEST_CHECK(fr_trie_insert_by_key(ft, k16, 16, net16) == 0);
-		found = fr_trie_match_by_key(ft, k8, 8);
+		found = fr_trie_find_by_key(ft, k8, 8);
 		TEST_CHECK(found == net8);
-		found = fr_trie_match_by_key(ft, k16, 16);
+		found = fr_trie_find_by_key(ft, k16, 16);
 		TEST_CHECK(found == net16);
 
 		TEST_CHECK(fr_trie_insert_by_key(ft, k24, 24, net24) == 0);
-		found = fr_trie_match_by_key(ft, k8, 8);
+		found = fr_trie_find_by_key(ft, k8, 8);
 		TEST_CHECK(found == net8);
-		found = fr_trie_match_by_key(ft, k16, 16);
+		found = fr_trie_find_by_key(ft, k16, 16);
 		TEST_CHECK(found == net16);
-		found = fr_trie_match_by_key(ft, k24, 24);
+		found = fr_trie_find_by_key(ft, k24, 24);
 		TEST_CHECK(found == net24);
 	}
 
 	TEST_CASE("Longest prefix lookup for 10.0.0.5 returns 10.0.0/24");
 	{
 		uint8_t host[] = { 10, 0, 0, 5 };
-		found = fr_trie_lookup_by_key(ft, host, 32);
+		found = fr_trie_find_prefix_by_key(ft, host, 32);
 		TEST_CHECK(found == net24);
 	}
 
 	TEST_CASE("Longest prefix lookup for 10.0.1.5 returns 10.0/16");
 	{
 		uint8_t host[] = { 10, 0, 1, 5 };
-		found = fr_trie_lookup_by_key(ft, host, 32);
+		found = fr_trie_find_prefix_by_key(ft, host, 32);
 		TEST_CHECK(found == net16);
 	}
 
 	TEST_CASE("Longest prefix lookup for 10.1.0.1 returns 10/8");
 	{
 		uint8_t host[] = { 10, 1, 0, 1 };
-		found = fr_trie_lookup_by_key(ft, host, 32);
+		found = fr_trie_find_prefix_by_key(ft, host, 32);
 		TEST_CHECK(found == net8);
 	}
 
 	TEST_CASE("No match for 192.168.0.1");
 	{
 		uint8_t host[] = { 192, 168, 0, 1 };
-		found = fr_trie_lookup_by_key(ft, host, 32);
+		found = fr_trie_find_prefix_by_key(ft, host, 32);
 		TEST_CHECK(found == NULL);
 	}
 
@@ -202,10 +202,10 @@ static void test_trie_remove(void)
 	TEST_CHECK(removed == data1);
 
 	TEST_CASE("Removed key is no longer found");
-	TEST_CHECK(fr_trie_lookup_by_key(ft, key1, 32) == NULL);
+	TEST_CHECK(fr_trie_find_prefix_by_key(ft, key1, 32) == NULL);
 
 	TEST_CASE("Other key is still present");
-	TEST_CHECK(fr_trie_lookup_by_key(ft, key2, 32) == data2);
+	TEST_CHECK(fr_trie_find_prefix_by_key(ft, key2, 32) == data2);
 
 	TEST_CASE("Remove non-existent key returns NULL");
 	removed = fr_trie_remove_by_key(ft, key1, 32);
@@ -286,7 +286,7 @@ static void test_trie_many(void)
 	TEST_CASE("Lookup all 256 entries");
 	for (i = 0; i < 256; i++) {
 		uint8_t key[] = { 10, 0, 0, (uint8_t)i };
-		void *found = fr_trie_lookup_by_key(ft, key, 32);
+		void *found = fr_trie_find_prefix_by_key(ft, key, 32);
 
 		TEST_CHECK(found == values[i]);
 		TEST_MSG("lookup host-%d failed", i);
@@ -304,7 +304,7 @@ static void test_trie_many(void)
 	TEST_CASE("All entries removed, lookups return NULL");
 	for (i = 0; i < 256; i++) {
 		uint8_t key[] = { 10, 0, 0, (uint8_t)i };
-		TEST_CHECK(fr_trie_lookup_by_key(ft, key, 32) == NULL);
+		TEST_CHECK(fr_trie_find_prefix_by_key(ft, key, 32) == NULL);
 	}
 
 	talloc_free(ft);
@@ -337,14 +337,14 @@ static void test_trie_bit_prefix(void)
 	TEST_CASE("Lookup 10.0.0.5 returns /28");
 	{
 		uint8_t host[] = { 10, 0, 0, 5 };
-		found = fr_trie_lookup_by_key(ft, host, 32);
+		found = fr_trie_find_prefix_by_key(ft, host, 32);
 		TEST_CHECK(found == net28);
 	}
 
 	TEST_CASE("Lookup 10.0.1.5 returns /20");
 	{
 		uint8_t host[] = { 10, 0, 1, 5 };
-		found = fr_trie_lookup_by_key(ft, host, 32);
+		found = fr_trie_find_prefix_by_key(ft, host, 32);
 		TEST_CHECK(found == net20);
 	}
 
@@ -651,7 +651,7 @@ static void model_run(model_cfg_t const *cfg)
 		 *	Exact match.
 		 */
 		} else if (what < 80) {
-			found = fr_trie_match_by_key(ft, key, keylen);
+			found = fr_trie_find_by_key(ft, key, keylen);
 			TEST_CHECK(found == e);
 			TEST_MSG("%s op %d: match (%zu bits) returned %p, expected %p", cfg->name, op, keylen, found, e);
 
@@ -660,7 +660,7 @@ static void model_run(model_cfg_t const *cfg)
 		 */
 		} else if (what < 90) {
 			e = model_find_longest(model, key, keylen);
-			found = fr_trie_lookup_by_key(ft, key, keylen);
+			found = fr_trie_find_prefix_by_key(ft, key, keylen);
 			TEST_CHECK(found == e);
 			TEST_MSG("%s op %d: lookup (%zu bits) returned %p, expected %p", cfg->name, op, keylen, found, e);
 
@@ -861,7 +861,7 @@ static void test_trie_delete_prefix(void)
 				continue;
 			}
 
-			TEST_CHECK((fr_trie_match(&found, ft, e) == 0) && (found == e));
+			TEST_CHECK((fr_trie_find(&found, ft, e) == 0) && (found == e));
 			TEST_MSG("round %d: entry %zu (%zu bits) is missing after the delete", round, i, e->keylen);
 		}
 
@@ -935,7 +935,18 @@ static void test_htrie_first_prefix(void)
 	TEST_CHECK(removed == 2);
 	TEST_MSG("removed %d items, expected 2", removed);
 
-	TEST_CHECK((fr_htrie_match(&found, ht, c) == 0) && (found == c));
+	TEST_CHECK((fr_htrie_find(&found, ht, c) == 0) && (found == c));
+
+	TEST_CASE("A htrie of type trie finds the item whose key is the longest prefix of a key");
+	{
+		model_entry_t longer;
+
+		memset(&longer, 0, sizeof(longer));
+		memcpy(longer.key, "user2/aa:bb", 11); longer.keylen = 88;
+
+		TEST_CHECK((fr_htrie_find_prefix(&found, ht, &longer) == 0) && (found == c));
+		TEST_CHECK((fr_htrie_find(&found, ht, &longer) == 0) && (found == NULL));
+	}
 	talloc_free(ht);
 
 	TEST_CASE("A htrie of type rb returns an error");
@@ -945,6 +956,9 @@ static void test_htrie_first_prefix(void)
 	TEST_CHECK(fr_htrie_insert(ht, c) == 0);
 	TEST_CHECK(fr_htrie_first_prefix(&found, ht, &prefix) < 0);
 	TEST_CHECK(found == NULL);
+	TEST_CHECK(fr_htrie_find_prefix(&found, ht, c) < 0);
+	TEST_CHECK(found == NULL);
+	TEST_CHECK((fr_htrie_find(&found, ht, c) == 0) && (found == c));
 	TEST_CHECK(fr_htrie_num_elements(ht) == 1);
 
 	talloc_free(model);

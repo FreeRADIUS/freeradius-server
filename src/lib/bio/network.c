@@ -42,7 +42,7 @@ bool fr_bio_network_trie_allow(fr_trie_t const *trie, struct sockaddr const *soc
 
 	if (fr_ipaddr_from_sockaddr(&ipaddr, NULL, (struct sockaddr_storage const *) sockaddr, socklen) < 0) return false;
 
-	return (fr_trie_lookup_by_key(trie, &ipaddr.addr, ipaddr.prefix) == FR_BIO_NETWORK_ALLOW);
+	return (fr_trie_find_prefix_by_key(trie, &ipaddr.addr, ipaddr.prefix) == FR_BIO_NETWORK_ALLOW);
 }
 
 /** Create a patricia trie for doing network filtering.
@@ -79,7 +79,7 @@ fr_trie_t *fr_bio_network_trie_alloc(TALLOC_CTX *ctx, int af, fr_ipaddr_t const 
 		 *
 		 *	If instead we insert a /24, and then later a /16, we won't catch that.
 		 */
-		value = fr_trie_lookup_by_key(trie, &allow[i].addr, allow[i].prefix);
+		value = fr_trie_find_prefix_by_key(trie, &allow[i].addr, allow[i].prefix);
 		if (value) {
 			fr_strerror_printf("Cannot add duplicate / overlapping entry 'allow = %pV'",
 					   fr_box_ipaddr(allow[i]));
@@ -119,7 +119,7 @@ fr_trie_t *fr_bio_network_trie_alloc(TALLOC_CTX *ctx, int af, fr_ipaddr_t const 
 		/*
 		 *	Exact duplicates are forbidden.
 		 */
-		value = fr_trie_match_by_key(trie, &deny[i].addr, deny[i].prefix);
+		value = fr_trie_find_by_key(trie, &deny[i].addr, deny[i].prefix);
 		if (value) {
 			fr_strerror_printf("Cannot add duplicate entry 'deny = %pV'", fr_box_ipaddr(deny[i]));
 			goto fail;
@@ -128,7 +128,7 @@ fr_trie_t *fr_bio_network_trie_alloc(TALLOC_CTX *ctx, int af, fr_ipaddr_t const 
 		/*
 		 *	A "deny" can only be within a previous "allow".
 		 */
-		value = fr_trie_lookup_by_key(trie, &deny[i].addr, deny[i].prefix);
+		value = fr_trie_find_prefix_by_key(trie, &deny[i].addr, deny[i].prefix);
 		if (!value) {
 			fr_strerror_printf("The network in entry %zu - 'deny = %pV' is not "
 					   "contained within a previous 'allow'", i + 1, fr_box_ipaddr(deny[i]));

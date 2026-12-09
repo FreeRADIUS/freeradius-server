@@ -37,7 +37,6 @@ size_t fr_htrie_type_table_len = NUM_ELEMENTS(fr_htrie_type_table);
 
 static fr_htrie_funcs_t const default_funcs[] = {
 	[FR_HTRIE_HASH] = {
-		.match = (fr_htrie_find_t) fr_hash_table_find,
 		FUNC(hash_table, find),
 		FUNC(hash_table, insert),
 		FUNC(hash_table, replace),
@@ -48,7 +47,6 @@ static fr_htrie_funcs_t const default_funcs[] = {
 		.iter_next = (fr_htrie_iter_func_t) fr_hash_table_iter_next,
 	},
 	[FR_HTRIE_RB] = {
-		.match = (fr_htrie_find_t) fr_rb_find,
 		FUNC(rb, find),
 		FUNC(rb, insert),
 		FUNC(rb, replace),
@@ -59,8 +57,8 @@ static fr_htrie_funcs_t const default_funcs[] = {
 		.iter_next = (fr_htrie_iter_func_t) fr_rb_iter_next_inorder,
 	},
 	[FR_HTRIE_TRIE] = {
-		.match = (fr_htrie_find_t) fr_trie_match,
 		FUNC(trie, find),
+		.find_prefix = (fr_htrie_find_t) fr_trie_find_prefix,
 		FUNC(trie, insert),
 		FUNC(trie, replace),
 		FUNC(trie, remove),

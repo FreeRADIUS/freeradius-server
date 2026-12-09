@@ -509,7 +509,7 @@ static void fr_io_nak_insert(fr_io_thread_t *thread, fr_ipaddr_t const *src_ipad
 
 	fr_io_nak_expire(thread, now);
 
-	nak = fr_trie_match_by_key(thread->nak_trie, &src_ipaddr->addr, src_ipaddr->prefix);
+	nak = fr_trie_find_by_key(thread->nak_trie, &src_ipaddr->addr, src_ipaddr->prefix);
 	if (nak) {
 		fr_io_nak_list_remove(&thread->nak_list, nak);
 		goto do_insert;
@@ -560,7 +560,7 @@ static bool fr_io_nak_find(fr_io_thread_t *thread, fr_ipaddr_t const *src_ipaddr
 
 	fr_io_nak_expire(thread, now);
 
-	nak = fr_trie_lookup_by_key(thread->nak_trie, &src_ipaddr->addr, src_ipaddr->prefix);
+	nak = fr_trie_find_prefix_by_key(thread->nak_trie, &src_ipaddr->addr, src_ipaddr->prefix);
 	return (nak != NULL);
 }
 
@@ -1742,7 +1742,7 @@ do_read:
 	 *	connected socket).
 	 */
 	if (!connection) {
-		client = fr_trie_lookup_by_key(thread->trie,
+		client = fr_trie_find_prefix_by_key(thread->trie,
 					&address.socket.inet.src_ipaddr.addr, address.socket.inet.src_ipaddr.prefix);
 		fr_assert(!client || !client->connection);
 
@@ -1822,7 +1822,7 @@ do_read:
 			/*
 			 *	Look up the allowed networks.
 			 */
-			network = fr_trie_lookup_by_key(inst->networks, &address.socket.inet.src_ipaddr.addr,
+			network = fr_trie_find_prefix_by_key(inst->networks, &address.socket.inet.src_ipaddr.addr,
 						 address.socket.inet.src_ipaddr.prefix);
 			if (!network) {
 				error = "Address is outside of the the 'allow' network range";
@@ -3273,7 +3273,7 @@ fr_trie_t *fr_master_io_network(TALLOC_CTX *ctx, int af, fr_ipaddr_t *allow, fr_
 		/*
 		 *	Duplicates are bad.
 		 */
-		network = fr_trie_match_by_key(trie,
+		network = fr_trie_find_by_key(trie,
 					&allow[i].addr, allow[i].prefix);
 		if (network) {
 			fr_strerror_printf("Cannot add duplicate entry 'allow = %pV'",
@@ -3293,7 +3293,7 @@ fr_trie_t *fr_master_io_network(TALLOC_CTX *ctx, int af, fr_ipaddr_t *allow, fr_
 		 *	fr_trie_alloc() saying "we can only
 		 *	have terminal fr_trie_user_t nodes"
 		 */
-		network = fr_trie_lookup_by_key(trie,
+		network = fr_trie_find_prefix_by_key(trie,
 					 &allow[i].addr, allow[i].prefix);
 		if (network && (network->prefix <= allow[i].prefix)) {
 			fr_strerror_printf("Cannot add overlapping entry 'allow = %pV'", fr_box_ipaddr(allow[i]));
@@ -3342,7 +3342,7 @@ fr_trie_t *fr_master_io_network(TALLOC_CTX *ctx, int af, fr_ipaddr_t *allow, fr_
 		/*
 		 *	Duplicates are bad.
 		 */
-		network = fr_trie_match_by_key(trie,
+		network = fr_trie_find_by_key(trie,
 					&deny[i].addr, deny[i].prefix);
 		if (network) {
 			fr_strerror_printf("Cannot add duplicate entry 'deny = %pV'", fr_box_ipaddr(deny[i]));
@@ -3353,7 +3353,7 @@ fr_trie_t *fr_master_io_network(TALLOC_CTX *ctx, int af, fr_ipaddr_t *allow, fr_
 		/*
 		 *	A "deny" can only be within a previous "allow".
 		 */
-		network = fr_trie_lookup_by_key(trie,
+		network = fr_trie_find_prefix_by_key(trie,
 					 &deny[i].addr, deny[i].prefix);
 		if (!network) {
 			fr_strerror_printf("The network in entry %zu - 'deny = %pV' is not "
@@ -3578,7 +3578,7 @@ fr_io_track_t *fr_master_io_track_alloc(fr_listen_instance_t *li, fr_client_t *r
 	if (unlikely(!thread)) return NULL;
 	fr_assert(thread->trie != NULL);
 
-	client = fr_trie_lookup_by_key(thread->trie, &src_ipaddr->addr, src_ipaddr->prefix);
+	client = fr_trie_find_prefix_by_key(thread->trie, &src_ipaddr->addr, src_ipaddr->prefix);
 	if (!client) {
 		MEM(client = client_alloc(thread, PR_CLIENT_STATIC, inst, thread, radclient, NULL));
 	}

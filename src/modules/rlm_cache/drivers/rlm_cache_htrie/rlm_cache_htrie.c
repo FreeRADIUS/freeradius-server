@@ -211,6 +211,7 @@ static cache_status_t cache_entry_find(rlm_cache_entry_t **out, UNUSED void **rc
 	rlm_cache_entry_t find = {};
 
 	rlm_cache_entry_t *c;
+	int ret;
 
 	fr_assert(mutable->cache);
 
@@ -233,7 +234,12 @@ static cache_status_t cache_entry_find(rlm_cache_entry_t **out, UNUSED void **rc
 	 *	triggers "insert as new", which would shadow the
 	 *	existing entry.
 	 */
-	if (unlikely(fr_htrie_find((void **)&c, mutable->cache, &find) < 0)) {
+	if (driver->htype == FR_HTRIE_TRIE) {
+		ret = fr_htrie_find_prefix((void **)&c, mutable->cache, &find);
+	} else {
+		ret = fr_htrie_find((void **)&c, mutable->cache, &find);
+	}
+	if (unlikely(ret < 0)) {
 		RPEDEBUG("Cache lookup failed");
 		*out = NULL;
 		return CACHE_ERROR;
@@ -261,12 +267,18 @@ static cache_status_t cache_entry_expire(UNUSED void **rctx_out, UNUSED rlm_cach
 	rlm_cache_htrie_mutable_t *mutable = driver->mutable;
 	rlm_cache_entry_t find = {};
 	rlm_cache_entry_t *c;
+	int ret;
 
 	if (!request) return CACHE_ERROR;
 
 	fr_value_box_copy_shallow(NULL, &find.key, key);
 
-	if (unlikely(fr_htrie_find((void **)&c, mutable->cache, &find) < 0)) {
+	if (driver->htype == FR_HTRIE_TRIE) {
+		ret = fr_htrie_find_prefix((void **)&c, mutable->cache, &find);
+	} else {
+		ret = fr_htrie_find((void **)&c, mutable->cache, &find);
+	}
+	if (unlikely(ret < 0)) {
 		RPEDEBUG("Cache lookup failed");
 		return CACHE_ERROR;
 	}

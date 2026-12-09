@@ -58,9 +58,9 @@ fr_trie_t	*fr_trie_alloc(TALLOC_CTX *ctx, fr_trie_key_t get_key, fr_free_t free_
 
 int		fr_trie_insert_by_key(fr_trie_t *ft, void const *key, size_t keylen, void const *data) CC_HINT(nonnull);
 
-void		*fr_trie_lookup_by_key(fr_trie_t const *ft, void const *key, size_t keylen) CC_HINT(nonnull);
+void		*fr_trie_find_prefix_by_key(fr_trie_t const *ft, void const *key, size_t keylen) CC_HINT(nonnull);
 
-void		*fr_trie_match_by_key(fr_trie_t const *ft, void const *key, size_t keylen) CC_HINT(nonnull);
+void		*fr_trie_find_by_key(fr_trie_t const *ft, void const *key, size_t keylen) CC_HINT(nonnull);
 
 void		*fr_trie_remove_by_key(fr_trie_t *ft, void const *key, size_t keylen) CC_HINT(nonnull);
 
@@ -75,9 +75,9 @@ int		fr_trie_walk_prefix(fr_trie_t *ft, void const *key, size_t keylen, void *ct
  *	backends (rb, hash); tries never call an fr_cmp_t comparator so
  *	find/match/remove/delete never report a comparator error.
  */
-int		fr_trie_match(void **found, fr_trie_t *ft, void const *data) CC_HINT(nonnull);
-
 int		fr_trie_find(void **found, fr_trie_t *ft, void const *data) CC_HINT(nonnull);
+
+int		fr_trie_find_prefix(void **found, fr_trie_t *ft, void const *data) CC_HINT(nonnull);
 
 int		fr_trie_insert(fr_trie_t *ft, void const *data) CC_HINT(nonnull);
 

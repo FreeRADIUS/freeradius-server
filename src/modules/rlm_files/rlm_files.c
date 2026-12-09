@@ -361,7 +361,7 @@ static int getrecv_filename(TALLOC_CTX *ctx, rlm_files_t const *inst, fr_htrie_t
 		/*
 		 *	Find an exact match, especially for patricia tries.
 		 */
-		fr_htrie_match((void **)&user_list, tree, &search_list);
+		fr_htrie_find((void **)&user_list, tree, &search_list);
 		if (!user_list) {
 			user_list = talloc_zero(ctx, PAIR_LIST_LIST);
 			pairlist_list_init(user_list);
@@ -434,9 +434,13 @@ static unlang_action_t CC_HINT(nonnull) mod_files_resume(unlang_result_t *p_resu
 	if (tree) {
 		my_list.name = NULL;
 		my_list.box = key_vb;
-		fr_htrie_find(UNCONST(void **, &user_list), tree, &my_list);
-
 		trie = (tree->type == FR_HTRIE_TRIE);
+
+		if (trie) {
+			fr_htrie_find_prefix(UNCONST(void **, &user_list), tree, &my_list);
+		} else {
+			fr_htrie_find(UNCONST(void **, &user_list), tree, &my_list);
+		}
 
 		/*
 		 *	Convert the value-box to a key for use in a trie.  The trie assumes that the key
@@ -604,7 +608,7 @@ redo:
 
 		do {
 			keylen--;
-			user_list = fr_trie_lookup_by_key(tree->store, key, keylen);
+			user_list = fr_trie_find_prefix_by_key(tree->store, key, keylen);
 			if (!user_list) {
 				user_pl = NULL;
 				continue;

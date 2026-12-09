@@ -104,7 +104,11 @@ static unlang_action_t unlang_switch(UNUSED unlang_result_t *p_result, request_t
 	 *	create a reference.
 	 */
 	fr_value_box_copy_shallow(NULL, &case_vpt.data.literal, box);
-	fr_htrie_find((void **)&found, switch_gext->ht, &my_case);
+	if (switch_gext->ht->type == FR_HTRIE_TRIE) {
+		fr_htrie_find_prefix((void **)&found, switch_gext->ht, &my_case);
+	} else {
+		fr_htrie_find((void **)&found, switch_gext->ht, &my_case);
+	}
 	if (!found) {
 	find_null_case:
 		found = switch_gext->default_case;
@@ -525,7 +529,11 @@ static unlang_t *unlang_compile_switch(unlang_t *parent, unlang_compile_ctx_t *u
 				goto error;
 			}
 			if (insert_ret > 0) {
-				fr_htrie_find((void **)&single, gext->ht, single);
+				if (gext->ht->type == FR_HTRIE_TRIE) {
+					fr_htrie_find_prefix((void **)&single, gext->ht, single);
+				} else {
+					fr_htrie_find((void **)&single, gext->ht, single);
+				}
 
 				cf_log_err(subci, "Failed inserting 'case' statement.  Is there a duplicate?");
 

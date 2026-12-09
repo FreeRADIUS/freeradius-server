@@ -74,8 +74,10 @@ extern size_t fr_htrie_type_table_len;
  *
  */
 typedef struct {
-	fr_htrie_find_t		find;		//!< Absolute or prefix match.
-	fr_htrie_find_t		match;		//!< exact prefix match
+	fr_htrie_find_t		find;		//!< Find the item whose key is equal to the key.
+	fr_htrie_find_t		find_prefix;	//!< Find the item with the longest key which is a
+						///< prefix of the key.  NULL unless the store is a
+						///< prefix trie, which orders the keys by prefix.
 	fr_htrie_insert_t	insert;		//!< Insert a new item into the store.
 	fr_htrie_replace_t	replace;	//!< Replace an existing item in store.
 	fr_htrie_remove_t	remove;		//!< Remove an item from the store.
@@ -104,20 +106,34 @@ fr_htrie_t *fr_htrie_alloc(TALLOC_CTX *ctx,
 			   fr_trie_key_t get_key,
 			   fr_free_t free_data);
 
-/** Match data in a htrie
- *
- */
-static inline CC_HINT(nonnull) int fr_htrie_match(void **found, fr_htrie_t *ht, void const *data)
-{
-	return ht->funcs.match(found, ht->store, data);
-}
-
-/** Find data in a htrie
+/** Find the data whose key is equal to the key of data
  *
  */
 static inline CC_HINT(nonnull) int fr_htrie_find(void **found, fr_htrie_t *ht, void const *data)
 {
 	return ht->funcs.find(found, ht->store, data);
+}
+
+/** Find the data with the longest key which is a prefix of the key of data
+ *
+ * A key is a prefix of itself, so data with an equal key is found.
+ *
+ * Only a htrie of type 'trie' can match a prefix.  A caller whose htrie
+ * may be of another type must check the type, and call fr_htrie_find().
+ *
+ * @return
+ *	- 0 on success.  found is NULL when no key is a prefix of the key of data.
+ *	- <0 on error, or when the htrie is not a prefix trie.
+ */
+static inline CC_HINT(nonnull) int fr_htrie_find_prefix(void **found, fr_htrie_t *ht, void const *data)
+{
+	if (!ht->funcs.find_prefix) {
+		fr_strerror_const("Only a htrie of type 'trie' can find a prefix");
+		*found = NULL;
+		return -1;
+	}
+
+	return ht->funcs.find_prefix(found, ht->store, data);
 }
 
 /** Insert data into a htrie
@@ -164,7 +180,7 @@ static inline CC_HINT(nonnull) int fr_htrie_delete(fr_htrie_t *ht, void const *d
 static inline CC_HINT(nonnull) int fr_htrie_first_prefix(void **found, fr_htrie_t *ht, void const *data)
 {
 	if (!ht->funcs.first_prefix) {
-		fr_strerror_const("Only a htrie of type 'trie' can find by prefix");
+		fr_strerror_const("Only a htrie of type 'trie' can find the first item with a prefix");
 		*found = NULL;
 		return -1;
 	}

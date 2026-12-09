@@ -190,7 +190,11 @@ static bool insert_entry(CONF_SECTION *conf, rlm_csv_t *inst, rlm_csv_entry_t *e
 
 	fr_assert(e != NULL);
 
-	fr_htrie_find((void **)&old, inst->trie, e);
+	if (inst->trie->type == FR_HTRIE_TRIE) {
+		fr_htrie_find_prefix((void **)&old, inst->trie, e);
+	} else {
+		fr_htrie_find((void **)&old, inst->trie, e);
+	}
 	if (old) {
 		if (!inst->allow_multiple_keys && !inst->multiple_index_fields) {
 			cf_log_err(conf, "%s[%d]: Multiple entries are disallowed", inst->filename, lineno);
@@ -901,7 +905,11 @@ static rlm_rcode_t mod_map_apply(rlm_csv_t const *inst, request_t *request,
 	rlm_csv_entry_t		*e;
 	map_t const		*map = NULL;
 
-	fr_htrie_find((void **)&e, inst->trie, &(rlm_csv_entry_t) { .key = UNCONST(fr_value_box_t *, key) } );
+	if (inst->trie->type == FR_HTRIE_TRIE) {
+		fr_htrie_find_prefix((void **)&e, inst->trie, &(rlm_csv_entry_t) { .key = UNCONST(fr_value_box_t *, key) } );
+	} else {
+		fr_htrie_find((void **)&e, inst->trie, &(rlm_csv_entry_t) { .key = UNCONST(fr_value_box_t *, key) } );
+	}
 	if (!e) {
 		rcode = RLM_MODULE_NOOP;
 		goto finish;

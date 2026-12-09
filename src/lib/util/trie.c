@@ -1182,7 +1182,7 @@ static trie_key_match_t trie_match_table[FR_TRIE_MAX] = {
  * @param key	 	the key
  * @param start_bit	the start bit
  * @param end_bit	the end bit
- * @param exact  	do we return an exact match, or the shortest one.
+ * @param exact  	do we return an exact match, or the longest prefix.
  * @return
  *	- NULL on not found
  *	- void* user ctx on found
@@ -1211,7 +1211,7 @@ static void *trie_key_match(fr_trie_t *trie, uint8_t const *key, int start_bit, 
 	return trie_match_table[trie->type](trie, key, start_bit, end_bit, exact);
 }
 
-/** Lookup a key in a trie and return user ctx, if any
+/** Find the longest prefix of a key in a trie and return user ctx, if any
  *
  *  The key may be LONGER than entries in the trie.  In which case the
  *  closest match is returned.
@@ -1223,7 +1223,7 @@ static void *trie_key_match(fr_trie_t *trie, uint8_t const *key, int start_bit, 
  *	- NULL on not found
  *	- void* user ctx on found
  */
-void *fr_trie_lookup_by_key(fr_trie_t const *ft, void const *key, size_t keylen)
+void *fr_trie_find_prefix_by_key(fr_trie_t const *ft, void const *key, size_t keylen)
 {
 	fr_trie_user_t *user;
 
@@ -1236,7 +1236,7 @@ void *fr_trie_lookup_by_key(fr_trie_t const *ft, void const *key, size_t keylen)
 	return trie_key_match(user->trie, key, 0, (int) keylen, false);
 }
 
-/** Match a key and length in a trie and return user ctx, if any
+/** Find a key and length in a trie and return user ctx, if any
  *
  * Only the exact match is returned.
  *
@@ -1247,7 +1247,7 @@ void *fr_trie_lookup_by_key(fr_trie_t const *ft, void const *key, size_t keylen)
  *	- NULL on not found
  *	- void* user ctx on found
  */
-void *fr_trie_match_by_key(fr_trie_t const *ft, void const *key, size_t keylen)
+void *fr_trie_find_by_key(fr_trie_t const *ft, void const *key, size_t keylen)
 {
 	fr_trie_user_t *user;
 
@@ -2774,7 +2774,36 @@ int fr_trie_walk_prefix(fr_trie_t *ft, void const *key, size_t keylen, void *ctx
  *	Object API.
  */
 
-/** Find an element in the trie, returning the data.
+/** Find the element whose key is the longest prefix of the key of data, returning the data.
+ *
+ * @param[out] found	the matching element, or NULL if no element matched.
+ * @param[in] ft to search in.
+ * @param[in] data to find.
+ * @return
+ *	- 0 always, tries never run a comparator.  Check found for the result.
+ */
+CC_NO_UBSAN(function) /* UBSAN: false positive - htrie call with first argument of void * trips --fsanitize=function */
+int fr_trie_find_prefix(void **found, fr_trie_t *ft, void const *data)
+{
+	fr_trie_user_t *user = (fr_trie_user_t *) ft;
+	fr_trie_ctx_t *uctx = talloc_get_type_abort(user->data, fr_trie_ctx_t);
+	uint8_t *key;
+	size_t keylen;
+
+	*found = NULL;
+
+	key = &uctx->buffer[0];
+	keylen = sizeof(uctx->buffer) * 8;
+
+	if (!uctx->get_key) return 0;
+
+	if (uctx->get_key(&key, &keylen, data) < 0) return 0;
+
+	*found = fr_trie_find_prefix_by_key(ft, key, keylen);
+	return 0;
+}
+
+/** Find an element exactly in the trie, returning the data.
  *
  * @param[out] found	the matching element, or NULL if no element matched.
  * @param[in] ft to search in.
@@ -2799,36 +2828,7 @@ int fr_trie_find(void **found, fr_trie_t *ft, void const *data)
 
 	if (uctx->get_key(&key, &keylen, data) < 0) return 0;
 
-	*found = fr_trie_lookup_by_key(ft, key, keylen);
-	return 0;
-}
-
-/** Match an element exactly in the trie, returning the data.
- *
- * @param[out] found	the matching element, or NULL if no element matched.
- * @param[in] ft to search in.
- * @param[in] data to find.
- * @return
- *	- 0 always, tries never run a comparator.  Check found for the result.
- */
-CC_NO_UBSAN(function) /* UBSAN: false positive - htrie call with first argument of void * trips --fsanitize=function */
-int fr_trie_match(void **found, fr_trie_t *ft, void const *data)
-{
-	fr_trie_user_t *user = (fr_trie_user_t *) ft;
-	fr_trie_ctx_t *uctx = talloc_get_type_abort(user->data, fr_trie_ctx_t);
-	uint8_t *key;
-	size_t keylen;
-
-	*found = NULL;
-
-	key = &uctx->buffer[0];
-	keylen = sizeof(uctx->buffer) * 8;
-
-	if (!uctx->get_key) return 0;
-
-	if (uctx->get_key(&key, &keylen, data) < 0) return 0;
-
-	*found = fr_trie_match_by_key(ft, key, keylen);
+	*found = fr_trie_find_by_key(ft, key, keylen);
 	return 0;
 }
 
@@ -2893,7 +2893,7 @@ int fr_trie_replace(void **old, fr_trie_t *ft, void const *data)
 
 	if (uctx->get_key(&key, &keylen, data) < 0) return -1;
 
-	found = fr_trie_match_by_key(ft, key, keylen);
+	found = fr_trie_find_by_key(ft, key, keylen);
 	if (found) {
 		if (old) *old = found;
 		if (fr_trie_remove_by_key(ft, key, keylen) != found) return -1;
@@ -3488,7 +3488,7 @@ static int command_lookup(fr_trie_t *ft, UNUSED int argc, char **argv, char *out
 		return -1;
 	}
 
-	answer = fr_trie_lookup_by_key(ft, key, bits);
+	answer = fr_trie_find_prefix_by_key(ft, key, bits);
 	if (!answer) {
 		strlcpy(out, "{}", outlen);
 		return 0;
@@ -3634,7 +3634,7 @@ static int command_path(fr_trie_t *ft, int argc, char **argv, char *out, size_t 
 		return -1;
 	}
 
-	answer = fr_trie_lookup_by_key(ft, argv[0], BITSOF(strlen(argv[0])));
+	answer = fr_trie_find_prefix_by_key(ft, argv[0], BITSOF(strlen(argv[0])));
 	if (!answer) {
 		MPRINT("Could not look up key %s\n", argv[0]);
 		return -1;

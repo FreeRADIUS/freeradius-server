@@ -276,7 +276,7 @@ bool client_add(fr_client_list_t *clients, fr_client_t *client)
 	/*
 	 *	Cannot insert the same client twice.
 	 */
-	old = fr_trie_match_by_key(trie, &client->ipaddr.addr, client->ipaddr.prefix);
+	old = fr_trie_find_by_key(trie, &client->ipaddr.addr, client->ipaddr.prefix);
 
 #else  /* WITH_TRIE */
 
@@ -383,7 +383,7 @@ fr_client_t *client_find(fr_client_list_t const *clients, fr_ipaddr_t const *ipa
 #ifdef WITH_TRIE
 	trie = clients_trie(clients, ipaddr, proto);
 
-	return fr_trie_lookup_by_key(trie, &ipaddr->addr, ipaddr->prefix);
+	return fr_trie_find_prefix_by_key(trie, &ipaddr->addr, ipaddr->prefix);
 #else
 
 	if (ipaddr->af == AF_INET) {

@@ -179,6 +179,7 @@ static xlat_action_t kv_read_xlat(TALLOC_CTX *ctx, fr_dcursor_t *out,
 	rlm_kv_mutable_t	*inst = talloc_get_type_abort(in->mutable, rlm_kv_mutable_t);
 	fr_value_box_t		*key, *dst;
 	rlm_kv_data_t		*data;
+	int			ret;
 
 	XLAT_ARGS(args, &key);
 
@@ -189,7 +190,12 @@ static xlat_action_t kv_read_xlat(TALLOC_CTX *ctx, fr_dcursor_t *out,
 	}
 
 	pthread_mutex_lock(&inst->mutex);
-	if (unlikely(fr_htrie_find((void **)&data, inst->tree, key) < 0)) {
+	if (inst->tree->type == FR_HTRIE_TRIE) {
+		ret = fr_htrie_find_prefix((void **)&data, inst->tree, key);
+	} else {
+		ret = fr_htrie_find((void **)&data, inst->tree, key);
+	}
+	if (unlikely(ret < 0)) {
 		pthread_mutex_unlock(&inst->mutex);
 		RPEDEBUG("Lookup failed for key %pV", key);
 		return XLAT_ACTION_FAIL;

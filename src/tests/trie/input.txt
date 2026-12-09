@@ -95,7 +95,7 @@ insert	a	1
 insert	aa	2
 print	a=1,aa=2
 lookup	c	{}	# isn't in the trie
-lookup	ab	1	# gets shortest match
+lookup	ab	1	# gets longest prefix match
 match	ab	{}	# exact match doesn't exist
 
 remove	a	1
