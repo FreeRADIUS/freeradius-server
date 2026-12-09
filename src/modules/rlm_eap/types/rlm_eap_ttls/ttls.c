@@ -192,7 +192,7 @@ static VALUE_PAIR *diameter2vp(REQUEST *request, REQUEST *fake, SSL *ssl,
 				RDEBUG("Skipping Diameter attribute %08x", attr);
 				goto next_attr;
 			}
-			if (vendor > FR_MAX_VENDOR) {
+			if (vendor >= FR_MAX_VENDOR) {
 				RDEBUG("Skipping large vendor ID %08x", vendor);
 				goto next_attr;
 			}
@@ -328,12 +328,7 @@ static VALUE_PAIR *diameter2vp(REQUEST *request, REQUEST *fake, SSL *ssl,
 			break;
 
 		case PW_TYPE_IPV4_ADDR:
-			if (size != vp->vp_length) {
-				RDEBUG2("Invalid length attribute %d",
-				       attr);
-				fr_pair_list_free(&vp);
-				goto fail;
-			}
+			if (size != vp->vp_length) goto raw;
 			memcpy(&vp->vp_ipaddr, data, vp->vp_length);
 
 			/*
@@ -685,10 +680,8 @@ static rlm_rcode_t CC_HINT(nonnull) process_reply(eap_handler_t *handler, tls_se
 			 *	Use the tunneled reply, but not now.
 			 */
 			if (t->use_tunneled_reply) {
-				rad_assert(!t->accept_vps);
 				fr_pair_list_mcopy_by_num(t, &t->accept_vps, &reply->vps,
 					  0, 0, TAG_ANY);
-				rad_assert(!reply->vps);
 			}
 
 		} else { /* no MS-CHAP2-Success */
@@ -713,10 +706,8 @@ static rlm_rcode_t CC_HINT(nonnull) process_reply(eap_handler_t *handler, tls_se
 			 *	Use the tunneled reply, but not now.
 			 */
 			if (t->use_tunneled_reply) {
-				rad_assert(!t->accept_vps);
 				fr_pair_list_mcopy_by_num(t, &t->accept_vps, &reply->vps,
 					  0, 0, TAG_ANY);
-				rad_assert(!reply->vps);
 			}
 			rcode = RLM_MODULE_HANDLED;
 		}
@@ -1256,8 +1247,8 @@ int eapttls_process(eap_handler_t *handler, tls_session_t *tls_session)
 			request->proxy = talloc_steal(request, fake->packet);
 			memset(&request->proxy->src_ipaddr, 0,
 			       sizeof(request->proxy->src_ipaddr));
-			memset(&request->proxy->src_ipaddr, 0,
-			       sizeof(request->proxy->src_ipaddr));
+			memset(&request->proxy->dst_ipaddr, 0,
+			       sizeof(request->proxy->dst_ipaddr));
 			request->proxy->src_port = 0;
 			request->proxy->dst_port = 0;
 			fake->packet = NULL;
