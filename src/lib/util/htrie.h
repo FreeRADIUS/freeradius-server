@@ -70,6 +70,23 @@ typedef enum : uint8_t {
 extern fr_table_num_sorted_t const fr_htrie_type_table[];
 extern size_t fr_htrie_type_table_len;
 
+/** How a lookup matches the key of an item with the key which the caller passed
+ *
+ * A module which lets the user choose stores this value, and passes the
+ * value to fr_htrie_find_match().
+ */
+typedef enum : uint8_t {
+	FR_HTRIE_MATCH_AUTO = 0,	//!< The user did not choose.  fr_htrie_match_resolve()
+					///< turns this value into FR_HTRIE_MATCH_PREFIX for a
+					///< prefix trie, and FR_HTRIE_MATCH_EXACT otherwise.
+	FR_HTRIE_MATCH_EXACT,		//!< The key of the item is equal to the key.
+	FR_HTRIE_MATCH_PREFIX,		//!< The item has the longest key which is a prefix
+					///< of the key.  Only a prefix trie can do this.
+} fr_htrie_match_t;
+
+extern fr_table_num_sorted_t const fr_htrie_match_table[];
+extern size_t fr_htrie_match_table_len;
+
 /** Which functions are used for the different operations
  *
  */
@@ -134,6 +151,56 @@ static inline CC_HINT(nonnull) int fr_htrie_find_prefix(void **found, fr_htrie_t
 	}
 
 	return ht->funcs.find_prefix(found, ht->store, data);
+}
+
+/** Choose how to match when the user did not choose
+ *
+ * @param[in] type	of the htrie.
+ * @param[in] match	which the user configured, or FR_HTRIE_MATCH_AUTO.
+ * @return
+ *	- match, if the user chose.
+ *	- FR_HTRIE_MATCH_PREFIX for a prefix trie.
+ *	- FR_HTRIE_MATCH_EXACT for any other type.
+ */
+static inline fr_htrie_match_t fr_htrie_match_resolve(fr_htrie_type_t type, fr_htrie_match_t match)
+{
+	if (match != FR_HTRIE_MATCH_AUTO) return match;
+
+	return (type == FR_HTRIE_TRIE) ? FR_HTRIE_MATCH_PREFIX : FR_HTRIE_MATCH_EXACT;
+}
+
+/** Check that a htrie of a type can match the way the user chose
+ *
+ * @return
+ *	- 0 if the htrie can.
+ *	- <0 if the user chose FR_HTRIE_MATCH_PREFIX, and the htrie is not a prefix trie.
+ */
+static inline int fr_htrie_match_check(fr_htrie_type_t type, fr_htrie_match_t match)
+{
+	if ((match == FR_HTRIE_MATCH_PREFIX) && (type != FR_HTRIE_TRIE)) {
+		fr_strerror_const("Only a htrie of type 'trie' can match by prefix");
+		return -1;
+	}
+
+	return 0;
+}
+
+/** Find data in a htrie, matching the way the caller chose
+ *
+ * @param[out] found	the data, or NULL.
+ * @param[in] ht	to search in.
+ * @param[in] data	which has the key.
+ * @param[in] match	FR_HTRIE_MATCH_EXACT or FR_HTRIE_MATCH_PREFIX.  Pass a
+ *			configured value through fr_htrie_match_resolve() first.
+ */
+static inline CC_HINT(nonnull) int fr_htrie_find_match(void **found, fr_htrie_t *ht, void const *data,
+							fr_htrie_match_t match)
+{
+	fr_assert(match != FR_HTRIE_MATCH_AUTO);
+
+	if (match == FR_HTRIE_MATCH_PREFIX) return fr_htrie_find_prefix(found, ht, data);
+
+	return fr_htrie_find(found, ht, data);
 }
 
 /** Insert data into a htrie

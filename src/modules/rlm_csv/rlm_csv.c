@@ -59,6 +59,7 @@ typedef struct {
 	fr_type_t	*field_types;
 	fr_rb_tree_t	*tree;
 	fr_htrie_t	*trie;
+	fr_htrie_match_t match;		//!< How a lookup matches the key.
 
 	tmpl_t		*key;
 	fr_type_t	key_data_type;
@@ -85,6 +86,8 @@ static const conf_parser_t module_config[] = {
 	{ FR_CONF_OFFSET("allow_multiple_keys", rlm_csv_t, allow_multiple_keys) },
 	{ FR_CONF_OFFSET_FLAGS("index_field", CONF_FLAG_REQUIRED | CONF_FLAG_NOT_EMPTY, rlm_csv_t, index_field_name) },
 	{ FR_CONF_OFFSET("key", rlm_csv_t, key) },
+	{ FR_CONF_OFFSET("match", rlm_csv_t, match),
+	  .func = cf_table_parse_uint8, .uctx = &(cf_table_parse_ctx_t){ .table = fr_htrie_match_table, .len = &fr_htrie_match_table_len } },
 	CONF_PARSER_TERMINATOR
 };
 
@@ -560,6 +563,13 @@ static int mod_bootstrap(module_inst_ctx_t const *mctx)
 		return -1;
 	}
 
+	if (fr_htrie_match_check(htype, inst->match) < 0) {
+		cf_log_err(conf, "Refusing 'match = prefix' for a key of data type '%s' - %s",
+			   fr_type_to_str(inst->key_data_type), fr_strerror());
+		return -1;
+	}
+	inst->match = fr_htrie_match_resolve(htype, inst->match);
+
 	inst->trie = fr_htrie_alloc(inst, htype,
 				    (fr_hash_t) csv_hash,
 				    (fr_cmp_t) csv_cmp,
@@ -905,11 +915,7 @@ static rlm_rcode_t mod_map_apply(rlm_csv_t const *inst, request_t *request,
 	rlm_csv_entry_t		*e;
 	map_t const		*map = NULL;
 
-	if (inst->trie->type == FR_HTRIE_TRIE) {
-		fr_htrie_find_prefix((void **)&e, inst->trie, &(rlm_csv_entry_t) { .key = UNCONST(fr_value_box_t *, key) } );
-	} else {
-		fr_htrie_find((void **)&e, inst->trie, &(rlm_csv_entry_t) { .key = UNCONST(fr_value_box_t *, key) } );
-	}
+	fr_htrie_find_match((void **)&e, inst->trie, &(rlm_csv_entry_t) { .key = UNCONST(fr_value_box_t *, key) }, inst->match);
 	if (!e) {
 		rcode = RLM_MODULE_NOOP;
 		goto finish;

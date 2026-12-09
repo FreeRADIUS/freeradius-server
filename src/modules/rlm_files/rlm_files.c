@@ -38,6 +38,7 @@ typedef struct {
 	char const	*filename;
 	bool		v3_compat;
 	fr_htrie_type_t	htype;
+	fr_htrie_match_t match;		//!< How a lookup matches the key.
 } rlm_files_t;
 
 /**  Structure produced by custom call_env parser
@@ -81,6 +82,8 @@ static const conf_parser_t module_config[] = {
 	{ FR_CONF_OFFSET("v3_compat", rlm_files_t, v3_compat) },
 	{ FR_CONF_OFFSET("lookup_type", rlm_files_t, htype), .dflt = "auto",
 	  .func = cf_table_parse_uint8, .uctx = &(cf_table_parse_ctx_t){ .table = fr_htrie_type_table, .len = &fr_htrie_type_table_len } },
+	{ FR_CONF_OFFSET("match", rlm_files_t, match),
+	  .func = cf_table_parse_uint8, .uctx = &(cf_table_parse_ctx_t){ .table = fr_htrie_match_table, .len = &fr_htrie_match_table_len } },
 	CONF_PARSER_TERMINATOR
 };
 
@@ -128,6 +131,12 @@ static int getrecv_filename(TALLOC_CTX *ctx, rlm_files_t const *inst, fr_htrie_t
 		htype = fr_htrie_hint(data_type);
 	} else {
 		htype = inst->htype;
+	}
+
+	if (fr_htrie_match_check(htype, inst->match) < 0) {
+		ERROR("Refusing 'match = prefix' for %s with a key of data type '%s' - %s",
+		      inst->filename, fr_type_to_str(data_type), fr_strerror());
+		return -1;
 	}
 
 	/*
@@ -405,6 +414,7 @@ static int getrecv_filename(TALLOC_CTX *ctx, rlm_files_t const *inst, fr_htrie_t
  */
 static unlang_action_t CC_HINT(nonnull) mod_files_resume(unlang_result_t *p_result, module_ctx_t const *mctx, request_t *request)
 {
+	rlm_files_t const	*inst = talloc_get_type_abort_const(mctx->mi->data, rlm_files_t);
 	rlm_files_env_t		*env = talloc_get_type_abort(mctx->env_data, rlm_files_env_t);
 	PAIR_LIST_LIST const	*user_list;
 	PAIR_LIST const 	*user_pl, *default_pl;
@@ -434,13 +444,16 @@ static unlang_action_t CC_HINT(nonnull) mod_files_resume(unlang_result_t *p_resu
 	if (tree) {
 		my_list.name = NULL;
 		my_list.box = key_vb;
-		trie = (tree->type == FR_HTRIE_TRIE);
 
-		if (trie) {
-			fr_htrie_find_prefix(UNCONST(void **, &user_list), tree, &my_list);
-		} else {
-			fr_htrie_find(UNCONST(void **, &user_list), tree, &my_list);
-		}
+		/*
+		 *	With 'match = exact' and a trie, the module does
+		 *	not use the trie as a trie.  The lookup is exact,
+		 *	and the module does not walk to shorter prefixes.
+		 */
+		trie = (fr_htrie_match_resolve(tree->type, inst->match) == FR_HTRIE_MATCH_PREFIX);
+
+		fr_htrie_find_match(UNCONST(void **, &user_list), tree, &my_list,
+				    trie ? FR_HTRIE_MATCH_PREFIX : FR_HTRIE_MATCH_EXACT);
 
 		/*
 		 *	Convert the value-box to a key for use in a trie.  The trie assumes that the key

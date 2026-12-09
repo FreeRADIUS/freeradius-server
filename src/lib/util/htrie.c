@@ -35,6 +35,12 @@ fr_table_num_sorted_t const fr_htrie_type_table[] = {
 };
 size_t fr_htrie_type_table_len = NUM_ELEMENTS(fr_htrie_type_table);
 
+fr_table_num_sorted_t const fr_htrie_match_table[] = {
+	{ L("exact"),		FR_HTRIE_MATCH_EXACT },
+	{ L("prefix"),		FR_HTRIE_MATCH_PREFIX },
+};
+size_t fr_htrie_match_table_len = NUM_ELEMENTS(fr_htrie_match_table);
+
 static fr_htrie_funcs_t const default_funcs[] = {
 	[FR_HTRIE_HASH] = {
 		FUNC(hash_table, find),

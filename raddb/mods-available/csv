@@ -145,6 +145,26 @@ csv {
 	key = User-Name
 
 	#
+	#  match:: How the `key` is matched.
+	#
+	#  [options="header,autowidth"]
+	#  |===
+	#  | Option    | Description
+	#  | `exact`   | Find the entry whose key is equal to the key.
+	#  | `prefix`  | Find the entry with the longest key which is a prefix
+	#                of the key.  For example, an entry for `192.168.0.0/16`
+	#                is found for the key `192.168.1.1`.
+	#  |===
+	#
+	#  When `match` is not set, the module matches by `prefix` if the
+	#  entries are stored in a prefix trie, and by `exact` otherwise.
+	#
+	#  `prefix` needs a prefix trie.  The rows are stored in a prefix trie
+	#  when the data type of the `key` is an IP address or an IP prefix.
+	#
+#	match = exact
+
+	#
 	#  === Mapping of CSV fields to attributes.
 	#
 	#  WARNING: Although this format is almost identical to the `unlang`

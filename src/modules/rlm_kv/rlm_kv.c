@@ -68,6 +68,7 @@ typedef struct {
 typedef struct {
 	uint32_t		max_entries;
 	fr_htrie_type_t		htype;
+	fr_htrie_match_t	match;		//!< How a read matches the key.
 	char const		*key_type;	//!< data type of the key
 	fr_type_t		type;
 	rlm_kv_mutable_t	*mutable;
@@ -80,6 +81,9 @@ static const conf_parser_t module_config[] = {
 	{ FR_CONF_OFFSET("key_type", rlm_kv_t, key_type), .dflt = "string" },
 
 	{ FR_CONF_OFFSET("max_entries", rlm_kv_t, max_entries), .dflt = "8192" },
+
+	{ FR_CONF_OFFSET("match", rlm_kv_t, match),
+	  .func = cf_table_parse_uint8, .uctx = &(cf_table_parse_ctx_t){ .table = fr_htrie_match_table, .len = &fr_htrie_match_table_len } },
 
 	CONF_PARSER_TERMINATOR
 };
@@ -179,7 +183,6 @@ static xlat_action_t kv_read_xlat(TALLOC_CTX *ctx, fr_dcursor_t *out,
 	rlm_kv_mutable_t	*inst = talloc_get_type_abort(in->mutable, rlm_kv_mutable_t);
 	fr_value_box_t		*key, *dst;
 	rlm_kv_data_t		*data;
-	int			ret;
 
 	XLAT_ARGS(args, &key);
 
@@ -190,12 +193,7 @@ static xlat_action_t kv_read_xlat(TALLOC_CTX *ctx, fr_dcursor_t *out,
 	}
 
 	pthread_mutex_lock(&inst->mutex);
-	if (inst->tree->type == FR_HTRIE_TRIE) {
-		ret = fr_htrie_find_prefix((void **)&data, inst->tree, key);
-	} else {
-		ret = fr_htrie_find((void **)&data, inst->tree, key);
-	}
-	if (unlikely(ret < 0)) {
+	if (unlikely(fr_htrie_find_match((void **)&data, inst->tree, key, in->match) < 0)) {
 		pthread_mutex_unlock(&inst->mutex);
 		RPEDEBUG("Lookup failed for key %pV", key);
 		return XLAT_ACTION_FAIL;
@@ -308,6 +306,13 @@ static int mod_instantiate(module_inst_ctx_t const *mctx)
 		cf_log_err(mctx->mi->conf, "Invalid data type '%s' for KV store", inst->key_type);
 		return -1;
 	}
+
+	if (fr_htrie_match_check(inst->htype, inst->match) < 0) {
+		cf_log_err(mctx->mi->conf, "Refusing 'match = prefix' for a key of data type '%s' - %s",
+			   inst->key_type, fr_strerror());
+		return -1;
+	}
+	inst->match = fr_htrie_match_resolve(inst->htype, inst->match);
 
 	MEM(inst->mutable = talloc_zero(NULL, rlm_kv_mutable_t));
 

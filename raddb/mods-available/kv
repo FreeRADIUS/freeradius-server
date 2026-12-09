@@ -100,4 +100,24 @@ kv {
 	#
 #	max_entries = 1024
 
+	#
+	#  match:: How the key of `%kv.read()` is matched.
+	#
+	#  [options="header,autowidth"]
+	#  |===
+	#  | Option    | Description
+	#  | `exact`   | Find the entry whose key is equal to the key.
+	#  | `prefix`  | Find the entry with the longest key which is a prefix
+	#                of the key.  For example, an entry for `192.168.0.0/16`
+	#                is found for the key `192.168.1.1`.
+	#  |===
+	#
+	#  When `match` is not set, the module matches by `prefix` if the
+	#  entries are stored in a prefix trie, and by `exact` otherwise.
+	#
+	#  `prefix` needs a prefix trie.  The entries are stored in a prefix
+	#  trie when `key_type` is an IP address or an IP prefix.
+	#
+#	match = exact
+
 }
