@@ -466,6 +466,12 @@ static VALUE_PAIR *diameter2vp(REQUEST *request, REQUEST *fake, SSL *ssl,
  *	The ONLY VALUE_PAIR's which may be passed to this function
  *	are ones which can go inside of a RADIUS (i.e. diameter)
  *	packet.  So no server-configuration attributes, or the like.
+ *
+ *	@return
+ *	- 1 if the attributes were written to the tunnel, or if there was nothing to write.
+ *	- 0 if the attributes did not fit in the output buffer, or the tunnel could not send them.
+ *	  The caller must not report success to the client in that case, because the client
+ *	  does not receive the attributes.
  */
 static int vp2diameter(REQUEST *request, tls_session_t *tls_session, VALUE_PAIR *first)
 {
@@ -505,7 +511,7 @@ static int vp2diameter(REQUEST *request, tls_session_t *tls_session, VALUE_PAIR 
 		 *	Too much data: die.
 		 */
 		if ((total + vp->vp_length + 12) >= sizeof(buffer)) {
-			RDEBUG2("output buffer is full!");
+			RERROR("Failed encoding tunneled attributes: output buffer is full");
 			return 0;
 		}
 
@@ -624,12 +630,20 @@ static int vp2diameter(REQUEST *request, tls_session_t *tls_session, VALUE_PAIR 
 		}
 #endif
 
-		(tls_session->record_plus)(&tls_session->clean_in, buffer, total);
-
 		/*
-		 *	FIXME: Check the return code.
+		 *	record_plus() copies only as much as fits into clean_in, and returns the
+		 *	number of octets it copied.  A short copy means that the tunnel lost part
+		 *	of an attribute.
 		 */
-		tls_handshake_send(request, tls_session);
+		if ((tls_session->record_plus)(&tls_session->clean_in, buffer, total) != total) {
+			RERROR("Failed writing tunneled attributes to the client: buffer is full");
+			return 0;
+		}
+
+		if (!tls_handshake_send(request, tls_session)) {
+			RERROR("Failed sending tunneled attributes to the client");
+			return 0;
+		}
 	}
 
 	/*
@@ -747,7 +761,22 @@ static rlm_rcode_t CC_HINT(nonnull) process_reply(eap_handler_t *handler, tls_se
 			RDEBUG("Sending tunneled reply attributes");
 			rdebug_pair_list(L_DBG_LVL_1, request, vp, NULL);
 
-			vp2diameter(request, tls_session, vp);
+			/*
+			 *	The client never sees MS-CHAP2-Success or the channel binding
+			 *	response if we cannot tunnel them, so the client cannot finish
+			 *	the authentication.
+			 */
+			if (!vp2diameter(request, tls_session, vp)) {
+				fr_pair_list_free(&vp);
+
+				/*
+				 *	An empty ACK from the client must not turn into an
+				 *	Access-Accept (see the data_len == 0 case in eapttls_process()).
+				 */
+				t->authenticated = false;
+				rcode = RLM_MODULE_REJECT;
+				break;
+			}
 			fr_pair_list_free(&vp);
 		}
 
@@ -816,11 +845,14 @@ static rlm_rcode_t CC_HINT(nonnull) process_reply(eap_handler_t *handler, tls_se
 		 *	Handle the ACK, by tunneling any necessary reply
 		 *	VP's back to the client.
 		 */
+		rcode = RLM_MODULE_HANDLED;
 		if (vp) {
-			vp2diameter(request, tls_session, vp);
+			/*
+			 *	The client does not get the challenge if we cannot tunnel it.
+			 */
+			if (!vp2diameter(request, tls_session, vp)) rcode = RLM_MODULE_REJECT;
 			fr_pair_list_free(&vp);
 		}
-		rcode = RLM_MODULE_HANDLED;
 		break;
 
 	default:
