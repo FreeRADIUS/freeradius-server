@@ -44,6 +44,8 @@ typedef int (*fr_htrie_remove_t)(void **removed, void *ht, void const *data);
 
 typedef int (*fr_htrie_delete_t)(void *ht, void const *data);
 
+typedef int (*fr_htrie_delete_prefix_t)(void *ht, void const *data);
+
 typedef uint32_t (*fr_htrie_num_elements_t)(void *ht);
 
 typedef struct {
@@ -80,6 +82,9 @@ typedef struct {
 	fr_htrie_replace_t	replace;	//!< Replace an existing item in store.
 	fr_htrie_remove_t	remove;		//!< Remove an item from the store.
 	fr_htrie_delete_t	delete;		//!< Remove (and possibly free) and item from the store.
+	fr_htrie_delete_prefix_t delete_prefix;	//!< Remove (and possibly free) every item whose key
+						///< begins with a prefix.  Only a prefix trie has an
+						///< order of keys which makes this possible.
 	fr_htrie_num_elements_t	num_elements;	//!< Number of elements currently in the store.
 	fr_htrie_iter_func_t	iter_init;	//!< Initialize an iterator
 	fr_htrie_iter_func_t	iter_next;	//!< go to the next element in an iterator
@@ -147,6 +152,22 @@ static inline CC_HINT(nonnull(2,3)) int fr_htrie_remove(void **removed, fr_htrie
 static inline CC_HINT(nonnull) int fr_htrie_delete(fr_htrie_t *ht, void const *data)
 {
 	return ht->funcs.delete(ht->store, data);
+}
+
+/** Delete every item whose key begins with the key of data, freeing each item if free_data cb was passed to fr_htrie_alloc
+ *
+ * @return
+ *	- >=0 the number of items which were deleted.
+ *	- <0 on error, or when the htrie is not a prefix trie.
+ */
+static inline CC_HINT(nonnull) int fr_htrie_delete_prefix(fr_htrie_t *ht, void const *data)
+{
+	if (!ht->funcs.delete_prefix) {
+		fr_strerror_const("Only a htrie of type 'trie' can delete by prefix");
+		return -1;
+	}
+
+	return ht->funcs.delete_prefix(ht->store, data);
 }
 
 /** Return the number of elements in the htrie

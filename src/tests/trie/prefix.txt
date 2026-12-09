@@ -1,0 +1,70 @@
+#
+#  Walk the entries whose keys begin with a prefix.
+#
+#  The 'prefix' command lists the data of each matching entry, in key
+#  order.  '/' is 0x2f and '0' is 0x30, so "user1/..." sorts before
+#  "user10/...".
+#
+insert	user1/aa	1
+insert	user1/ab	2
+insert	user1/b	3
+insert	user1	4
+insert	user10/aa	5
+insert	user2/aa	6
+verify
+
+#
+#  A prefix which ends on a byte boundary.
+#
+prefix	user1/	1,2,3
+prefix	user1/a	1,2
+prefix	user2	6
+prefix	user	4,1,2,3,5,6
+
+#
+#  A key which is equal to the prefix begins with the prefix.
+#
+prefix	user1	4,1,2,3,5
+prefix	user1/aa	1
+
+#
+#  A prefix which no key begins with.
+#
+prefix	user3	{}
+prefix	user1/aaa	{}
+prefix	x	{}
+
+#
+#  A prefix which ends inside a byte.  The last byte of the prefix is
+#  '/', which is 0010 1111.  '0' is 0011 0000.
+#
+#  44 bits: the leading 0010 matches '/' only.
+#  43 bits: the leading 001 matches '/' and '0'.
+#  41 bits: the leading 0 matches '/' and '0'.
+#
+#  "user1" is 40 bits long, so "user1" does not begin with a prefix of
+#  41 bits or more.
+#
+prefix	{44}user1/	1,2,3
+prefix	{43}user1/	1,2,3,5
+prefix	{41}user1/	1,2,3,5
+prefix	{40}user1/	4,1,2,3,5
+prefix	{4}u	4,1,2,3,5,6
+
+#
+#  The walk sees the trie as the trie is after a remove.
+#
+remove	user1/ab	2
+verify
+prefix	user1/	1,3
+
+remove	user1	4
+verify
+prefix	user1	1,3,5
+
+remove	user1/aa	1
+remove	user1/b	3
+remove	user10/aa	5
+remove	user2/aa	6
+prefix	user	{}
+print	{}

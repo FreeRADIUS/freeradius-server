@@ -2234,6 +2234,157 @@ static int trie_key_walk(fr_trie_t *trie, fr_trie_callback_t *cb, int depth, boo
 	return trie_walk_table[trie->type](trie, cb, depth, more);
 }
 
+/* PREFIX WALK FUNCTIONS */
+
+typedef int (*trie_key_walk_prefix_t)(fr_trie_t *trie, fr_trie_callback_t *cb, uint8_t const *key, int start_bit, int end_bit);
+
+static int trie_key_walk_prefix(fr_trie_t *trie, fr_trie_callback_t *cb, uint8_t const *key, int start_bit, int end_bit);
+
+static int trie_user_walk_prefix(fr_trie_t *trie, fr_trie_callback_t *cb, uint8_t const *key, int start_bit, int end_bit)
+{
+	fr_trie_user_t *user = (fr_trie_user_t *) trie;
+
+	/*
+	 *	The key of this user node is shorter than the prefix,
+	 *	so the user data is not a match.  Keep looking deeper
+	 *	in the trie.
+	 */
+	return trie_key_walk_prefix(user->trie, cb, key, start_bit, end_bit);
+}
+
+static int trie_node_walk_prefix(fr_trie_t *trie, fr_trie_callback_t *cb, uint8_t const *key, int start_bit, int end_bit)
+{
+	int		i, first, last;
+	int		remaining = end_bit - start_bit;
+	fr_trie_node_t	*node = (fr_trie_node_t *) trie;
+
+	/*
+	 *	The prefix continues past this node.  Only one edge
+	 *	can match.
+	 */
+	if (remaining >= node->bits) {
+		uint16_t chunk = get_chunk(key, start_bit, node->bits);
+
+		return trie_key_walk_prefix(node->trie[chunk], cb, key, start_bit + node->bits, end_bit);
+	}
+
+	/*
+	 *	The prefix ends inside this node.  The edges are
+	 *	indexed by chunk, so the edges whose leading bits are
+	 *	the rest of the prefix are one contiguous range.
+	 */
+	first = get_chunk(key, start_bit, remaining) << (node->bits - remaining);
+	last = first + (1 << (node->bits - remaining));
+
+	for (i = first; i < last; i++) {
+		if (!node->trie[i]) continue;
+
+		write_chunk(cb->start, start_bit, node->bits, (uint16_t) i);
+
+		if (trie_key_walk(node->trie[i], cb, start_bit + node->bits, false) < 0) return -1;
+	}
+
+	return 0;
+}
+
+static int trie_path_walk_prefix(fr_trie_t *trie, fr_trie_callback_t *cb, uint8_t const *key, int start_bit, int end_bit)
+{
+	int		remaining = end_bit - start_bit;
+	fr_trie_path_t	*path = (fr_trie_path_t *) trie;
+
+	/*
+	 *	The prefix continues past this path.
+	 */
+	if (remaining >= path->bits) {
+		if (get_chunk(key, start_bit, path->bits) != path->chunk) return 0;
+
+		return trie_key_walk_prefix(path->trie, cb, key, start_bit + path->bits, end_bit);
+	}
+
+	/*
+	 *	The prefix ends inside this path.  Compare the rest of
+	 *	the prefix with the leading bits of the path.
+	 */
+	if (get_chunk(key, start_bit, remaining) != (path->chunk >> (path->bits - remaining))) return 0;
+
+	write_chunk(cb->start, start_bit, path->bits, path->chunk);
+
+	return trie_key_walk(path->trie, cb, start_bit + path->bits, false);
+}
+
+static int trie_comp_walk_prefix(fr_trie_t *trie, fr_trie_callback_t *cb, uint8_t const *key, int start_bit, int end_bit)
+{
+	int		i, first, last;
+	int		remaining = end_bit - start_bit;
+	fr_trie_comp_t	*comp = (fr_trie_comp_t *) trie;
+
+	/*
+	 *	The prefix continues past this node.  Only one edge
+	 *	can match.
+	 */
+	if (remaining >= comp->bits) {
+		uint16_t chunk = get_chunk(key, start_bit, comp->bits);
+
+		for (i = 0; i < comp->used; i++) {
+			if (comp->index[i] != chunk) continue;
+
+			return trie_key_walk_prefix(comp->trie[i], cb, key, start_bit + comp->bits, end_bit);
+		}
+
+		return 0;
+	}
+
+	/*
+	 *	The prefix ends inside this node.  Walk every edge
+	 *	whose leading bits are the rest of the prefix.
+	 */
+	first = get_chunk(key, start_bit, remaining) << (comp->bits - remaining);
+	last = first + (1 << (comp->bits - remaining));
+
+	for (i = 0; i < comp->used; i++) {
+		if ((comp->index[i] < first) || (comp->index[i] >= last)) continue;
+
+		write_chunk(cb->start, start_bit, comp->bits, comp->index[i]);
+
+		if (trie_key_walk(comp->trie[i], cb, start_bit + comp->bits, false) < 0) return -1;
+	}
+
+	return 0;
+}
+
+static trie_key_walk_prefix_t trie_walk_prefix_table[FR_TRIE_MAX] = {
+	[ FR_TRIE_USER ] = trie_user_walk_prefix,
+	[ FR_TRIE_NODE ] = trie_node_walk_prefix,
+	[ FR_TRIE_PATH ] = trie_path_walk_prefix,
+	[ FR_TRIE_COMP ] = trie_comp_walk_prefix,
+};
+
+/** Walk the part of a trie whose keys begin with a prefix
+ *
+ * @param trie		the trie
+ * @param cb		the walk callback.  The caller must copy the
+ *			prefix to the start of the key buffer.
+ * @param key		the prefix
+ * @param start_bit	the start bit
+ * @param end_bit	the end bit of the prefix
+ * @return
+ *	- <0 when the callback stopped the walk
+ *	- 0 on success
+ */
+static int trie_key_walk_prefix(fr_trie_t *trie, fr_trie_callback_t *cb, uint8_t const *key, int start_bit, int end_bit)
+{
+	if (!trie) return 0;
+
+	/*
+	 *	The whole prefix matched.
+	 */
+	if (start_bit >= end_bit) return trie_key_walk(trie, cb, start_bit, false);
+
+	TRIE_TYPE_CHECK(walk_prefix, -1);
+
+	return trie_walk_prefix_table[trie->type](trie, cb, key, start_bit, end_bit);
+}
+
 #ifdef WITH_TRIE_VERIFY
 /* VERIFY FUNCTIONS */
 
@@ -2558,6 +2709,64 @@ int fr_trie_walk(fr_trie_t *ft, void *ctx, fr_trie_walk_t callback)
 	return trie_key_walk(ft->trie, &my_cb, 0, false);
 }
 
+/** Call a function for every entry whose key begins with a prefix
+ *
+ *  A key which is equal to the prefix begins with the prefix.  A
+ *  prefix of zero bits matches every entry, as fr_trie_walk() does.
+ *
+ *  The callback must not insert an entry into the trie, and must not
+ *  remove an entry from the trie.  The walk holds pointers to the
+ *  nodes above the entry, and an insert or a remove can free those
+ *  nodes.
+ *
+ * @param ft		the trie
+ * @param key		the prefix
+ * @param keylen	length of the prefix in bits
+ * @param ctx		to pass to the callback
+ * @param callback	to call for each entry.  A return value of
+ *			less than zero stops the walk.
+ * @return
+ *	- <0 when the prefix is too long, or the callback stopped the walk
+ *	- 0 on success
+ */
+int fr_trie_walk_prefix(fr_trie_t *ft, void const *key, size_t keylen, void *ctx, fr_trie_walk_t callback)
+{
+	uint8_t prefix[MAX_KEY_BYTES + 1];
+	uint8_t buffer[MAX_KEY_BYTES + 1];
+	fr_trie_callback_t my_cb = {
+		.start = buffer,
+		.end = buffer + sizeof(buffer),
+		.callback = _trie_user_cb,
+		.user_callback = callback,
+		.ctx = ctx
+	};
+
+	if (keylen > MAX_KEY_BITS) {
+		fr_strerror_printf("keylen too long (%u > %d)", (unsigned int) keylen, MAX_KEY_BITS);
+		return -1;
+	}
+
+	if (!ft->trie) return 0;
+
+	/*
+	 *	get_chunk() can read one byte past the last byte of
+	 *	the bits which the caller asked for.  Read the prefix
+	 *	from a zero padded copy, and not from the caller's
+	 *	buffer.
+	 */
+	memset(prefix, 0, sizeof(prefix));
+	memcpy(prefix, key, BYTES(keylen));
+
+	/*
+	 *	The walk only writes the bits of a key which are below
+	 *	the node where the walk started.  Start the key buffer
+	 *	with the prefix, so that the callback sees whole keys.
+	 */
+	memcpy(buffer, prefix, sizeof(buffer));
+
+	return trie_key_walk_prefix(ft->trie, &my_cb, prefix, 0, (int) keylen);
+}
+
 
 /**********************************************************************/
 
@@ -2765,6 +2974,83 @@ int fr_trie_delete(fr_trie_t *ft, void const *data)
 
 	uctx->free_data(found);
 	return 0;
+}
+
+typedef struct {
+	uint8_t		key[MAX_KEY_BYTES + 1];	//!< Key of the first entry found.
+	size_t		keylen;			//!< Length of the key in bits.
+	bool		found;			//!< Whether the walk found an entry.
+} trie_first_ctx_t;
+
+/** Copy the key of the first entry which a walk visits, and stop the walk
+ *
+ */
+static int _trie_first_cb(uint8_t const *key, size_t keylen, UNUSED void *data, void *uctx)
+{
+	trie_first_ctx_t *first = uctx;
+
+	memcpy(first->key, key, BYTES(keylen));
+	first->keylen = keylen;
+	first->found = true;
+
+	return -1;
+}
+
+/** Remove every entry whose key begins with a prefix, and free the data (if a free function was specified)
+ *
+ *  The prefix is the key of "data".  An entry whose key is equal to
+ *  the prefix is removed.
+ *
+ * @param[in] ft	to remove data from.
+ * @param[in] data	which has the prefix as its key.
+ * @return
+ *	- >=0 the number of entries which were removed.
+ *	- <0 on error.
+ */
+CC_NO_UBSAN(function) /* UBSAN: false positive - htrie call with first argument of void * trips --fsanitize=function */
+int fr_trie_delete_prefix(fr_trie_t *ft, void const *data)
+{
+	fr_trie_user_t		*user = (fr_trie_user_t *) ft;
+	fr_trie_ctx_t		*uctx = talloc_get_type_abort(user->data, fr_trie_ctx_t);
+	uint8_t			*key;
+	size_t			keylen;
+	int			removed = 0;
+	trie_first_ctx_t	first;
+
+	key = &uctx->buffer[0];
+	keylen = sizeof(uctx->buffer) * 8;
+
+	if (!uctx->get_key) return -1;
+
+	if (uctx->get_key(&key, &keylen, data) < 0) return -1;
+
+	if (keylen > MAX_KEY_BITS) {
+		fr_strerror_printf("keylen too long (%u > %d)", (unsigned int) keylen, MAX_KEY_BITS);
+		return -1;
+	}
+
+	/*
+	 *	A remove can free the nodes which a walk is standing
+	 *	on, so the entries cannot be removed from inside one
+	 *	walk.  Find the first entry below the prefix, stop the
+	 *	walk, and remove that entry by its own key.  Repeat
+	 *	until the walk does not find an entry.
+	 */
+	for (;;) {
+		void *found;
+
+		first.found = false;
+		(void) fr_trie_walk_prefix(ft, key, keylen, &first, _trie_first_cb);
+		if (!first.found) break;
+
+		found = fr_trie_remove_by_key(ft, first.key, first.keylen);
+		if (!fr_cond_assert(found != NULL)) return -1;
+
+		if (uctx->free_data) uctx->free_data(found);
+		removed++;
+	}
+
+	return removed;
 }
 
 /** Return how many nodes there are in a trie
@@ -2990,6 +3276,48 @@ static int command_keys(fr_trie_t *ft, UNUSED int argc, UNUSED char **argv, char
 	 *	Call the internal walk function to do the work.
 	 */
 	return trie_key_walk(ft->trie, &my_cb, 0, false);
+}
+
+
+typedef struct {
+	char	*out;		//!< Where to write the list.
+	size_t	outlen;		//!< Size of the output buffer.
+} command_prefix_ctx_t;
+
+/** Append the data of one entry to the output of command_prefix()
+ *
+ */
+static int _command_prefix_cb(UNUSED uint8_t const *key, UNUSED size_t keylen, void *data, void *uctx)
+{
+	command_prefix_ctx_t *ctx = uctx;
+
+	if (ctx->out[0]) strlcat(ctx->out, ",", ctx->outlen);
+	strlcat(ctx->out, data, ctx->outlen);
+
+	return 0;
+}
+
+/**  List the data of every entry whose key begins with a prefix
+ *
+ *  The entries are listed in key order, separated by commas.
+ */
+static int command_prefix(fr_trie_t *ft, UNUSED int argc, char **argv, char *out, size_t outlen)
+{
+	int			bits;
+	char			*key;
+	command_prefix_ctx_t	ctx = { .out = out, .outlen = outlen };
+
+	if (arg2key(argv[0], &key, &bits) < 0) {
+		return -1;
+	}
+
+	out[0] = '\0';
+
+	if (fr_trie_walk_prefix(ft, key, bits, &ctx, _command_prefix_cb) < 0) return -1;
+
+	if (!out[0]) strlcpy(out, "{}", outlen);
+
+	return 0;
 }
 
 
@@ -3374,6 +3702,7 @@ static fr_trie_command_t commands[] = {
 	{ "insert",	command_insert,	2, 2, false },
 	{ "match",	command_match,	1, 1, true },
 	{ "lookup",	command_lookup,	1, 1, true },
+	{ "prefix",	command_prefix,	1, 1, true },
 	{ "remove",	command_remove,	1, 1, true },
 	{ "-remove",	command_try_to_remove, 1, 1, true },
 	{ "print",	command_print,	0, 0, true },

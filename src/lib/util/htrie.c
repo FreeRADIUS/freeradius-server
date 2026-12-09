@@ -65,6 +65,7 @@ static fr_htrie_funcs_t const default_funcs[] = {
 		FUNC(trie, replace),
 		FUNC(trie, remove),
 		FUNC(trie, delete),
+		FUNC(trie, delete_prefix),
 		FUNC(trie, num_elements),
 	}
 };

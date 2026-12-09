@@ -66,6 +66,8 @@ void		*fr_trie_remove_by_key(fr_trie_t *ft, void const *key, size_t keylen) CC_H
 
 int		fr_trie_walk(fr_trie_t *ft, void *ctx, fr_trie_walk_t callback) CC_HINT(nonnull(1,3));
 
+int		fr_trie_walk_prefix(fr_trie_t *ft, void const *key, size_t keylen, void *ctx, fr_trie_walk_t callback) CC_HINT(nonnull(1,2,5));
+
 /*
  *	Data oriented API.
  *
@@ -84,6 +86,8 @@ int		fr_trie_replace(void **old, fr_trie_t *ft, void const *data) CC_HINT(nonnul
 int		fr_trie_remove(void **removed, fr_trie_t *ft, void const *data) CC_HINT(nonnull(2,3));
 
 int		fr_trie_delete(fr_trie_t *ft, void const *data) CC_HINT(nonnull);
+
+int		fr_trie_delete_prefix(fr_trie_t *ft, void const *data) CC_HINT(nonnull);
 
 unsigned int	fr_trie_num_elements(fr_trie_t *ft) CC_HINT(nonnull); /* always returns 0 */
 
