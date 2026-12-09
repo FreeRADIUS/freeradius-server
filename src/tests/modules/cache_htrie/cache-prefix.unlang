@@ -1,0 +1,125 @@
+#
+#  PRE: cache-method-logic
+#
+#  A cache with "match { clear = prefix }" clears every entry whose key
+#  begins with the key.  The key of cache_prefix is
+#  "%{Filter-Id}/%{Callback-Id}".
+#
+NAS-Port := 1
+
+#
+#  0. Store two entries for user1, and one entry each for user10 and user2.
+#
+Filter-Id := 'user1'
+Callback-Id := 'aa'
+cache_prefix.store
+if (!updated) {
+	test_fail
+}
+
+Callback-Id := 'bb'
+cache_prefix.store
+if (!updated) {
+	test_fail
+}
+
+Filter-Id := 'user10'
+Callback-Id := 'aa'
+cache_prefix.store
+if (!updated) {
+	test_fail
+}
+
+Filter-Id := 'user2'
+cache_prefix.store
+if (!updated) {
+	test_fail
+}
+
+#
+#  1. Only clear works by prefix.  "user1/a" is a prefix of the key of
+#     an entry, and status does not find that entry.
+#
+Filter-Id := 'user1'
+Callback-Id := 'a'
+cache_prefix.status
+if (!notfound) {
+	test_fail
+}
+
+Callback-Id := 'aa'
+cache_prefix.status
+if (!ok) {
+	test_fail
+}
+
+#
+#  2. Clear with the key "user1/".  Both entries for user1 go.
+#
+Callback-Id := ''
+cache_prefix.clear
+if (!ok) {
+	test_fail
+}
+
+Callback-Id := 'aa'
+cache_prefix.status
+if (!notfound) {
+	test_fail
+}
+
+Callback-Id := 'bb'
+cache_prefix.status
+if (!notfound) {
+	test_fail
+}
+
+#
+#  3. "user10/aa" does not begin with "user1/", and "user2/aa" does not
+#     begin with "user1/".  Both entries stay.
+#
+Filter-Id := 'user10'
+Callback-Id := 'aa'
+cache_prefix.status
+if (!ok) {
+	test_fail
+}
+
+Filter-Id := 'user2'
+cache_prefix.status
+if (!ok) {
+	test_fail
+}
+
+#
+#  4. No entry begins with "user1/" now.
+#
+Filter-Id := 'user1'
+Callback-Id := ''
+cache_prefix.clear
+if (!notfound) {
+	test_fail
+}
+
+#
+#  5. Clear with a whole key removes that entry and no other.
+#
+Filter-Id := 'user2'
+Callback-Id := 'aa'
+cache_prefix.clear
+if (!ok) {
+	test_fail
+}
+
+Filter-Id := 'user10'
+cache_prefix.status
+if (!ok) {
+	test_fail
+}
+
+cache_prefix.clear
+if (!ok) {
+	test_fail
+}
+
+test_pass

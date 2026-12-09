@@ -42,6 +42,25 @@ static int cache_key_parse(TALLOC_CTX *ctx, void *out, tmpl_rules_t const *t_rul
 static int cache_update_section_parse(TALLOC_CTX *ctx, call_env_parsed_head_t *out, tmpl_rules_t const *t_rules, CONF_ITEM *ci, call_env_ctx_t const *cec, call_env_parser_t const *rule);
 static unlang_action_t cache_expire(unlang_result_t *p_result, void **rctx_out, rlm_cache_t const *inst, request_t *request, rlm_cache_handle_t **handle, fr_value_box_t const *key);
 
+static fr_table_num_sorted_t const cache_match_table[] = {
+	{ L("exact"),	CACHE_MATCH_EXACT },
+	{ L("prefix"),	CACHE_MATCH_PREFIX },
+};
+static size_t cache_match_table_len = NUM_ELEMENTS(cache_match_table);
+
+static const conf_parser_t match_config[] = {
+	{ FR_CONF_OFFSET("load", rlm_cache_config_t, match_load),
+	  .func = cf_table_parse_int,
+	  .uctx = &(cf_table_parse_ctx_t){ .table = cache_match_table, .len = &cache_match_table_len } },
+	{ FR_CONF_OFFSET("store", rlm_cache_config_t, match_store),
+	  .func = cf_table_parse_int,
+	  .uctx = &(cf_table_parse_ctx_t){ .table = cache_match_table, .len = &cache_match_table_len } },
+	{ FR_CONF_OFFSET("clear", rlm_cache_config_t, match_clear),
+	  .func = cf_table_parse_int,
+	  .uctx = &(cf_table_parse_ctx_t){ .table = cache_match_table, .len = &cache_match_table_len } },
+	CONF_PARSER_TERMINATOR
+};
+
 static const conf_parser_t module_config[] = {
 	{ FR_CONF_OFFSET_TYPE_FLAGS("driver", FR_TYPE_VOID, 0, rlm_cache_t, driver_submodule), .dflt = "rbtree",
 			 .func = submodule_parse },
@@ -51,6 +70,7 @@ static const conf_parser_t module_config[] = {
 	/* Should be a type which matches time_t, @fixme before 2038 */
 	{ FR_CONF_OFFSET("epoch", rlm_cache_config_t, epoch), .dflt = "0" },
 	{ FR_CONF_OFFSET("add_stats", rlm_cache_config_t, stats), .dflt = "no" },
+	{ FR_CONF_POINTER("match", 0, CONF_FLAG_SUBSECTION, NULL), .subcs = (void const *) match_config },
 	CONF_PARSER_TERMINATOR
 };
 
@@ -339,8 +359,16 @@ static inline unlang_action_t cache_find_results(unlang_result_t *p_result, rlm_
 		 * @todo - handle async entry expiry during fetch.
 		 * At present only Redis is async and expiry is handled by Redis so
 		 * this is not required.
+		 *
+		 * A find by prefix can return an entry whose key is shorter than
+		 * the key, so expire the entry by the key of the entry.  Only a
+		 * driver which can find by prefix has to set the key of an entry
+		 * which the driver returns.
 		 */
-		if (!inst->driver->expire_resume) cache_expire(&tmp, &driver_rctx, inst, request, handle, key);
+		if (!inst->driver->expire_resume) {
+			cache_expire(&tmp, &driver_rctx, inst, request, handle,
+				     inst->driver->find_prefix ? &c->key : key);
+		}
 		cache_free(inst, &c);
 		RETURN_UNLANG_NOTFOUND;	/* Couldn't find a non-expired entry */
 	}
@@ -407,16 +435,21 @@ static void cache_find_cancel(module_ctx_t const *mctx, request_t *request, UNUS
  */
 static unlang_action_t cache_find(unlang_result_t *p_result, rlm_cache_entry_t **out, void **out_rctx,
 				  rlm_cache_t const *inst, request_t *request,
-				  rlm_cache_handle_t **handle, fr_value_box_t const *key)
+				  rlm_cache_handle_t **handle, fr_value_box_t const *key, cache_match_t match)
 {
-	cache_status_t ret;
+	cache_status_t		ret;
+	cache_entry_find_t	find;
 
 	rlm_cache_entry_t *c;
 
 	*out = NULL;
 
+	fr_assert(match != CACHE_MATCH_AUTO);
+
+	find = (match == CACHE_MATCH_PREFIX) ? inst->driver->find_prefix : inst->driver->find;
+
 	for (;;) {
-		ret = inst->driver->find(&c, out_rctx, &inst->config, inst->driver_submodule->data, request, *handle, key);
+		ret = find(&c, out_rctx, &inst->config, inst->driver_submodule->data, request, *handle, key);
 		switch (ret) {
 		case CACHE_RECONNECT:
 			RDEBUG2("Reconnecting...");
@@ -485,12 +518,13 @@ static void cache_expire_cancel(module_ctx_t const *mctx, request_t *request, UN
  *	- #RLM_MODULE_FAIL on failure.
  *	- #UNLANG_ACTION_YIELD if the driver yielded.
  */
-static unlang_action_t cache_expire(unlang_result_t *p_result, void **rctx_out,
-				    rlm_cache_t const *inst, request_t *request,
-				    rlm_cache_handle_t **handle, fr_value_box_t const *key)
+static unlang_action_t cache_expire_call(unlang_result_t *p_result, void **rctx_out,
+					 rlm_cache_t const *inst, request_t *request,
+					 rlm_cache_handle_t **handle, fr_value_box_t const *key,
+					 cache_entry_expire_t expire)
 {
 	RDEBUG2("Expiring cache entry");
-	for (;;) switch (inst->driver->expire(rctx_out, &inst->config, inst->driver_submodule->data, request, *handle, key)) {
+	for (;;) switch (expire(rctx_out, &inst->config, inst->driver_submodule->data, request, *handle, key)) {
 	case CACHE_RECONNECT:
 		if (cache_reconnect(handle, inst, request) == 0) continue;
 		FALL_THROUGH;
@@ -507,6 +541,31 @@ static unlang_action_t cache_expire(unlang_result_t *p_result, void **rctx_out,
 	case CACHE_YIELD:
 		return UNLANG_ACTION_YIELD;
 	}
+}
+
+/** Expire the entry whose key is equal to a key
+ *
+ * The module calls this function to remove one entry which the module
+ * has found.  `match { clear = prefix }` does not apply, because the
+ * module must not remove the other entries which begin with the key.
+ */
+static unlang_action_t cache_expire(unlang_result_t *p_result, void **rctx_out,
+				    rlm_cache_t const *inst, request_t *request,
+				    rlm_cache_handle_t **handle, fr_value_box_t const *key)
+{
+	return cache_expire_call(p_result, rctx_out, inst, request, handle, key, inst->driver->expire);
+}
+
+/** Expire the entries which `match { clear = ... }` selects for a key
+ *
+ */
+static unlang_action_t cache_expire_match(unlang_result_t *p_result, void **rctx_out,
+					  rlm_cache_t const *inst, request_t *request,
+					  rlm_cache_handle_t **handle, fr_value_box_t const *key)
+{
+	return cache_expire_call(p_result, rctx_out, inst, request, handle, key,
+				 (inst->config.match_clear == CACHE_MATCH_PREFIX) ?
+				 inst->driver->expire_prefix : inst->driver->expire);
 }
 
 static unlang_action_t CC_HINT(nonnull) cache_insert_resume(unlang_result_t *p_result, request_t *request,
@@ -1132,7 +1191,8 @@ static unlang_action_t mod_cache_it_expire(unlang_result_t *p_result, request_t 
 	if ((ctx->exists < 0) && (ctx->insert || ctx->set_ttl)) {
 		unlang_result_t tmp;
 
-		if (cache_find(&tmp, &rctx->entry, &driver_rctx, inst, request, &handle, key) == UNLANG_ACTION_YIELD) {
+		if (cache_find(&tmp, &rctx->entry, &driver_rctx, inst, request, &handle, key,
+			       inst->config.match_load) == UNLANG_ACTION_YIELD) {
 			return cache_module_yield(request, handle, key, NULL, &fr_time_delta_wrap(0),
 						  mod_cache_it_find_resume, cache_find_cancel, driver_rctx, ctx);
 		}
@@ -1231,7 +1291,8 @@ static unlang_action_t CC_HINT(nonnull) mod_cache_it(unlang_result_t *p_result, 
 			RETURN_UNLANG_FAIL;
 		}
 
-		if (cache_find(p_result, &c, &driver_rctx, inst, request, &handle, key) == UNLANG_ACTION_YIELD) {
+		if (cache_find(p_result, &c, &driver_rctx, inst, request, &handle, key,
+			       inst->config.match_load) == UNLANG_ACTION_YIELD) {
 			return cache_module_yield(request, handle, key, NULL, &fr_time_delta_wrap(0),
 						  mod_method_status_resume, cache_find_cancel, driver_rctx, NULL);
 		}
@@ -1286,7 +1347,8 @@ static unlang_action_t CC_HINT(nonnull) mod_cache_it(unlang_result_t *p_result, 
 	 *	recording whether the entry existed.
 	 */
 	if (ctx->merge) {
-		if (cache_find(p_result, &entry, &driver_rctx,inst, request, &handle, key) == UNLANG_ACTION_YIELD) {
+		if (cache_find(p_result, &entry, &driver_rctx,inst, request, &handle, key,
+			       inst->config.match_load) == UNLANG_ACTION_YIELD) {
 			return cache_module_yield(request, handle, key, NULL, &ttl,
 						  mod_cache_it_merge_resume, cache_find_cancel, driver_rctx, ctx);
 		}
@@ -1418,7 +1480,8 @@ xlat_action_t cache_xlat(TALLOC_CTX *ctx, fr_dcursor_t *out,
 		return XLAT_ACTION_FAIL;
 	}
 
-	if (cache_find(&result, &c, &driver_rctx, inst, request, &handle, key) == UNLANG_ACTION_YIELD) {
+	if (cache_find(&result, &c, &driver_rctx, inst, request, &handle, key,
+		       inst->config.match_load) == UNLANG_ACTION_YIELD) {
 		cache_rctx_t	*rctx;
 
 		MEM(rctx = talloc(unlang_interpret_frame_talloc_ctx(request), cache_rctx_t));
@@ -1496,7 +1559,8 @@ static xlat_action_t cache_ttl_get_xlat(TALLOC_CTX *ctx, fr_dcursor_t *out,
 		return XLAT_ACTION_FAIL;
 	}
 
-	if (cache_find(&result, &c, &driver_rctx, inst, request, &handle, key) == UNLANG_ACTION_YIELD) {
+	if (cache_find(&result, &c, &driver_rctx, inst, request, &handle, key,
+		       inst->config.match_load) == UNLANG_ACTION_YIELD) {
 		cache_rctx_t	*rctx;
 
 		MEM(rctx = talloc(unlang_interpret_frame_talloc_ctx(request), cache_rctx_t));
@@ -1610,7 +1674,8 @@ static unlang_action_t CC_HINT(nonnull) mod_method_status(unlang_result_t *p_res
 
 	fr_assert(!inst->driver->acquire || handle);
 
-	if (cache_find(p_result, &entry, &driver_rctx, inst, request, &handle, key) == UNLANG_ACTION_YIELD) {
+	if (cache_find(p_result, &entry, &driver_rctx, inst, request, &handle, key,
+		       inst->config.match_load) == UNLANG_ACTION_YIELD) {
 		return cache_module_yield(request, handle, key, NULL, &fr_time_delta_wrap(0),
 					  mod_method_status_resume, cache_find_cancel, driver_rctx, NULL);
 	}
@@ -1678,7 +1743,8 @@ static unlang_action_t CC_HINT(nonnull) mod_method_load(unlang_result_t *p_resul
 		RETURN_UNLANG_FAIL;
 	}
 
-	if (cache_find(p_result, &entry, &driver_rctx, inst, request, &handle, key) == UNLANG_ACTION_YIELD) {
+	if (cache_find(p_result, &entry, &driver_rctx, inst, request, &handle, key,
+		       inst->config.match_load) == UNLANG_ACTION_YIELD) {
 		return cache_module_yield(request, handle, key, NULL, &fr_time_delta_wrap(0),
 					  mod_method_load_resume, cache_find_cancel, driver_rctx, NULL);
 	}
@@ -1883,7 +1949,8 @@ static unlang_action_t CC_HINT(nonnull) mod_method_update(unlang_result_t *p_res
 	/*
 	 *	We can only alter the TTL on an entry if it exists.
 	 */
-	if (cache_find(p_result, &entry, &driver_rctx, inst, request, &handle, key) == UNLANG_ACTION_YIELD) {
+	if (cache_find(p_result, &entry, &driver_rctx, inst, request, &handle, key,
+		       inst->config.match_store) == UNLANG_ACTION_YIELD) {
 		return cache_module_yield(request, handle, key, NULL, &fr_time_delta_wrap(0),
 					  mod_method_update_find_resume, cache_find_cancel, driver_rctx, NULL);
 	}
@@ -1983,7 +2050,8 @@ static unlang_action_t CC_HINT(nonnull) mod_method_store(unlang_result_t *p_resu
 	/*
 	 *	We only insert an entry if it doesn't already exist.
 	 */
-	if (cache_find(p_result, &entry, &driver_rctx, inst, request, &handle, key) == UNLANG_ACTION_YIELD) {
+	if (cache_find(p_result, &entry, &driver_rctx, inst, request, &handle, key,
+		       inst->config.match_store) == UNLANG_ACTION_YIELD) {
 		return cache_module_yield(request, handle, key, NULL, &fr_time_delta_wrap(0),
 					  mod_method_store_find_resume, cache_find_cancel, driver_rctx, NULL);
 	}
@@ -2009,8 +2077,8 @@ static unlang_action_t mod_method_clear_expire_resume(unlang_result_t *p_result,
 /** Delete the entries by ${key}
  *
  * The method does not look for the entry before the method expires the
- * entry.  The driver decides which entries the key names, and a driver
- * may expire more than one entry for one key.
+ * entry.  With `match { clear = prefix }` the method expires every entry
+ * whose key begins with the key.
  *
  * @return
  *	- #RLM_MODULE_OK on success.
@@ -2036,7 +2104,7 @@ static unlang_action_t CC_HINT(nonnull) mod_method_clear(unlang_result_t *p_resu
 		RETURN_UNLANG_FAIL;
 	}
 
-	if (cache_expire(p_result, &driver_rctx, inst, request, &handle, key) == UNLANG_ACTION_YIELD) {
+	if (cache_expire_match(p_result, &driver_rctx, inst, request, &handle, key) == UNLANG_ACTION_YIELD) {
 		return cache_module_yield(request, handle, key, NULL, &fr_time_delta_wrap(0),
 					  mod_method_clear_expire_resume, cache_expire_cancel, driver_rctx, NULL);
 	}
@@ -2153,7 +2221,8 @@ static unlang_action_t CC_HINT(nonnull) mod_method_ttl(unlang_result_t *p_result
 	/*
 	 *	We can only alter the TTL on an entry if it exists.
 	 */
-	if (cache_find(p_result, &entry, &driver_rctx, inst, request, &handle, key) == UNLANG_ACTION_YIELD) {
+	if (cache_find(p_result, &entry, &driver_rctx, inst, request, &handle, key,
+		       inst->config.match_store) == UNLANG_ACTION_YIELD) {
 		return cache_module_yield(request, handle, key, NULL, &fr_time_delta_wrap(0),
 					  mod_method_ttl_find_resume, cache_find_cancel, driver_rctx, NULL);
 	}
@@ -2232,6 +2301,18 @@ static int cache_update_section_parse(TALLOC_CTX *ctx, call_env_parsed_head_t *o
 	return 0;
 }
 
+/** Choose how `load` or `store` matches a key when the user did not choose
+ *
+ */
+static cache_match_t cache_match_resolve(rlm_cache_t const *inst, cache_match_t match)
+{
+	if (match != CACHE_MATCH_AUTO) return match;
+
+	if (!inst->driver->match_default) return CACHE_MATCH_EXACT;
+
+	return inst->driver->match_default(&inst->config, inst->driver_submodule->data);
+}
+
 /** Create a new rlm_cache_instance
  *
  */
@@ -2257,6 +2338,38 @@ static int mod_instantiate(module_inst_ctx_t const *mctx)
 		cf_log_err(conf, "Must not set 'epoch' in the configuration files");
 		return -1;
 	}
+
+	/*
+	 *	A driver which cannot match a prefix would match the
+	 *	whole key, and the cache would quietly do something
+	 *	other than what the configuration says.
+	 */
+	if ((inst->config.match_load == CACHE_MATCH_PREFIX) && !inst->driver->find_prefix) {
+		cf_log_err(conf, "Refusing 'match { load = prefix }', driver '%s' cannot load by prefix",
+			   inst->driver->common.name);
+		return -1;
+	}
+
+	if ((inst->config.match_store == CACHE_MATCH_PREFIX) && !inst->driver->find_prefix) {
+		cf_log_err(conf, "Refusing 'match { store = prefix }', driver '%s' cannot store by prefix",
+			   inst->driver->common.name);
+		return -1;
+	}
+
+	if ((inst->config.match_clear == CACHE_MATCH_PREFIX) && !inst->driver->expire_prefix) {
+		cf_log_err(conf, "Refusing 'match { clear = prefix }', driver '%s' cannot clear by prefix",
+			   inst->driver->common.name);
+		return -1;
+	}
+
+	/*
+	 *	Replace the values which the user did not set.  The
+	 *	driver has parsed every key by now, so a driver whose
+	 *	answer depends on the type of the key can answer.
+	 */
+	inst->config.match_load = cache_match_resolve(inst, inst->config.match_load);
+	inst->config.match_store = cache_match_resolve(inst, inst->config.match_store);
+	if (inst->config.match_clear == CACHE_MATCH_AUTO) inst->config.match_clear = CACHE_MATCH_EXACT;
 
 	return 0;
 }

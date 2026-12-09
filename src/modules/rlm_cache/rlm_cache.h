@@ -44,6 +44,24 @@ typedef enum : int8_t {
 	CACHE_YIELD	= 2,				//!< The driver has pushed an async
 } cache_status_t;
 
+/** How an operation matches the key of an entry with the key which the caller passed
+ *
+ * The values are the values of the `match { ... }` section.
+ */
+typedef enum {
+	CACHE_MATCH_AUTO = 0,				//!< The user did not choose.  The module replaces
+							///< this value when the module is instantiated.
+							///< `clear` becomes #CACHE_MATCH_EXACT.  `load` and
+							///< `store` become the value which the match_default
+							///< method of the driver returns, or
+							///< #CACHE_MATCH_EXACT if the driver has no such
+							///< method.
+	CACHE_MATCH_EXACT,				//!< The key of the entry is equal to the key.
+	CACHE_MATCH_PREFIX				//!< For `load` and `store`, the entry has the longest
+							///< key which is a prefix of the key.  For `clear`,
+							///< every entry whose key begins with the key.
+} cache_match_t;
+
 /** Configuration for the rlm_cache module
  *
  * This is separate from the #rlm_cache_t struct, to limit driver's visibility of
@@ -54,6 +72,11 @@ typedef struct {
 	uint32_t		max_entries;		//!< Maximum entries allowed.
 	int32_t			epoch;			//!< Time after which entries are considered valid.
 	bool			stats;			//!< Generate statistics.
+
+	cache_match_t		match_load;		//!< How `load` and `status` find an entry.
+	cache_match_t		match_store;		//!< How `store`, `update`, and `ttl` find an
+							///< existing entry.
+	cache_match_t		match_clear;		//!< Which entries `clear` removes.
 } rlm_cache_config_t;
 
 /*
@@ -337,6 +360,23 @@ typedef void (*cache_entry_request_cancel_t)(rlm_cache_config_t const *config, v
 					     void *handle, void *rctx);
 
 
+/** Return how the driver matches a key when the user did not choose
+ *
+ * @note This callback is optional.  Without the callback the module matches
+ *	 the whole key.
+ *
+ * The module calls the callback when the module is instantiated, after the
+ * driver has parsed every key.
+ *
+ * @param[in] config for this instance of the rlm_cache module.
+ * @param[in] instance Driver specific instance data.
+ * @return
+ *	- #CACHE_MATCH_EXACT - To find the entry whose key is equal to the key.
+ *	- #CACHE_MATCH_PREFIX - To find the entry with the longest key which is
+ *	  a prefix of the key.
+ */
+typedef cache_match_t	(*cache_match_default_t)(rlm_cache_config_t const *config, void *instance);
+
 struct rlm_cache_driver_s {
 	module_t			common;			//!< Common fields for all loadable modules.
 
@@ -344,12 +384,22 @@ struct rlm_cache_driver_s {
 	cache_entry_free_t		free;			//!< (optional) Free memory used by an entry.
 
 	cache_entry_find_t		find;			//!< Retrieve an existing cache entry.
+	cache_entry_find_t		find_prefix;		//!< (optional) Retrieve the entry with the longest key
+								///< which is a prefix of the key.  Called in place
+								///< of find for `prefix` in the `match` section.  An
+								///< async driver resumes and cancels the operation
+								///< with find_resume and find_cancel.
 	cache_entry_find_resume_t	find_resume;		//!< Resume an async find.
 	cache_entry_request_cancel_t	find_cancel;		//!< Cancel an async find.
 	cache_entry_insert_t		insert;			//!< Add a new entry.
 	cache_entry_insert_resume_t	insert_resume;		//!< Resume an async insert.
 	cache_entry_request_cancel_t	insert_cancel;		//!< Cancel an async insert.
 	cache_entry_expire_t		expire;			//!< Remove an old entry.
+	cache_entry_expire_t		expire_prefix;		//!< (optional) Remove every entry whose key begins
+								///< with the key.  Called in place of expire by
+								///< `clear` for `match { clear = prefix }`.  An
+								///< async driver resumes and cancels the operation
+								///< with expire_resume and expire_cancel.
 	cache_entry_expire_resume_t	expire_resume;		//!< Resume an async expire.
 	cache_entry_request_cancel_t	expire_cancel;		//!< Cancel an async expire.
 	cache_entry_set_ttl_t		set_ttl;		//!< (Optional) Update the TTL of an entry.
@@ -361,6 +411,9 @@ struct rlm_cache_driver_s {
 	cache_release_t			release;		//!< (optional) Release access to resource acquired
 								//!< with acquire callback.
 	cache_reconnect_t		reconnect;		//!< (optional) Re-initialise resource.
+
+	cache_match_default_t		match_default;		//!< (optional) How `load` and `store` match a key
+								///< when the user did not choose.
 
 	call_env_parse_pair_t		key_parse;		//!< (optional) custom key parser.  Allows the driver
 								///< to have complete control over how the key is

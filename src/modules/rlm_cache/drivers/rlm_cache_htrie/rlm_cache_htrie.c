@@ -196,7 +196,71 @@ static rlm_cache_entry_t *cache_entry_alloc(UNUSED rlm_cache_config_t const *con
 	return (rlm_cache_entry_t *)c;
 }
 
-/** Locate a cache entry
+/** Remove an entry from the tree and from the expiry heap, and free the entry
+ *
+ */
+static void cache_entry_free(rlm_cache_htrie_mutable_t *mutable, rlm_cache_entry_t *c)
+{
+	fr_heap_extract(&mutable->heap, c);
+	fr_htrie_delete(mutable->cache, c);
+	talloc_free(c);
+}
+
+/** Signature of fr_htrie_find() and fr_htrie_find_prefix()
+ */
+typedef int (*cache_htrie_find_t)(void **found, fr_htrie_t *ht, void const *data);
+
+/** Locate a cache entry with one of the htrie lookups
+ *
+ * @param[out] out	the entry, or NULL.
+ * @param[in] mutable	Mutable instance data.
+ * @param[in] request	The current request.
+ * @param[in] key	to look up.
+ * @param[in] find	fr_htrie_find() or fr_htrie_find_prefix().
+ * @return
+ *	- #CACHE_ERROR - If the lookup failed.
+ *	- #CACHE_OK - If an entry was found.
+ *	- #CACHE_MISS - If no entry was found.
+ */
+static cache_status_t cache_entry_find_with(rlm_cache_entry_t **out, rlm_cache_htrie_mutable_t *mutable,
+					    request_t *request, fr_value_box_t const *key, cache_htrie_find_t find)
+{
+	rlm_cache_entry_t find_entry = {};
+	rlm_cache_entry_t *c;
+
+	fr_assert(mutable->cache);
+
+	*out = NULL;
+
+	/*
+	 *	Clear out old entries
+	 */
+	c = fr_heap_peek(mutable->heap);
+	if (c && (fr_unix_time_lt(c->expires, fr_time_to_unix_time(request->packet->timestamp)))) {
+		cache_entry_free(mutable, c);
+	}
+
+	fr_value_box_copy_shallow(NULL, &find_entry.key, key);
+
+	/*
+	 *	Is there an entry for this key?
+	 *
+	 *	A comparator error must not read as a miss: a miss
+	 *	triggers "insert as new", which would shadow the
+	 *	existing entry.
+	 */
+	if (unlikely(find((void **)&c, mutable->cache, &find_entry) < 0)) {
+		RPEDEBUG("Cache lookup failed");
+		return CACHE_ERROR;
+	}
+	if (!c) return CACHE_MISS;
+
+	*out = c;
+
+	return CACHE_OK;
+}
+
+/** Locate the cache entry whose key is equal to a key
  *
  * @note handle not used except for sanity checks.
  *
@@ -207,53 +271,57 @@ static cache_status_t cache_entry_find(rlm_cache_entry_t **out, UNUSED void **rc
 				       request_t *request, UNUSED void *handle, fr_value_box_t const *key)
 {
 	rlm_cache_htrie_t *driver = talloc_get_type_abort(instance, rlm_cache_htrie_t);
-	rlm_cache_htrie_mutable_t *mutable = driver->mutable;
+
+	return cache_entry_find_with(out, driver->mutable, request, key, fr_htrie_find);
+}
+
+/** Locate the cache entry with the longest key which is a prefix of a key
+ *
+ * For example, an address finds the entry for its subnet.
+ *
+ * @note handle not used except for sanity checks.
+ *
+ * @copydetails cache_entry_find_t
+ */
+static cache_status_t cache_entry_find_prefix(rlm_cache_entry_t **out, UNUSED void **rctx_out,
+					      UNUSED rlm_cache_config_t const *config, void *instance,
+					      request_t *request, UNUSED void *handle, fr_value_box_t const *key)
+{
+	rlm_cache_htrie_t *driver = talloc_get_type_abort(instance, rlm_cache_htrie_t);
+
+	return cache_entry_find_with(out, driver->mutable, request, key, fr_htrie_find_prefix);
+}
+
+/** Free the entry whose key is equal to a key, and remove the entry from the data store
+ *
+ * @param[in] mutable	Mutable instance data.
+ * @param[in] request	The current request.
+ * @param[in] key	of the entry to expire.
+ * @return
+ *	- #CACHE_ERROR - If the lookup failed.
+ *	- #CACHE_OK - If the entry was expired.
+ *	- #CACHE_MISS - If the entry didn't exist, so couldn't be expired.
+ */
+static cache_status_t cache_entry_expire_exact(rlm_cache_htrie_mutable_t *mutable, request_t *request,
+					       fr_value_box_t const *key)
+{
 	rlm_cache_entry_t find = {};
-
 	rlm_cache_entry_t *c;
-	int ret;
-
-	fr_assert(mutable->cache);
-
-	/*
-	 *	Clear out old entries
-	 */
-	c = fr_heap_peek(mutable->heap);
-	if (c && (fr_unix_time_lt(c->expires, fr_time_to_unix_time(request->packet->timestamp)))) {
-		fr_heap_extract(&mutable->heap, c);
-		fr_htrie_delete(mutable->cache, c);
-		talloc_free(c);
-	}
 
 	fr_value_box_copy_shallow(NULL, &find.key, key);
 
-	/*
-	 *	Is there an entry for this key?
-	 *
-	 *	A comparator error must not read as a miss: a miss
-	 *	triggers "insert as new", which would shadow the
-	 *	existing entry.
-	 */
-	if (driver->htype == FR_HTRIE_TRIE) {
-		ret = fr_htrie_find_prefix((void **)&c, mutable->cache, &find);
-	} else {
-		ret = fr_htrie_find((void **)&c, mutable->cache, &find);
-	}
-	if (unlikely(ret < 0)) {
+	if (unlikely(fr_htrie_find((void **)&c, mutable->cache, &find) < 0)) {
 		RPEDEBUG("Cache lookup failed");
-		*out = NULL;
 		return CACHE_ERROR;
 	}
-	if (!c) {
-		*out = NULL;
-		return CACHE_MISS;
-	}
-	*out = c;
+	if (!c) return CACHE_MISS;
+
+	cache_entry_free(mutable, c);
 
 	return CACHE_OK;
 }
 
-/** Free an entry and remove it from the data store
+/** Free the entry whose key is equal to a key, and remove the entry from the data store
  *
  * @note handle not used except for sanity checks.
  *
@@ -264,31 +332,49 @@ static cache_status_t cache_entry_expire(UNUSED void **rctx_out, UNUSED rlm_cach
 					 fr_value_box_t const *key)
 {
 	rlm_cache_htrie_t *driver = talloc_get_type_abort(instance, rlm_cache_htrie_t);
-	rlm_cache_htrie_mutable_t *mutable = driver->mutable;
-	rlm_cache_entry_t find = {};
-	rlm_cache_entry_t *c;
-	int ret;
+
+	if (!request) return CACHE_ERROR;
+
+	return cache_entry_expire_exact(driver->mutable, request, key);
+}
+
+/** Free every entry whose key begins with a key, and remove the entries from the data store
+ *
+ * Returns #CACHE_OK if at least one entry was expired, and #CACHE_MISS
+ * if no entry began with the key.
+ *
+ * @note handle not used except for sanity checks.
+ *
+ * @copydetails cache_entry_expire_t
+ */
+static cache_status_t cache_entry_expire_prefix(UNUSED void **rctx_out, UNUSED rlm_cache_config_t const *config,
+						void *instance, request_t *request, UNUSED void *handle,
+						fr_value_box_t const *key)
+{
+	rlm_cache_htrie_t		*driver = talloc_get_type_abort(instance, rlm_cache_htrie_t);
+	rlm_cache_htrie_mutable_t	*mutable = driver->mutable;
+	rlm_cache_entry_t		find = {};
+	rlm_cache_entry_t		*c;
+	uint64_t			expired = 0;
 
 	if (!request) return CACHE_ERROR;
 
 	fr_value_box_copy_shallow(NULL, &find.key, key);
 
-	if (driver->htype == FR_HTRIE_TRIE) {
-		ret = fr_htrie_find_prefix((void **)&c, mutable->cache, &find);
-	} else {
-		ret = fr_htrie_find((void **)&c, mutable->cache, &find);
-	}
-	if (unlikely(ret < 0)) {
-		RPEDEBUG("Cache lookup failed");
-		return CACHE_ERROR;
-	}
-	if (!c) return CACHE_MISS;
+	for (;;) {
+		if (unlikely(fr_htrie_first_prefix((void **)&c, mutable->cache, &find) < 0)) {
+			RPEDEBUG("Cache lookup failed");
+			return CACHE_ERROR;
+		}
+		if (!c) break;
 
-	fr_heap_extract(&mutable->heap, c);
-	fr_htrie_delete(mutable->cache, c);
-	talloc_free(c);
+		cache_entry_free(mutable, c);
+		expired++;
+	}
 
-	return CACHE_OK;
+	RDEBUG3("Expired %" PRIu64 " entries by prefix", expired);
+
+	return expired ? CACHE_OK : CACHE_MISS;
 }
 
 /** Insert a new entry into the data store
@@ -297,8 +383,8 @@ static cache_status_t cache_entry_expire(UNUSED void **rctx_out, UNUSED rlm_cach
  *
  * @copydetails cache_entry_insert_t
  */
-static cache_status_t cache_entry_insert(UNUSED void **rctx_out, rlm_cache_config_t const *config, void *instance,
-					 request_t *request, void *handle,
+static cache_status_t cache_entry_insert(UNUSED void **rctx_out, UNUSED rlm_cache_config_t const *config, void *instance,
+					 request_t *request, NDEBUG_UNUSED void *handle,
 					 rlm_cache_entry_t const *c)
 {
 	cache_status_t status;
@@ -311,10 +397,11 @@ static cache_status_t cache_entry_insert(UNUSED void **rctx_out, rlm_cache_confi
 	if (!request) return CACHE_ERROR;
 
 	/*
-	 *	Allow overwriting
+	 *	Allow overwriting.  Only the entry with the same key is
+	 *	in the way, so expire that entry and no other.
 	 */
 	if (fr_htrie_insert(mutable->cache, c) != 0) {
-		status = cache_entry_expire(NULL, config, instance, request, handle, &c->key);
+		status = cache_entry_expire_exact(mutable, request, &c->key);
 		if ((status != CACHE_OK) && !fr_cond_assert(0)) return CACHE_ERROR;
 
 		if (fr_htrie_insert(mutable->cache, c) != 0) {
@@ -380,6 +467,20 @@ static uint64_t cache_entry_count(UNUSED rlm_cache_config_t const *config, void 
 	return fr_htrie_num_elements(driver->mutable->cache);
 }
 
+/** Match by prefix for a prefix trie when the user did not choose
+ *
+ * A cache whose key is a subnet then finds the subnet for an address
+ * without more configuration.
+ *
+ * @copydetails cache_match_default_t
+ */
+static cache_match_t cache_match_default(UNUSED rlm_cache_config_t const *config, void *instance)
+{
+	rlm_cache_htrie_t *driver = talloc_get_type_abort(instance, rlm_cache_htrie_t);
+
+	return (driver->htype == FR_HTRIE_TRIE) ? CACHE_MATCH_PREFIX : CACHE_MATCH_EXACT;
+}
+
 /** Lock the htrie
  *
  * @note handle not used except for sanity checks.
@@ -429,11 +530,7 @@ static int mod_detach(module_detach_ctx_t const *mctx)
 	if (mutable->cache) {
 		rlm_cache_entry_t *c;
 
-		while ((c = fr_heap_peek(mutable->heap))) {
-			fr_heap_extract(&mutable->heap, c);
-			fr_htrie_delete(mutable->cache, c);
-			talloc_free(c);
-		}
+		while ((c = fr_heap_peek(mutable->heap))) cache_entry_free(mutable, c);
 	}
 
 	pthread_mutex_destroy(&mutable->mutex);
@@ -458,6 +555,7 @@ static fr_cmp_ret_t _value_cmp(void const *a, void const *b) {
 static int mod_instantiate(module_inst_ctx_t const *mctx)
 {
 	rlm_cache_htrie_t		*driver = talloc_get_type_abort(mctx->mi->data, rlm_cache_htrie_t);
+	rlm_cache_t const		*cache = talloc_get_type_abort_const(mctx->mi->parent->data, rlm_cache_t);
 	rlm_cache_htrie_mutable_t	*mutable;
 	int ret;
 
@@ -466,6 +564,18 @@ static int mod_instantiate(module_inst_ctx_t const *mctx)
 	 *	in any policy - so instantiation can be short circuited.
 	 */
 	if (driver->htype == FR_HTRIE_AUTO) return 0;
+
+	/*
+	 *	Only a prefix trie orders the keys by prefix.  A key of
+	 *	type string or octets gets a hash when the type is
+	 *	"auto", so the user must ask for a trie.
+	 */
+	if (((cache->config.match_load == CACHE_MATCH_PREFIX) || (cache->config.match_store == CACHE_MATCH_PREFIX) ||
+	     (cache->config.match_clear == CACHE_MATCH_PREFIX)) && (driver->htype != FR_HTRIE_TRIE)) {
+		cf_log_err(mctx->mi->conf, "Refusing 'match { ... = prefix }' with htrie type '%s'.  Set 'type = trie'",
+			   fr_htrie_type_to_str(driver->htype));
+		return -1;
+	}
 
 	MEM(mutable = talloc_zero(NULL, rlm_cache_htrie_mutable_t));
 
@@ -516,10 +626,14 @@ rlm_cache_driver_t rlm_cache_htrie = {
 	.alloc		= cache_entry_alloc,
 
 	.find		= cache_entry_find,
+	.find_prefix	= cache_entry_find_prefix,
 	.insert		= cache_entry_insert,
 	.expire		= cache_entry_expire,
+	.expire_prefix	= cache_entry_expire_prefix,
 	.set_ttl	= cache_entry_set_ttl,
 	.count		= cache_entry_count,
+
+	.match_default	= cache_match_default,
 
 	.acquire	= cache_acquire,
 	.release	= cache_release,
