@@ -794,6 +794,13 @@ int module_instance_conf_parse(module_instance_t *mi, CONF_SECTION *conf)
 				   mi->module->dl->name);
 			return -1;
 		}
+
+	} else if (mi->conf) {
+		/*
+		 *	The module owns the section, even when the module has no rules for the section.
+		 *	listen_warn_unused() reports a section which nothing has parsed.
+		 */
+		cf_item_mark_parsed(mi->conf);
 	}
 
 	return 0;
