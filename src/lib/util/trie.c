@@ -63,40 +63,26 @@ RCSID("$Id$")
  *	data.  At that point though, you might as well just use Ragel.
  */
 
-/** Enable path compression (or not)
+/*
+ *	Three kinds of node hold the bits of the keys.
  *
- *  With path compression, long sequences of bits are stored as a
- *  path, e.g. "abcdef".  Without path compression, we would have to
- *  create a large number of intermediate 2^N-way nodes, all of which
- *  would have only one edge.
+ *	A path holds a sequence of bits which has one edge, e.g.
+ *	"abcdef".  Without paths a long key needs a large number of
+ *	2^N-way nodes, all of which have only one edge.
+ *
+ *	A compressed node holds up to MAX_COMP_EDGES edges of up to
+ *	MAX_COMP_BITS bits each, in order.  A compressed node is smaller
+ *	than a 2^N-way node when few of the 2^N edges are used.
+ *
+ *	A 2^N-way node holds every edge of up to MAX_NODE_BITS bits.
  */
-#if !defined(NO_PATH_COMPRESSION) && !defined(WITH_PATH_COMPRESSION)
-#define WITH_PATH_COMPRESSION
-#endif
-
-#define WITH_NODE_COMPRESSION
-
-#ifdef WITH_NODE_COMPRESSION
-#ifndef WITH_PATH_COMPRESSION
-#define WITH_PATH_COMPRESSION
-#endif
-
-#ifndef MAX_COMP_BITS
 #define MAX_COMP_BITS (8)
-#endif
-
-#ifndef MAX_COMP_EDGES
 #define MAX_COMP_EDGES (4)
-#endif
-
-#endif	/* WITH_NODE_COMPRESSION */
 
 #define MAX_KEY_BYTES (256)
 #define MAX_KEY_BITS (MAX_KEY_BYTES * 8)
 
-#ifndef MAX_NODE_BITS
 #define MAX_NODE_BITS (4)
-#endif
 
 /**  Internal sanity checks for debugging.
  *
@@ -165,7 +151,6 @@ static char const *spaces = "                                                   
 #endif
 
 
-#if defined(WITH_PATH_COMPRESSION) || defined(TESTING)
 /*
  *	Table of how many leading bits there are in KEY1^KEY2.
  */
@@ -313,7 +298,6 @@ static int fr_trie_key_lcp(uint8_t const *key1, int keylen1, uint8_t const *key2
 
 	return lcp;
 }
-#endif
 
 //#define HEX_DUMP
 
@@ -454,12 +438,8 @@ static void write_chunk(uint8_t *out, int start_bit, int num_bits, uint16_t chun
 typedef enum fr_trie_type_t : uint8_t {
 	FR_TRIE_INVALID = 0,
 	FR_TRIE_USER,
-#ifdef WITH_PATH_COMPRESSION
 	FR_TRIE_PATH,
-#endif
-#ifdef WITH_NODE_COMPRESSION
 	FR_TRIE_COMP,		/* 4-way, N bits deep */
-#endif
 	FR_TRIE_NODE,
 } fr_trie_type_t;
 
@@ -501,7 +481,6 @@ typedef struct {
 	void     	*data;
 } fr_trie_user_t;
 
-#ifdef WITH_PATH_COMPRESSION
 typedef struct {
 	TRIE_HEADER;
 
@@ -510,9 +489,7 @@ typedef struct {
 	uint16_t	chunk;
 	uint8_t		key[2];
 } fr_trie_path_t;
-#endif
 
-#ifdef WITH_NODE_COMPRESSION
 typedef struct {
 	TRIE_HEADER;
 
@@ -520,7 +497,6 @@ typedef struct {
 	uint8_t		index[MAX_COMP_EDGES];
 	fr_trie_t	*trie[MAX_COMP_EDGES];
 } fr_trie_comp_t;
-#endif
 
 
 /* ALLOC FUNCTIONS */
@@ -585,7 +561,6 @@ static void trie_free(fr_trie_t *trie)
 		return;
 	}
 
-#ifdef WITH_PATH_COMPRESSION
 	if (trie->type == FR_TRIE_PATH) {
 		fr_trie_path_t *path = (fr_trie_path_t *) trie;
 
@@ -593,9 +568,7 @@ static void trie_free(fr_trie_t *trie)
 		talloc_free(path);
 		return;
 	}
-#endif
 
-#ifdef WITH_NODE_COMPRESSION
 	if (trie->type == FR_TRIE_COMP) {
 		fr_trie_comp_t *comp = (fr_trie_comp_t *) trie;
 		int i;
@@ -607,7 +580,6 @@ static void trie_free(fr_trie_t *trie)
 		talloc_free(comp);
 		return;
 	}
-#endif
 }
 
 static CC_HINT(nonnull(2)) fr_trie_user_t *fr_trie_user_alloc(TALLOC_CTX *ctx, void const *data)
@@ -630,7 +602,6 @@ static CC_HINT(nonnull(2)) fr_trie_user_t *fr_trie_user_alloc(TALLOC_CTX *ctx, v
 	return user;
 }
 
-#ifdef WITH_PATH_COMPRESSION
 static CC_HINT(nonnull(2)) fr_trie_path_t *fr_trie_path_alloc(TALLOC_CTX *ctx, uint8_t const *key, int start_bit, int end_bit)
 {
 	fr_trie_path_t *path;
@@ -691,9 +662,7 @@ static CC_HINT(nonnull(2)) fr_trie_path_t *fr_trie_path_alloc(TALLOC_CTX *ctx, u
 
 	return path;
 }
-#endif	/* WITH_PATH_COMPRESSION */
 
-#ifdef WITH_NODE_COMPRESSION
 static fr_trie_comp_t *fr_trie_comp_alloc(TALLOC_CTX *ctx, int bits)
 {
 	fr_trie_comp_t *comp;
@@ -721,7 +690,6 @@ static fr_trie_comp_t *fr_trie_comp_alloc(TALLOC_CTX *ctx, int bits)
 #endif
 	return comp;
 }
-#endif	/* WITH_NODE_COMPRESSION */
 
 typedef struct {
 	uint8_t		buffer[16]; /* for get_key callbacks */
@@ -827,7 +795,6 @@ static CC_HINT(nonnull(2)) fr_trie_node_t *trie_node_split(TALLOC_CTX *ctx, fr_t
 	return split;
 }
 
-#ifdef WITH_PATH_COMPRESSION
 static CC_HINT(nonnull(2)) fr_trie_path_t *trie_path_split(TALLOC_CTX *ctx, fr_trie_path_t *path, int start_bit, int lcp)
 {
 	fr_trie_path_t *split, *child;
@@ -924,42 +891,10 @@ static CC_HINT(nonnull(2)) fr_trie_t *trie_key_alloc(TALLOC_CTX *ctx, uint8_t co
 
 	return (fr_trie_t *) path;
 }
-#else  /* WITH_PATH_COMPRESSION */
-static CC_HINT(nonnull(2)) fr_trie_t *trie_key_alloc(TALLOC_CTX *ctx, uint8_t const *key, int start_bit, int end_bit, void *data)
-{
-	fr_trie_node_t *node;
-	uint16_t chunk;
-	int bits = MAX_NODE_BITS;
-
-	if (start_bit == end_bit) {
-		return (fr_trie_t *) fr_trie_user_alloc(ctx, data);
-	}
-
-	bits = end_bit - start_bit;
-	if (bits > MAX_NODE_BITS) bits = MAX_NODE_BITS;
-
-	/*
-	 *	We only want one edge here.
-	 */
-	node = trie_node_alloc(ctx, bits);
-	if (!node) return NULL;
-
-	chunk = get_chunk(key, start_bit, node->bits);
-	node->trie[chunk] = trie_key_alloc(ctx, key, start_bit + node->bits, end_bit, data);
-	if (!node->trie[chunk]) {
-		talloc_free(node); /* no children */
-		return NULL;
-	}
-	node->used++;
-
-	return (fr_trie_t *) node;
-}
-#endif
 
 
 /* ADD EDGES */
 
-#ifdef WITH_PATH_COMPRESSION
 /** Add an edge to a node.
  *
  *  This function is so that we can abstract 2^N-way nodes, or
@@ -969,7 +904,6 @@ static int trie_add_edge(fr_trie_t *trie, uint16_t chunk, fr_trie_t *child)
 {
 	fr_trie_node_t *node;
 
-#ifdef WITH_NODE_COMPRESSION
 	if (trie->type == FR_TRIE_COMP) {
 		fr_trie_comp_t *comp = (fr_trie_comp_t *) trie;
 		int i, edge;
@@ -1005,7 +939,6 @@ static int trie_add_edge(fr_trie_t *trie, uint16_t chunk, fr_trie_t *child)
 		VERIFY(comp);
 		return 0;
 	}
-#endif
 
 	if (trie->type != FR_TRIE_NODE) return -1;
 
@@ -1020,9 +953,7 @@ static int trie_add_edge(fr_trie_t *trie, uint16_t chunk, fr_trie_t *child)
 
 	return 0;
 }
-#endif
 
-#ifdef WITH_NODE_COMPRESSION
 /** Allocate a node which can hold more than one edge
  *
  *  A compressed node needs at least 3 bits.  For 1 or 2 bits a 2^N-way
@@ -1141,7 +1072,6 @@ fail:
 
 	return NULL;
 }
-#endif	/* WITH_NODE_COMPRESSION */
 
 /* MATCH FUNCTIONS */
 
@@ -1198,7 +1128,6 @@ static void *trie_node_match(fr_trie_t *trie, uint8_t const *key, int start_bit,
 	return trie_key_match(node->trie[chunk], key, start_bit + node->bits, end_bit, exact);
 }
 
-#ifdef WITH_PATH_COMPRESSION
 static void *trie_path_match(fr_trie_t *trie, uint8_t const *key, int start_bit, int end_bit, bool exact)
 {
 	uint16_t chunk;
@@ -1209,9 +1138,7 @@ static void *trie_path_match(fr_trie_t *trie, uint8_t const *key, int start_bit,
 
 	return trie_key_match(path->trie, key, start_bit + path->bits, end_bit, exact);
 }
-#endif
 
-#ifdef WITH_NODE_COMPRESSION
 static void *trie_comp_match(fr_trie_t *trie, uint8_t const *key, int start_bit, int end_bit, bool exact)
 {
 	int i;
@@ -1237,17 +1164,12 @@ static void *trie_comp_match(fr_trie_t *trie, uint8_t const *key, int start_bit,
 
 	return NULL;
 }
-#endif
 
 static trie_key_match_t trie_match_table[FR_TRIE_MAX] = {
 	[ FR_TRIE_USER ] = trie_user_match,
 	[ FR_TRIE_NODE ] = trie_node_match,
-#ifdef WITH_PATH_COMPRESSION
 	[ FR_TRIE_PATH ] = trie_path_match,
-#endif
-#ifdef WITH_NODE_COMPRESSION
 	[ FR_TRIE_COMP ] = trie_comp_match,
-#endif
 };
 
 
@@ -1460,7 +1382,6 @@ static int trie_node_insert(TALLOC_CTX *ctx, fr_trie_t **trie_p, uint8_t const *
 	return 0;
 }
 
-#ifdef WITH_PATH_COMPRESSION
 static CC_HINT(nonnull(2,3,6)) int trie_path_insert(TALLOC_CTX *ctx, fr_trie_t **trie_p, uint8_t const *key, int start_bit, int end_bit, void *data)
 {
 	fr_trie_t *trie = *trie_p;
@@ -1603,27 +1524,13 @@ static CC_HINT(nonnull(2,3,6)) int trie_path_insert(TALLOC_CTX *ctx, fr_trie_t *
 	 *	fanout node.
 	 */
 	/*
-	 *	We only want two edges here. Try to create a
-	 *	compressed N-way node if possible.
+	 *	We only want two edges here.  Use as many bits as a
+	 *	compressed node can hold.
 	 */
-#ifdef WITH_NODE_COMPRESSION
-	if (bits > 2) {
-		if (bits > MAX_COMP_BITS) bits = MAX_COMP_BITS;
+	if (bits > MAX_COMP_BITS) bits = MAX_COMP_BITS;
 
-		MPRINT3("%.*sFanout to comp %d at depth %d data %s\n", start_bit, spaces, bits, start_bit, (char *) data);
-		node = (fr_trie_t *) fr_trie_comp_alloc(ctx, bits);
-	} else
-#endif
-	{
-		/*
-		 *	Without path compression create no more than a
-		 *	16-way node.
-		 */
-		if (bits > MAX_NODE_BITS) bits = MAX_NODE_BITS;
-
-		MPRINT3("%.*sFanout to node %d at depth %d data %s\n", start_bit, spaces, bits, start_bit, (char *) data);
-		node = (fr_trie_t *) trie_node_alloc(ctx, bits);
-	}
+	MPRINT3("%.*sFanout to %d bits at depth %d data %s\n", start_bit, spaces, bits, start_bit, (char *) data);
+	node = trie_fanout_alloc(ctx, bits);
 	if (!node) return -1;
 
 	/*
@@ -1660,7 +1567,7 @@ static CC_HINT(nonnull(2,3,6)) int trie_path_insert(TALLOC_CTX *ctx, fr_trie_t *
 	 *	this fails, then we haven't changed anything.  So just
 	 *	free memory and return.
 	 *
-	 *	Note that if "bits > DEFAULT_BITS", we will have to
+	 *	Note that if "bits > MAX_NODE_BITS", we will have to
 	 *	split "path" again.
 	 */
 	MPRINT3("%.*srecurse at %d\n", start_bit, spaces, __LINE__);
@@ -1703,9 +1610,7 @@ static CC_HINT(nonnull(2,3,6)) int trie_path_insert(TALLOC_CTX *ctx, fr_trie_t *
 	VERIFY(node);
 	return 0;
 }
-#endif
 
-#ifdef WITH_NODE_COMPRESSION
 static CC_HINT(nonnull(2,3,6)) int trie_comp_insert(TALLOC_CTX *ctx, fr_trie_t **trie_p, uint8_t const *key, int start_bit, int end_bit, void *data)
 {
 	int i, bits;
@@ -1848,17 +1753,12 @@ static CC_HINT(nonnull(2,3,6)) int trie_comp_insert(TALLOC_CTX *ctx, fr_trie_t *
 	VERIFY(node);
 	return 0;
 }
-#endif
 
 static trie_key_insert_t trie_insert_table[FR_TRIE_MAX] = {
 	[ FR_TRIE_USER ] = trie_user_insert,
 	[ FR_TRIE_NODE ] = trie_node_insert,
-#ifdef WITH_PATH_COMPRESSION
 	[ FR_TRIE_PATH ] = trie_path_insert,
-#endif
-#ifdef WITH_NODE_COMPRESSION
 	[ FR_TRIE_COMP ] = trie_comp_insert,
-#endif
 };
 
 /** Insert a binary key into the trie
@@ -2024,10 +1924,9 @@ static void *trie_node_remove(TALLOC_CTX *ctx, fr_trie_t **trie_p, uint8_t const
 	if (node->used > 0) return data;
 
 	/*
-	 *	@todo - if we have path compression, and
-	 *	node->used==1, then create a fr_trie_path_t from the
-	 *	chunk, and concatenate it (if necessary) to any
-	 *	trailing path compression node.
+	 *	@todo - if node->used==1, then create a
+	 *	fr_trie_path_t from the chunk, and concatenate it (if
+	 *	necessary) to any trailing path node.
 	 */
 
 	/*
@@ -2038,7 +1937,6 @@ static void *trie_node_remove(TALLOC_CTX *ctx, fr_trie_t **trie_p, uint8_t const
 	return data;
 }
 
-#ifdef WITH_PATH_COMPRESSION
 static void *trie_path_remove(TALLOC_CTX *ctx, fr_trie_t **trie_p, uint8_t const *key, int start_bit, int end_bit)
 {
 	fr_trie_t *trie = *trie_p;
@@ -2068,9 +1966,7 @@ static void *trie_path_remove(TALLOC_CTX *ctx, fr_trie_t **trie_p, uint8_t const
 	talloc_free(path); /* no children */
 	return data;
 }
-#endif
 
-#ifdef WITH_NODE_COMPRESSION
 static void *trie_comp_remove(TALLOC_CTX *ctx, fr_trie_t **trie_p, uint8_t const *key, int start_bit, int end_bit)
 {
 	int i, j;
@@ -2175,17 +2071,12 @@ static void *trie_comp_remove(TALLOC_CTX *ctx, fr_trie_t **trie_p, uint8_t const
 	VERIFY(path);
 	return data;
 }
-#endif
 
 static trie_key_remove_t trie_remove_table[FR_TRIE_MAX] = {
 	[ FR_TRIE_USER ] = trie_user_remove,
 	[ FR_TRIE_NODE ] = trie_node_remove,
-#ifdef WITH_PATH_COMPRESSION
 	[ FR_TRIE_PATH ] = trie_path_remove,
-#endif
-#ifdef WITH_NODE_COMPRESSION
 	[ FR_TRIE_COMP ] = trie_comp_remove,
-#endif
 };
 
 /** Remove a key from a trie, and return the user data.
@@ -2283,7 +2174,6 @@ static int trie_node_walk(fr_trie_t *trie, fr_trie_callback_t *cb, int depth, bo
 	return 0;
 }
 
-#ifdef WITH_PATH_COMPRESSION
 static int trie_path_walk(fr_trie_t *trie, fr_trie_callback_t *cb, int depth, bool more)
 {
 	fr_trie_path_t *path = (fr_trie_path_t *) trie;
@@ -2293,9 +2183,7 @@ static int trie_path_walk(fr_trie_t *trie, fr_trie_callback_t *cb, int depth, bo
 	fr_cond_assert(path->trie != NULL);
 	return trie_key_walk(path->trie, cb, depth + path->bits, more);
 }
-#endif
 
-#ifdef WITH_NODE_COMPRESSION
 static int trie_comp_walk(fr_trie_t *trie, fr_trie_callback_t *cb, int depth, bool more)
 {
 	int i, used;
@@ -2316,17 +2204,12 @@ static int trie_comp_walk(fr_trie_t *trie, fr_trie_callback_t *cb, int depth, bo
 
 	return 0;
 }
-#endif
 
 static fr_trie_key_walk_t trie_walk_table[FR_TRIE_MAX] = {
 	[ FR_TRIE_USER ] = trie_user_walk,
 	[ FR_TRIE_NODE ] = trie_node_walk,
-#ifdef WITH_PATH_COMPRESSION
 	[ FR_TRIE_PATH ] = trie_path_walk,
-#endif
-#ifdef WITH_NODE_COMPRESSION
 	[ FR_TRIE_COMP ] = trie_comp_walk,
-#endif
 };
 
 static int trie_key_walk(fr_trie_t *trie, fr_trie_callback_t *cb, int depth, bool more)
@@ -2405,7 +2288,6 @@ static int trie_node_verify(fr_trie_t *trie)
 	return 0;
 }
 
-#ifdef WITH_PATH_COMPRESSION
 static int trie_path_verify(fr_trie_t *trie)
 {
 	fr_trie_path_t *path = (fr_trie_path_t *) trie;
@@ -2423,9 +2305,7 @@ static int trie_path_verify(fr_trie_t *trie)
 
 	return trie_verify(path->trie);
 }
-#endif
 
-#ifdef WITH_NODE_COMPRESSION
 static int trie_comp_verify(fr_trie_t *trie)
 {
 	int i, used;
@@ -2464,17 +2344,12 @@ static int trie_comp_verify(fr_trie_t *trie)
 
 	return 0;
 }
-#endif
 
 static trie_verify_t trie_verify_table[FR_TRIE_MAX] = {
 	[ FR_TRIE_USER ] = trie_user_verify,
 	[ FR_TRIE_NODE ] = trie_node_verify,
-#ifdef WITH_PATH_COMPRESSION
 	[ FR_TRIE_PATH ] = trie_path_verify,
-#endif
-#ifdef WITH_NODE_COMPRESSION
 	[ FR_TRIE_COMP ] = trie_comp_verify,
-#endif
 };
 
 
@@ -2550,7 +2425,6 @@ static void trie_node_dump(FILE *fp, fr_trie_t *trie, char const *key, int keyle
 	fprintf(fp, "}\n\n");
 }
 
-#ifdef WITH_PATH_COMPRESSION
 static void trie_path_dump(FILE *fp, fr_trie_t *trie, char const *key, int keylen)
 {
 	fr_trie_path_t *path = (fr_trie_path_t *) trie;
@@ -2572,9 +2446,7 @@ static void trie_path_dump(FILE *fp, fr_trie_t *trie, char const *key, int keyle
 
 	fprintf(fp, "}\n\n");
 }
-#endif
 
-#ifdef WITH_NODE_COMPRESSION
 static void trie_comp_dump(FILE *fp, fr_trie_t *trie, char const *key, int keylen)
 {
 	fr_trie_comp_t *comp = (fr_trie_comp_t *) trie;
@@ -2595,17 +2467,12 @@ static void trie_comp_dump(FILE *fp, fr_trie_t *trie, char const *key, int keyle
 	fprintf(fp, "}\n\n");
 }
 
-#endif
 
 static fr_trie_dump_t trie_dump_table[FR_TRIE_MAX] = {
 	[ FR_TRIE_USER ] = trie_user_dump,
 	[ FR_TRIE_NODE ] = trie_node_dump,
-#ifdef WITH_PATH_COMPRESSION
 	[ FR_TRIE_PATH ] = trie_path_dump,
-#endif
-#ifdef WITH_NODE_COMPRESSION
 	[ FR_TRIE_COMP ] = trie_comp_dump,
-#endif
 };
 
 
