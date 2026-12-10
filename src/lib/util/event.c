@@ -961,40 +961,24 @@ int _fr_event_fd_move(NDEBUG_LOCATION_ARGS
 }
 
 
-/** Suspend/resume a subset of filters
+/** Suspend/resume a subset of filters, by handle
  *
- * This function trades producing useful errors for speed.
- *
- * An example of suspending the read filter for an FD would be:
- @code {.c}
-   static fr_event_update_t pause_read[] = {
-   	FR_EVENT_SUSPEND(fr_event_io_func_t, read),
-   	{ 0 }
-   }
-
-   fr_event_filter_update(el, fd, FR_EVENT_FILTER_IO, pause_read);
- @endcode
- *
- * @param[in] el	to update descriptor in.
- * @param[in] fd	to update filters for.
- * @param[in] filter	The type of filter to update.
+ * @param[in] ef	to update filters for, as returned by #fr_event_fd_insert
+ *			or #fr_event_fd_handle.
  * @param[in] updates	An array of updates to toggle filters on/off without removing
  *			the callback function.
+ * @return
+ *	- 0 on success.
+ *	- <0 on error.
  */
-int _fr_event_filter_update(NDEBUG_LOCATION_ARGS
-			    fr_event_list_t *el, int fd, fr_event_filter_t filter, fr_event_update_t const updates[])
+int _fr_event_filter_update_handle(NDEBUG_LOCATION_ARGS
+				   fr_event_fd_t *ef, fr_event_update_t const updates[])
 {
-	fr_event_fd_t		*ef;
+	fr_event_list_t		*el = ef->el;
 	size_t			i;
 	fr_event_funcs_t	curr_active, curr_stored;
 	struct kevent		evset[10];
 	ssize_t			count = 0;
-
-	fr_rb_find((void **)&ef, el->fds, &(fr_event_fd_t){ .fd = fd, .filter = filter });
-	if (unlikely(!ef)) {
-		fr_strerror_printf("No events are registered for fd %i", fd);
-		return -1;
-	}
 
 #ifndef NDEBUG
 	ef->file = file;
@@ -1044,6 +1028,40 @@ int _fr_event_filter_update(NDEBUG_LOCATION_ARGS
 	}
 
 	return 0;
+}
+
+/** Suspend/resume a subset of filters
+ *
+ * This function trades producing useful errors for speed.
+ *
+ * An example of suspending the read filter for an FD would be:
+ @code {.c}
+   static fr_event_update_t pause_read[] = {
+   	FR_EVENT_SUSPEND(fr_event_io_func_t, read),
+   	{ 0 }
+   }
+
+   fr_event_filter_update(el, fd, FR_EVENT_FILTER_IO, pause_read);
+ @endcode
+ *
+ * @param[in] el	to update descriptor in.
+ * @param[in] fd	to update filters for.
+ * @param[in] filter	The type of filter to update.
+ * @param[in] updates	An array of updates to toggle filters on/off without removing
+ *			the callback function.
+ */
+int _fr_event_filter_update(NDEBUG_LOCATION_ARGS
+			    fr_event_list_t *el, int fd, fr_event_filter_t filter, fr_event_update_t const updates[])
+{
+	fr_event_fd_t		*ef;
+
+	fr_rb_find((void **)&ef, el->fds, &(fr_event_fd_t){ .fd = fd, .filter = filter });
+	if (unlikely(!ef)) {
+		fr_strerror_printf("No events are registered for fd %i", fd);
+		return -1;
+	}
+
+	return _fr_event_filter_update_handle(NDEBUG_LOCATION_VALS ef, updates);
 }
 
 /** Insert a filter for the specified fd

@@ -242,6 +242,10 @@ int		_fr_event_filter_update(NDEBUG_LOCATION_ARGS
 					fr_event_update_t const updates[]);
 #define		fr_event_filter_update(...) _fr_event_filter_update(NDEBUG_LOCATION_EXP __VA_ARGS__)
 
+int		_fr_event_filter_update_handle(NDEBUG_LOCATION_ARGS
+					       fr_event_fd_t *ef, fr_event_update_t const updates[]);
+#define		fr_event_filter_update_handle(...) _fr_event_filter_update_handle(NDEBUG_LOCATION_EXP __VA_ARGS__)
+
 int		_fr_event_fd_insert(NDEBUG_LOCATION_ARGS
 				    TALLOC_CTX *ctx, fr_event_fd_t **ef_out, fr_event_list_t *el, int fd,
 				    fr_event_fd_cb_t read_fn,
