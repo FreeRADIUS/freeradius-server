@@ -1,8 +1,9 @@
 # Type of the test framework listener that the servers write triggers to
 listener_type: file
 
-# `dynamic` is the port of the server listener that defines clients
-# dynamically.  `nas_coa` is the port of the Change of Authorization (CoA)
+# `dynamic` is the port of the server listeners that define clients
+# dynamically.  The server has one UDP listener and one TCP listener on
+# the port.  `nas_coa` is the port of the Change of Authorization (CoA)
 # and Disconnect-Request listener on the nas.  Both ports are private to
 # the compose network.
 ports:
@@ -24,6 +25,7 @@ client_addresses:
   - 208
   - 209
   - 210
+  - 211
 
 # Secret that the server assigns to each client that the server defines,
 # until the `case7_rotate_secret` state rotates the secret
@@ -64,6 +66,12 @@ cleanup_delay: 1.0
 #   idle_gap         seconds that a case waits for a dynamic client to
 #                    expire: `2 * dynamic_timeout + cleanup_delay` plus a
 #                    few seconds of allowance, separate from `margin`
+#   tcp_idle_timeout idle timeout of a connection on the TCP listener.  The
+#                    server closes a connection that has not received a
+#                    packet for `tcp_idle_timeout` seconds.
+#                    `case11_silent_connection` sends a packet on a second
+#                    connection before the timeout of the first connection
+#                    expires
 timing:
   service:
     reply_timeout: 1
@@ -73,6 +81,7 @@ timing:
     nak_attempts: 8
     dynamic_timeout: 2.0
     idle_gap: 8
+    tcp_idle_timeout: 10.0
   profiling:
     reply_timeout: 10
     start_window: 40
@@ -81,6 +90,7 @@ timing:
     nak_attempts: 5
     dynamic_timeout: 20.0
     idle_gap: 50
+    tcp_idle_timeout: 60.0
 
 # Timeout for the whole test, in seconds, in both modes.  The `profiling`
 # timings are longer than the `service` timings, so the value covers a

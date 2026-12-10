@@ -1,5 +1,6 @@
 #
-#  The server under test.  One listener defines clients dynamically.  Each
+#  The server under test.  One UDP listener and one TCP listener define
+#  clients dynamically.  Each
 #  case sends from a separate alias of the client container, so the first
 #  packet of each case arrives from an address that the server has not seen.  The first
 #  packet of the case defines the client.
@@ -114,6 +115,37 @@ server dynamic-clients {
 		}
 
 		udp {
+			ipaddr = *
+			port = {{ ports.dynamic }}
+			dynamic_clients = true
+			networks {
+				allow = 0.0.0.0/0
+			}
+		}
+	}
+
+	#
+	#  The TCP listener defines a client for each source address, and several
+	#  connections from one source address can be open while the server defines
+	#  the client.  `idle_timeout` is `tcp_idle_timeout`, which is long enough
+	#  for the test to send a packet on a second connection while the
+	#  connection that `hold.py` opened is still open.
+	#
+	listen dynamic_tcp {
+		type = Access-Request
+		transport = tcp
+		require_message_authenticator = no
+
+		limit {
+			max_clients = 16
+			max_connections = 16
+			idle_timeout = {{ t.tcp_idle_timeout }}
+			dynamic_timeout = {{ t.dynamic_timeout }}
+			nak_lifetime = {{ t.nak_lifetime }}
+			cleanup_delay = {{ cleanup_delay }}
+		}
+
+		tcp {
 			ipaddr = *
 			port = {{ ports.dynamic }}
 			dynamic_clients = true

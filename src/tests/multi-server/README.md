@@ -198,7 +198,7 @@ finding `*.test.yml` files within them.
 | `proxy-multihop-accept` | Two-hop proxy chain |
 | `kafka-produce` | `rlm_kafka` producer against an Apache Kafka broker |
 | `kafka-produce-reconnect` | Producer reconnection behaviour |
-| `dynamic-clients` | Dynamic client lifecycle: definition, negative cache, expiry, secret rotation, Status-Server, and originating CoA-Request and Disconnect-Request to a dynamic client |
+| `dynamic-clients` | Dynamic client lifecycle: definition, negative cache, expiry, secret rotation, Status-Server, originating CoA-Request and Disconnect-Request to a dynamic client, and a TCP connection that sends no packet while a second connection from the same address defines the client |
 | `retransmit` | Retransmission of a request whose reply was lost: the server answers from its reply cache without running the request again, then discards the cached reply after `cleanup_delay` and runs the request again |
 | `ldap-timeout` | LDAP server that goes silent after a connection opens, is unreachable from the start, or drops 75% of packets: every request must still be answered |
 | `arp` | ARP listener: a client container on the same bridge asks for an address the server answers for, then one it rejects |

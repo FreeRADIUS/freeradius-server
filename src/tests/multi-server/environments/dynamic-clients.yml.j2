@@ -87,6 +87,8 @@ services:
     volumes:
     - ${DATA_PATH}/freeradius/dynamic-clients/client-setup.sh:/usr/local/bin/client-setup.sh
     - ${DATA_PATH}/freeradius/dynamic-clients/send.sh:/usr/local/bin/send.sh
+    - ${DATA_PATH}/freeradius/dynamic-clients/hold.py:/usr/local/bin/hold.py
+    - ${DATA_PATH}/freeradius/dynamic-clients/send-tcp.py:/usr/local/bin/send-tcp.py
     - ${LISTENER_DIR}/:/var/run/multi-server/
     entrypoint:
     - bash

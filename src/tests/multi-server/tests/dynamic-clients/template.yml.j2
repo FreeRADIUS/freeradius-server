@@ -304,6 +304,60 @@ states:
                 reg_pattern: '^hello$'
 {{ server_answered('case10', 'Access-Accept') }}
 
+  case11_hold_connection:
+    description: >
+      `hold.py` opens a TCP connection from an unknown source and does not
+      send a packet on the connection.  The server accepts the connection
+      before the server accepts the connection of the next state, because
+      `hold.py` reports `client-hold-case11` only after `connect()` has
+      returned.
+    host:
+      client:
+        actions:
+        - execute_command:
+            command: python3 /usr/local/bin/hold.py case11 {{ client_addresses[10] }} server {{ ports.dynamic }}
+            detach: true
+    verify:
+      timeout: {{ t.margin }}
+      trigger_mode: unordered
+      triggers:
+{{ event_recv('client-hold-case11') }}
+
+  case11_silent_connection:
+    description: >
+      An Access-Request arrives on a second TCP connection from the same
+      source, while the first connection is open and has not sent a
+      packet.  The server runs the new client section for the
+      Access-Request, adds the client, and answers.  The connection that
+      has not sent a packet does not make the second connection wait.
+    host:
+      client:
+        actions:
+        - execute_command:
+            command: python3 /usr/local/bin/send-tcp.py case11 {{ client_addresses[10] }} server {{ ports.dynamic }} {{ initial_secret }} {{ t.reply_timeout }}
+    verify:
+      timeout: {{ send_timeout(1) }}
+      trigger_mode: unordered
+      triggers:
+{{ event_recv('new-client-case11') }}
+{{ event_recv('add-client-case11') }}
+{{ event_field_match('recv-access-request-case11', 'user', '^bob$') }}
+{{ server_answered('case11', 'Access-Accept') }}
+
+  case11_idle_connection:
+    description: >
+      The connection that `hold.py` opened has still not sent a packet.
+      The server sets the idle timeout of a connection when the server
+      accepts the connection, and closes the connection after
+      `tcp_idle_timeout` and `dynamic_timeout` have both passed.  `hold.py`
+      reports `client-hold-closed-case11` when the server closes the
+      connection.
+    verify:
+      timeout: {{ t.tcp_idle_timeout + t.dynamic_timeout + t.margin }}
+      trigger_mode: unordered
+      triggers:
+{{ event_recv('client-hold-closed-case11') }}
+
   case6_define:
     description: >
       Define a client.  The dynamic client lifetime on the dynamic
