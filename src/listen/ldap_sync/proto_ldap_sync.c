@@ -255,6 +255,7 @@ static int mod_instantiate(module_inst_ctx_t const *mctx)
 	};
 
 	inst->server_cs = cf_item_to_section(cf_parent(conf));
+	inst->has_recv_present = (cf_section_find(inst->server_cs, "recv", "Present") != NULL);
 	inst->cs = conf;
 	inst->self = &proto_ldap_sync;
 

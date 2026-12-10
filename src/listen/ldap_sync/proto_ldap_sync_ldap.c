@@ -435,6 +435,16 @@ int ldap_sync_entry_send(sync_state_t *sync, uint8_t const uuid[SYNC_UUID_LENGTH
 	fr_pair_t			*vp;
 	sync_packet_ctx_t		*sync_packet_ctx = NULL;
 
+	/*
+	 *	A directory sends one Present for every unchanged entry, and
+	 *	without a `recv Present` section the worker does nothing with it.
+	 */
+	if ((op == SYNC_OP_PRESENT) && !sync->inst->has_recv_present) {
+		DEBUG4("Ignoring Present, virtual server has no 'recv Present' section");
+		if (msg) ldap_msgfree(msg);
+		return 0;
+	}
+
 	MEM(sync_packet_ctx = talloc_zero(sync, sync_packet_ctx_t));
 	sync_packet_ctx->sync = sync;
 

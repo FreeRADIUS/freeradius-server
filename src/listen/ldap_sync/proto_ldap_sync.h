@@ -34,6 +34,7 @@ typedef struct sync_config_s sync_config_t;
  */
 typedef struct {
 	CONF_SECTION		*server_cs;			//!< server CS for this listener.
+	bool			has_recv_present;		//!< The virtual server has a `recv Present` section.
 	CONF_SECTION		*cs;				//!< my configuration.
 
 	sync_config_t		**sync_config;			//!< DNs and filters to monitor.
