@@ -84,6 +84,8 @@ static void test_init(void)
 
 	if (fr_radius_global_init() < 0) goto error;
 
+	if (fr_radius_bio_global_init() < 0) goto error;
+
 	dict_radius = fr_dict_by_protocol_name("radius");
 	if (!dict_radius) goto error;
 
@@ -96,6 +98,7 @@ static void test_init(void)
  */
 static void test_fini(void)
 {
+	fr_radius_bio_global_free();
 	fr_radius_global_free();
 	fr_dict_free(&internal_dict, __FILE__);
 	talloc_free(autofree);

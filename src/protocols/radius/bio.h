@@ -31,6 +31,10 @@ RCSIDH(radius_bio_h, "$Id$")
 #include <freeradius-devel/bio/protocol.h>
 #include <freeradius-devel/util/retry.h>
 
+int		fr_radius_bio_global_init(void);
+
+void		fr_radius_bio_global_free(void);
+
 int		fr_radius_bio_validate(void *uctx, size_t *want, uint8_t const *data, size_t data_len) CC_HINT(nonnull);
 
 ssize_t		fr_radius_bio_decode(TALLOC_CTX *ctx, fr_pair_list_t *out, uint8_t *data, size_t data_len,

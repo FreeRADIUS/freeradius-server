@@ -97,12 +97,33 @@ typedef ssize_t (*fr_bio_protocol_decode_t)(TALLOC_CTX *ctx, fr_pair_list_t *out
  */
 typedef ssize_t (*fr_bio_protocol_encode_t)(fr_pair_list_t *in, uint8_t *data, size_t data_len, void *uctx);
 
+/** Initialise the bio library of a protocol
+ *
+ *  The caller calls the function once for each user of the library, after loading the library, and
+ *  before calling any other function of the library.  The function must count the calls, as
+ *  fr_radius_global_init() does.
+ *
+ * @return
+ *	- <0 on error.
+ *	- 0 on success.
+ */
+typedef int (*fr_bio_protocol_init_t)(void);
+
+/** Free what the init function of the bio library of a protocol allocated
+ *
+ *  The caller calls the function once for each successful call to the init function.
+ */
+typedef void (*fr_bio_protocol_free_t)(void);
+
 /** The settings and functions which define transport for a protocol.
  *
  *  Each protocol library can export one of these structures, as `libfreeradius_<name>_bio_protocol`.
  */
 typedef struct {
 	char const			*name;			//!< protocol name, e.g. "radius"
+
+	fr_bio_protocol_init_t		init;			//!< initialise the library, NULL for none
+	fr_bio_protocol_free_t		free;			//!< free what `init` allocated, NULL for none
 
 	size_t				min_packet_size;	//!< smallest valid packet
 	size_t				max_packet_size;	//!< largest valid packet

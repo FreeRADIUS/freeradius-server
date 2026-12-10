@@ -27,7 +27,66 @@ RCSID("$Id$")
 #include <freeradius-devel/radius/bio.h>
 #include <freeradius-devel/bio/dedup.h>
 
-#include "attrs.h"
+/*
+ *	This file is in libfreeradius-radius-bio.  The dictionary pointers in attrs.h are private to
+ *	libfreeradius-radius, so this library loads its own.
+ */
+static uint32_t instance_count = 0;
+
+static fr_dict_t const *dict_radius;
+
+static fr_dict_autoload_t radius_bio_dict[] = {
+	{ .out = &dict_radius, .proto = "radius" },
+
+	DICT_AUTOLOAD_TERMINATOR
+};
+
+static fr_dict_attr_t const *attr_packet_type;
+
+static fr_dict_attr_autoload_t radius_bio_dict_attr[] = {
+	{ .out = &attr_packet_type, .name = "Packet-Type", .type = FR_TYPE_UINT32, .dict = &dict_radius },
+
+	DICT_AUTOLOAD_TERMINATOR
+};
+
+/** Load the dictionary attributes which the functions in this library use
+ *
+ *  Each call increments a count.  Only the first call loads the attributes.
+ *
+ * @return
+ *	- <0 on error.
+ *	- 0 on success.
+ */
+int fr_radius_bio_global_init(void)
+{
+	if (instance_count > 0) {
+		instance_count++;
+		return 0;
+	}
+
+	if (fr_dict_autoload(radius_bio_dict) < 0) return -1;
+
+	if (fr_dict_attr_autoload(radius_bio_dict_attr) < 0) {
+		fr_dict_autofree(radius_bio_dict);
+		return -1;
+	}
+
+	instance_count++;
+	return 0;
+}
+
+/** Release the dictionary which fr_radius_bio_global_init() loaded
+ *
+ *  Each call decrements the count.  The last call frees the dictionary.
+ */
+void fr_radius_bio_global_free(void)
+{
+	if (instance_count == 0) return;
+
+	if (--instance_count > 0) return;
+
+	fr_dict_autofree(radius_bio_dict);
+}
 
 /** Check whether a packet holds a well-formed RADIUS packet
  *
@@ -316,6 +375,9 @@ ssize_t fr_radius_bio_encode(fr_pair_list_t *in, uint8_t *data, size_t data_len,
  */
 fr_bio_protocol_t libfreeradius_radius_bio_protocol = {
 	.name			= "radius",
+
+	.init			= fr_radius_bio_global_init,
+	.free			= fr_radius_bio_global_free,
 
 	.min_packet_size	= RADIUS_HEADER_LENGTH,
 	.max_packet_size	= RADIUS_MAX_PACKET_SIZE,
