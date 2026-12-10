@@ -436,7 +436,12 @@ static void fr_network_suspend(fr_network_t *nr)
 	for (s = fr_rb_iter_init_inorder(nr->sockets, &iter);
 	     s != NULL;
 	     s = fr_rb_iter_next_inorder(nr->sockets, &iter)) {
-		if (fr_event_filter_update(s->nr->el, s->inst->fd, FR_EVENT_FILTER_IO, pause_read) < 0) {
+		/*
+		 *	A dead socket has no event.
+		 */
+		if (!s->ef) continue;
+
+		if (fr_event_filter_update_handle(s->ef, pause_read) < 0) {
 			PERROR("Failed removing read callback from event loop");
 			fr_network_socket_dead(nr, s);
 		}
@@ -454,7 +459,12 @@ static void fr_network_unsuspend(fr_network_t *nr)
 	for (s = fr_rb_iter_init_inorder(nr->sockets, &iter);
 	     s != NULL;
 	     s = fr_rb_iter_next_inorder(nr->sockets, &iter)) {
-		if (fr_event_filter_update(s->nr->el, s->inst->fd, FR_EVENT_FILTER_IO, resume_read) < 0) {
+		/*
+		 *	fr_network_suspend() skips the same sockets.
+		 */
+		if (!s->ef) continue;
+
+		if (fr_event_filter_update_handle(s->ef, resume_read) < 0) {
 			PERROR("Failed adding read callback to event loop");
 			fr_network_socket_dead(nr, s);
 		}
@@ -1189,8 +1199,7 @@ static void fr_network_write(UNUSED fr_event_list_t *el, UNUSED int sockfd, UNUS
 				}
 
 				if (!s->blocked) {
-					if (fr_event_filter_update(nr->el, s->inst->fd, FR_EVENT_FILTER_IO,
-					    resume_write) < 0) {
+					if (fr_event_filter_update_handle(s->ef, resume_write) < 0) {
 						PERROR("Failed adding write callback to event loop");
 						goto dead;
 					}
@@ -1264,8 +1273,12 @@ static void fr_network_write(UNUSED fr_event_list_t *el, UNUSED int sockfd, UNUS
 	/*
 	 *	We've successfully written all of the packets.  Remove
 	 *	the write callback.
+	 *
+	 *	The write callback is only active after a write blocked.
 	 */
-	if (fr_event_filter_update(nr->el, s->inst->fd, FR_EVENT_FILTER_IO, pause_write) < 0) {
+	if (!s->blocked) return;
+
+	if (fr_event_filter_update_handle(s->ef, pause_write) < 0) {
 		PERROR("Failed removing write callback from event loop");
 		fr_network_socket_dead(nr, s);
 	}
@@ -1473,7 +1486,13 @@ static int fr_network_listen_add_self(fr_network_t *nr, fr_listen_instance_t *li
 	 *	care about being able to write if there's nothing to
 	 *	write.
 	 */
-	(void) fr_event_filter_update(nr->el, s->inst->fd, FR_EVENT_FILTER_IO, pause_write);
+	(void) fr_event_filter_update_handle(s->ef, pause_write);
+
+	/*
+	 *	Because fr_network_unsuspend() resumes every live socket,
+	 *	a socket added during a suspension starts suspended.
+	 */
+	if (nr->suspended) (void) fr_event_filter_update_handle(s->ef, pause_read);
 
 	/*
 	 *	Add the listener before calling the app_io, so that
