@@ -145,6 +145,7 @@ struct fr_io_client_s {
 
 	pthread_mutex_t			mutex;		//!< for parent / child signaling
 	fr_hash_table_t			*ht;		//!< for tracking connected sockets
+	fr_io_connection_t		*verifying;	//!< connection which is running `new client`
 };
 
 /** Track a connection
@@ -968,9 +969,10 @@ static fr_io_connection_t *fr_io_connection_alloc(fr_io_instance_t const *inst,
 	}
 
 	/*
-	 *	If the parent client is still PENDING, lazily create the hash table that tracks its child
-	 *	connections.  We need this so that fr_io_connection_allow() can later find any sibling
-	 *	connections, and add them to the scheduler once the dynamic client is defined.
+	 *	If the parent client is still PENDING, lazily create the hash table that tracks the child
+	 *	connections of the parent client.  We need the hash table so that fr_io_connection_allow()
+	 *	can later find any sibling connections, and promote the sibling connections once the dynamic
+	 *	client is defined.
 	 */
 	if ((client->state == PR_CLIENT_PENDING) && !client->ht) {
 		(void) pthread_mutex_init(&client->mutex, NULL);
@@ -978,14 +980,10 @@ static fr_io_connection_t *fr_io_connection_alloc(fr_io_instance_t const *inst,
 	}
 
 	/*
-	 *	Add the connection to the set of connections for this client.  Capture the pre-insert size so
-	 *	we can tell whether this is the first connection (which runs the dynamic-client verification)
-	 *	or a later connection (which is deferred until the first connection is verified).
+	 *	Add the connection to the set of connections for this client.
 	 */
 	pthread_mutex_lock(&client->mutex);
 	if (client->ht) {
-		size_t pre_size = fr_hash_table_num_elements(client->ht);
-
 		ret = fr_hash_table_insert(client->ht, connection);
 		client->ready_to_delete = false;
 		connection->in_parent_hash = true;
@@ -997,22 +995,15 @@ static fr_io_connection_t *fr_io_connection_alloc(fr_io_instance_t const *inst,
 			      inst->app_io->common.name, connection->name);
 			goto cleanup;
 		}
-
-		/*
-		 *	The first connection for a PENDING parent runs the dynamic client definition.  All
-		 *	later connections will be scheduled by fr_io_connection_allow(), once the parent is
-		 *	defined (or not).
-		 */
-		if ((client->state == PR_CLIENT_PENDING) && (pre_size > 0)) {
-			pthread_mutex_unlock(&client->mutex);
-			DEBUG("proto_%s - deferring scheduling of connection %s until parent client %pV is defined",
-			      inst->app_io->common.name, connection->name, fr_box_ipaddr(client->src_ipaddr));
-			thread->num_connections++;
-			return connection;
-		}
 	}
 	pthread_mutex_unlock(&client->mutex);
 
+	/*
+	 *	Every connection for a PENDING parent is added to the scheduler, so that the network side
+	 *	closes the connection when the client goes away.  The first connection to receive a packet
+	 *	runs the dynamic client definition.  Packets for all later connections are held until
+	 *	fr_io_connection_allow() or fr_io_connection_deny() is called.
+	 */
 	DEBUG("proto_%s - starting connection %s", inst->app_io->common.name, connection->name);
 	connection->nr = fr_schedule_listen_add(thread->sc, connection->inst);
 	if (!connection->nr) {
@@ -1127,7 +1118,7 @@ static int _client_live_free(fr_io_client_t *client)
 	/*
 	 *	The mutex/ht pair is initialized either for use_connected
 	 *	clients (in client_alloc) or for PENDING clients with
-	 *	deferred sibling connections (in fr_io_connection_alloc).
+	 *	sibling connections (in fr_io_connection_alloc).
 	 *	The ht pointer is the canonical signal that the mutex
 	 *	was initialized.
 	 */
@@ -1470,6 +1461,85 @@ static fr_cmp_ret_t alive_client_cmp(void const *one, void const *two)
 	fr_io_client_t const *b = talloc_get_type_abort_const(two, fr_io_client_t);
 
 	return fr_ipaddr_cmp(&a->src_ipaddr, &b->src_ipaddr);
+}
+
+/** Result of fr_io_connection_verify_start()
+ *
+ */
+typedef enum {
+	FR_IO_VERIFY_START = 0,				//!< The connection becomes the verifying connection.
+	FR_IO_VERIFY_RUNNING,				//!< The connection is already the verifying connection.
+	FR_IO_VERIFY_HELD,				//!< Another connection is the verifying connection.
+} fr_io_verify_t;
+
+/** Decide whether a connection runs the dynamic client definition for a pending client
+ *
+ *  A dynamic client is PR_CLIENT_PENDING until the `new client` section has run for a packet from the
+ *  client's address.  While the client is pending, only the first connection to receive a packet runs
+ *  `new client`.  A packet received by any later connection is held.  A held packet waits in
+ *  client->pending.
+ *
+ *  A held packet stops being held in one of three ways:
+ *
+ *  1. `new client` accepts the packet from the first connection.  fr_io_connection_allow() promotes
+ *     every connection, and the held packets are processed.
+ *  2. `new client` rejects the packet from the first connection.  fr_io_connection_deny() closes every
+ *     pending connection.
+ *  3. The first connection closes before `new client` has finished.  mod_close() tells one connection
+ *     which holds a packet to read the packet again.  The connection which reads the packet again runs
+ *     `new client` in place of the first connection.
+ *
+ *  A connection which has not received a packet never holds up another connection.
+ *
+ *  @param[in] connection	which received a packet while the client of the connection is pending.
+ *  @return
+ *	- FR_IO_VERIFY_START	run `new client` for the packet.
+ *	- FR_IO_VERIFY_RUNNING	`new client` is already running for this connection.
+ *	- FR_IO_VERIFY_HELD	`new client` is running for another connection.  Hold the packet.
+ */
+static fr_io_verify_t fr_io_connection_verify_start(fr_io_connection_t *connection)
+{
+	fr_io_client_t	*parent = connection->parent;
+	fr_io_verify_t	ret;
+
+	pthread_mutex_lock(&parent->mutex);
+	if (!parent->verifying) {
+		parent->verifying = connection;
+		ret = FR_IO_VERIFY_START;
+
+	} else if (parent->verifying == connection) {
+		ret = FR_IO_VERIFY_RUNNING;
+
+	} else {
+		ret = FR_IO_VERIFY_HELD;
+	}
+	pthread_mutex_unlock(&parent->mutex);
+
+	return ret;
+}
+
+/** Find one connection of a pending client which holds a packet
+ *
+ *  @note The caller must hold parent->mutex.
+ *
+ *  @param[in] parent	Pending client.
+ */
+static fr_io_connection_t *fr_io_connection_held_find(fr_io_client_t *parent)
+{
+	fr_hash_iter_t		iter;
+	fr_io_connection_t	*conn;
+
+	for (conn = fr_hash_table_iter_init(parent->ht, &iter);
+	     conn != NULL;
+	     conn = fr_hash_table_iter_next(parent->ht, &iter)) {
+		if (conn->dead) continue;
+		if (conn->client->state != PR_CLIENT_PENDING) continue;
+		if (fr_heap_num_elements(conn->client->pending) == 0) continue;
+
+		return conn;
+	}
+
+	return NULL;
 }
 
 /**  Implement 99% of the read routines.
@@ -2022,7 +2092,23 @@ have_client:
 				goto discard;
 			}
 
-			if (fr_heap_num_elements(client->pending) > 1) {
+			if (connection) {
+				switch (fr_io_connection_verify_start(connection)) {
+				case FR_IO_VERIFY_START:
+					break;
+
+				case FR_IO_VERIFY_RUNNING:
+					DEBUG("Verification is still pending for dynamic client %pV - queuing additional packet(s)",
+					      fr_box_ipaddr(client->src_ipaddr));
+					return 0;
+
+				case FR_IO_VERIFY_HELD:
+					DEBUG("proto_%s - Verification is running on another connection for dynamic client %pV - holding packet from connection %s",
+					      inst->app_io->common.name, fr_box_ipaddr(client->src_ipaddr), connection->name);
+					return 0;
+				}
+
+			} else if (fr_heap_num_elements(client->pending) > 1) {
 				DEBUG("Verification is still pending for dynamic client %pV - queuing additional packet(s)",
 				      fr_box_ipaddr(client->src_ipaddr));
 				return 0;
@@ -2566,34 +2652,53 @@ static void update_client(fr_io_client_t *client, fr_client_t *radclient)
 	COPY_FIELD(client, cs);
 }
 
-/** Tear down any deferred sibling connections under a pending parent.
+/** Tear down any pending sibling connections under a pending parent
  *
- *  This function is Cclled from mod_write() when the first connection dynamic-client verification fails (NAK
- *  or hard reject).  Any other connections that were inserted into parent->ht are then freed.
+ *  This function is called from mod_write() when the first connection dynamic-client verification fails (NAK
+ *  or hard reject).  The first connection (the connection whose verification just failed) was removed from
+ *  parent->ht by the caller and is left alone, as the caller already owns the cleanup of the first connection.
  *
- *  Walk parent->ht, find every deferred sibling, remove it from the hash table, close the socket, and frees
- *  its module instance (which cascades to the connection itself).  The first connection (the one whose
- *  verification just failed) is identified by conn->nr != NULL and is left alone, as the caller already owns
- *  its cleanup.
+ *  This function:
  *
- *  Uses a find-one-then-restart loop rather than iterate-while-deleting, since the deferred sibling count is
- *  small and the cost is irrelevant on the failure path.
+ *  1. Walks parent->ht, and marks every pending sibling as dead.
+ *  2. Finds one dead sibling in parent->ht, and removes the dead sibling from the hash table.
+ *  3. Tells the network side to read from the dead sibling.  mod_read() returns an error for a dead
+ *     connection, and the network side then closes the socket.
+ *  4. Repeats steps 2 and 3 until no dead sibling is left in parent->ht.
+ *
+ *  Step 1 marks every sibling as dead before step 3 closes the first sibling, so that mod_close() does not
+ *  start verification on a sibling which is about to be closed.
+ *
+ *  Steps 2 to 4 are a find-one-then-restart loop rather than iterate-while-deleting, since the pending
+ *  sibling count is small and the cost is irrelevant on the failure path.
  */
 static void fr_io_connection_deny(fr_io_client_t *parent)
 {
+	fr_hash_iter_t		iter;
+	fr_io_connection_t	*conn;
+
 	if (!parent->ht) return;
 
+	pthread_mutex_lock(&parent->mutex);
+	parent->verifying = NULL;
+
+	for (conn = fr_hash_table_iter_init(parent->ht, &iter);
+	     conn != NULL;
+	     conn = fr_hash_table_iter_next(parent->ht, &iter)) {
+		if (conn->client->state != PR_CLIENT_PENDING) continue;	/* already NAK or promoted */
+
+		conn->dead = true;
+	}
+	pthread_mutex_unlock(&parent->mutex);
+
 	while (true) {
-		fr_hash_iter_t		iter;
 		fr_io_connection_t	*target = NULL;
-		fr_io_connection_t	*conn;
 
 		pthread_mutex_lock(&parent->mutex);
 		for (conn = fr_hash_table_iter_init(parent->ht, &iter);
 		     conn != NULL;
 		     conn = fr_hash_table_iter_next(parent->ht, &iter)) {
-			if (conn->nr != NULL) continue;				/* first child, owned by caller */
-			if (conn->client->state != PR_CLIENT_PENDING) continue;	/* already NAK or promoted */
+			if (!conn->dead) continue;
 			target = conn;
 			break;
 		}
@@ -2605,49 +2710,41 @@ static void fr_io_connection_deny(fr_io_client_t *parent)
 
 		if (!target) break;
 
-		DEBUG("proto_%s - cleaning up deferred connection %s after verification failure",
+		DEBUG("proto_%s - cleaning up pending connection %s after verification failure",
 		      target->client->inst->app_io->common.name, target->name);
 
-		if (target->child_inst) {
-			if (target->client->inst->app_io->close) {
-				(void) target->client->inst->app_io->close(target->child_inst);
-			} else if (target->child_inst->fd >= 0) {
-				close(target->child_inst->fd);
-			}
-		}
-
-		talloc_free(target->mi);
+		fr_network_listen_read(target->nr, target->inst);
 	}
 }
 
-/** Promote a pending dynamic-client parent and all of its child connections.
+/** Promote a pending dynamic-client parent and all child connections of the parent
  *
  *  When multiple TCP connections from the same source IP arrive while the parent client is still
- *  PR_CLIENT_PENDING, only the first connection is added to the scheduler.  Later connection are inserted
- *  into the parent's hash table, but their fr_schedule_listen_add() call is deferred to this function.  When
- *  the first connection verification completes successfully, every other connection is finished and
- *  scheduled.
+ *  PR_CLIENT_PENDING, only the first connection to receive a packet runs the dynamic client definition.
+ *  Later connections are added to the scheduler, but any packet that a later connection receives is held in
+ *  client->pending.  When the first connection verification completes successfully, every other connection is
+ *  promoted, and the held packets of every other connection are processed.
  *
  *  This function:
  *
  *  * Promotes the parent itself to PR_CLIENT_DYNAMIC and re-parents the cs.
  *
- *  * Walks the parent's hash table of connections.  For the first connection (already in the scheduler with
- *    connection->nr set), it resumes reads if the connection was paused.  For every later connection,
- *    (connection->nr == NULL), it copies the verified radclient definition onto the connection and then calls
- *    fr_schedule_listen_add() to add the connection to the scheduler.
+ *  * Walks the parent's hash table of connections.  For the first connection (the caller), this function
+ *    resumes reads if the connection was paused.  For every later connection, this function copies the
+ *    verified radclient definition onto the connection, resumes reads if the connection was paused, and
+ *    then calls fr_network_listen_read() if the connection holds a packet.
  *
- *  @param parent     the parent client whose state and child connections to promote
+ *  @param connection the first connection, whose parent and sibling connections to promote
  *  @param radclient  the verified radclient (typically the calling child's radclient)
  */
-static void fr_io_connection_allow(fr_io_client_t *parent, fr_client_t *radclient)
+static void fr_io_connection_allow(fr_io_connection_t *connection, fr_client_t *radclient)
 {
-	fr_hash_iter_t		iter;
-	fr_io_connection_t	*conn;
-	fr_schedule_t		*sc = parent->thread->sc;
+	fr_io_client_t		*parent = connection->parent;
+	void			**list;
+	size_t			i, num;
 
 	/*
-	 *	Promote the parent itself.  Only the first connection to reach here does the work; later
+	 *	Promote the parent itself.  Only the first connection to reach here does the work.  Later
 	 *	connections will already see the parent as PR_CLIENT_DYNAMIC.
 	 */
 	if (parent->state == PR_CLIENT_PENDING) {
@@ -2658,8 +2755,8 @@ static void fr_io_connection_allow(fr_io_client_t *parent, fr_client_t *radclien
 
 		/*
 		 *	Re-parent the conf section used to build this
-		 *	client so its lifetime is linked to the parent
-		 *	client.
+		 *	client, to link the lifetime of the conf
+		 *	section to the parent client.
 		 */
 		talloc_steal(parent->radclient, parent->radclient->cs);
 	} else {
@@ -2667,120 +2764,72 @@ static void fr_io_connection_allow(fr_io_client_t *parent, fr_client_t *radclien
 	}
 
 	/*
-	 *	Walk every child connection of this parent and promote the pending ones.  The calling
-	 *	connection is itself in parent->ht, so its per-child work is also done here.
+	 *	Walk every child connection of this parent and promote the pending child connections.  Because
+	 *	the calling connection is itself in parent->ht, the per-child work of the calling connection is
+	 *	also done in this walk.
+	 *
+	 *	Reading a held packet can close the connection which holds the packet, and mod_close() locks
+	 *	parent->mutex.  The connections which hold a packet are saved in the list, and are read after
+	 *	the mutex is unlocked.
 	 */
 	pthread_mutex_lock(&parent->mutex);
-	if (parent->ht) {
-		for (conn = fr_hash_table_iter_init(parent->ht, &iter);
-		     conn != NULL;
-		     conn = fr_hash_table_iter_next(parent->ht, &iter)) {
-			fr_io_client_t *child = conn->client;
+	parent->verifying = NULL;
 
-			if (child->state != PR_CLIENT_PENDING) continue;
+	MEM(fr_hash_table_flatten(NULL, &list, parent->ht) == 0);
+	num = talloc_array_length(list);
 
+	for (i = 0; i < num; i++) {
+		fr_io_connection_t	*conn = list[i];
+		fr_io_client_t		*child = conn->client;
+
+		list[i] = NULL;
+
+		if (child->state != PR_CLIENT_PENDING) continue;
+
+		/*
+		 *	Connections can't spawn new connections.
+		 */
+		child->use_connected = child->radclient->use_connected = false;
+
+		if (conn != connection) {
 			/*
-			 *	Connections can't spawn new connections.
+			 *	The radclient of a later connection was cloned from the parent's placeholder
+			 *	before verification.  Copy the now-verified fields onto the radclient before
+			 *	processing any packet that the later connection holds.
 			 */
-			child->use_connected = child->radclient->use_connected = false;
+			update_client(child, radclient);
 
-			if (conn->nr == NULL) {
-				/*
-				 *	Deferred connection: its radclient was cloned from the parent's
-				 *	placeholder before verification, so copy the now-verified fields onto
-				 *	it before adding it to the scheduler.
-				 */
-				update_client(child, radclient);
-
-				child->state = PR_CLIENT_DYNAMIC;
-				child->radclient->active = true;
-
-				DEBUG("proto_%s - scheduling deferred connection %s",
-				      child->inst->app_io->common.name, conn->name);
-
-				conn->nr = fr_schedule_listen_add(sc, conn->inst);
-				if (!conn->nr) {
-					ERROR("proto_%s - Failed scheduling deferred connection %s",
-					      child->inst->app_io->common.name, conn->name);
-					/*
-					 *	Leave the entry in the hash table; the usual connection
-					 *	cleanup path will eventually remove it.
-					 */
-				}
-			} else {
-				/*
-				 *	The first connection is already scheduled.  Resume reads if it was
-				 *	paused, while waiting on verification.
-				 */
-				if (conn->paused) {
-					conn->paused = false;
-					(void) fr_event_filter_update(conn->el, conn->child_inst->fd,
-								      FR_EVENT_FILTER_IO, resume_read);
-				}
-
-				child->state = PR_CLIENT_DYNAMIC;
-				child->radclient->active = true;
+			if (fr_heap_num_elements(child->pending) > 0) {
+				list[i] = conn;
 			}
+		}
+
+		child->state = PR_CLIENT_DYNAMIC;
+		child->radclient->active = true;
+
+		/*
+		 *	Resume reads if the connection was paused, while waiting on verification.
+		 */
+		if (conn->paused) {
+			conn->paused = false;
+			(void) fr_event_filter_update(conn->el, conn->child_inst->fd,
+						      FR_EVENT_FILTER_IO, resume_read);
 		}
 	}
 	pthread_mutex_unlock(&parent->mutex);
-}
 
-/** Schedule one deferred connection of a pending client
- *
- *  A dynamic client is PR_CLIENT_PENDING until the `new client` section has run for a packet from the
- *  client's address.  While the client is pending, only the first connection from the address is in the
- *  scheduler.  Every later connection is deferred.  A deferred connection waits in parent->ht.
- *
- *  A deferred connection stops being deferred in one of three ways:
- *
- *  1. `new client` accepts the packet from the first connection.  fr_io_connection_allow() schedules
- *     every deferred connection.
- *  2. `new client` rejects the packet from the first connection.  fr_io_connection_deny() closes every
- *     deferred connection.
- *  3. The first connection closes before `new client` has finished.  fr_io_connection_deferred_schedule()
- *     schedules one deferred connection in place of the first connection.
- *
- *  Without case 3, the deferred connections stay open and unscheduled until the server exits.
- *
- *  @note The caller must hold parent->mutex.
- *
- *  @param[in] parent	Pending client.
- */
-static void fr_io_connection_deferred_schedule(fr_io_client_t *parent)
-{
-	fr_hash_iter_t		iter;
-	fr_io_connection_t	*conn;
+	for (i = 0; i < num; i++) {
+		fr_io_connection_t	*conn = list[i];
 
-	fr_assert(parent->state == PR_CLIENT_PENDING);
-	fr_assert(parent->ht != NULL);
+		if (!conn) continue;
 
-	/*
-	 *	Another connection of the client is still scheduled.
-	 */
-	for (conn = fr_hash_table_iter_init(parent->ht, &iter);
-	     conn != NULL;
-	     conn = fr_hash_table_iter_next(parent->ht, &iter)) {
-		if (conn->nr != NULL) return;
+		DEBUG("proto_%s - processing held packet(s) for connection %s",
+		      conn->client->inst->app_io->common.name, conn->name);
+
+		fr_network_listen_read(conn->nr, conn->inst);
 	}
 
-	for (conn = fr_hash_table_iter_init(parent->ht, &iter);
-	     conn != NULL;
-	     conn = fr_hash_table_iter_next(parent->ht, &iter)) {
-		if (conn->client->state != PR_CLIENT_PENDING) continue;
-
-		DEBUG("proto_%s - scheduling deferred connection %s for pending client %pV",
-		      parent->inst->app_io->common.name, conn->name, fr_box_ipaddr(parent->src_ipaddr));
-
-		conn->nr = fr_schedule_listen_add(parent->thread->sc, conn->inst);
-		if (conn->nr) return;
-
-		/*
-		 *	Try the next deferred connection.
-		 */
-		ERROR("proto_%s - Failed scheduling deferred connection %s",
-		      parent->inst->app_io->common.name, conn->name);
-	}
+	talloc_free(list);
 }
 
 static ssize_t mod_write(fr_listen_instance_t *li, void *packet_ctx, fr_time_t request_time, uint8_t *buffer,
@@ -2944,7 +2993,7 @@ static ssize_t mod_write(fr_listen_instance_t *li, void *packet_ctx, fr_time_t r
 
 		/*
 		 *	Tear down any sibling connections that were
-		 *	deferred waiting on this verification.
+		 *	waiting on this verification.
 		 */
 		fr_io_connection_deny(connection->parent);
 
@@ -3048,7 +3097,7 @@ static ssize_t mod_write(fr_listen_instance_t *li, void *packet_ctx, fr_time_t r
 		 *	Promote the parent and every sibling connection.
 		 *	This also promotes the current child.
 		 */
-		fr_io_connection_allow(connection->parent, radclient);
+		fr_io_connection_allow(connection, radclient);
 
 		INFO("proto_%s - Verification succeeded for packet from dynamic client %pV - processing queued packets",
 		     inst->app_io->common.name,	fr_box_ipaddr(client->src_ipaddr));
@@ -3153,6 +3202,7 @@ static int mod_close(fr_listen_instance_t *li)
 {
 	fr_io_instance_t const *inst;
 	fr_io_connection_t *connection;
+	fr_io_connection_t *held = NULL;
 	fr_listen_instance_t *child;
 
 	get_inst(li, &inst, NULL, &connection, &child);
@@ -3197,12 +3247,24 @@ static int mod_close(fr_listen_instance_t *li)
 	}
 
 	/*
-	 *	The closed connection may be the only scheduled connection of a pending client.
+	 *	The closed connection may be the connection which was running `new client` for a pending
+	 *	client.  A sibling connection which holds a packet runs `new client` in place of the closed
+	 *	connection.
 	 */
 	if (connection->parent->state == PR_CLIENT_PENDING) {
-		fr_io_connection_deferred_schedule(connection->parent);
+		if (connection->parent->verifying == connection) {
+			connection->parent->verifying = NULL;
+		}
+
+		if (!connection->parent->verifying) {
+			held = fr_io_connection_held_find(connection->parent);
+		}
 	}
 	pthread_mutex_unlock(&connection->parent->mutex);
+
+	if (held) {
+		fr_network_listen_read(held->nr, held->inst);
+	}
 
 	/*
 	 *	Don't free connection->mi here.  Workers may still hold messages whose packet_ctx points into
