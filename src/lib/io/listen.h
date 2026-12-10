@@ -17,6 +17,7 @@
 #include <freeradius-devel/io/base.h>
 #include <freeradius-devel/io/application.h>
 #include <freeradius-devel/server/time_tracking.h>
+#include <freeradius-devel/bio/protocol.h>
 
 /** A listener, as configured
  *
@@ -35,6 +36,11 @@ struct fr_listen_s {
 
 	fr_app_t const		*app;
 	void const		*app_instance;
+
+	fr_bio_protocol_t const	*bio_proto;		//!< protocol functions for a bio listener.  NULL for none.
+	void			*bio_proto_ctx;		//!< protocol settings, which the functions in `bio_proto`
+							///< take as `uctx`.  NULL for none.  The settings are
+							///< read-only after the application opens the listener.
 
 	CONF_SECTION		*cs;			//!< of this listener
 	CONF_SECTION		*server_cs;		//!< CONF_SECTION of the server
