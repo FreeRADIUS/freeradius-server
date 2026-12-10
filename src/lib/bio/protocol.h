@@ -25,6 +25,9 @@
  * so that every protocol library can include this header.  This header MUST NOT include any other bio
  * header.
  *
+ * The configuration fields of #fr_bio_protocol_t name `struct cf_item` and `struct conf_parser_s` with
+ * forward declarations, so that this header still includes only `lib/util` headers.
+ *
  * @copyright 2026 Network RADIUS SAS (legal@networkradius.com)
  */
 RCSIDH(lib_bio_protocol_h, "$Id$")
@@ -115,6 +118,43 @@ typedef int (*fr_bio_protocol_init_t)(void);
  */
 typedef void (*fr_bio_protocol_free_t)(void);
 
+/*
+ *	CONF_ITEM is a typedef of `struct cf_item`, and conf_parser_t is a typedef of `struct conf_parser_s`.
+ *	Both are in lib/server, which this header does not include.
+ */
+struct cf_item;
+struct conf_parser_s;
+
+/** Parse the value of one `type = ...` item into the parsed configuration
+ *
+ *  The arguments and the return value are the same as the arguments and the return value of
+ *  `cf_parse_t`, so that the function can also be the `.func` of a rule.  `parent` is the parsed
+ *  configuration.  The function does not write to `out`, and does not read `rule`, so the caller can
+ *  pass NULL for both.
+ *
+ *  @param ctx		talloc ctx for any allocations.
+ *  @param out		unused.
+ *  @param parent	the parsed configuration of the protocol.
+ *  @param ci		the `type` item.
+ *  @param rule		unused.
+ *  @return
+ *	- <0 on error.
+ *	- 0 on success.
+ */
+typedef int (*fr_bio_protocol_parse_type_t)(TALLOC_CTX *ctx, void *out, void *parent,
+					    struct cf_item *ci, struct conf_parser_s const *rule);
+
+/** Build the protocol settings from the parsed configuration
+ *
+ *  @param ctx		talloc ctx for the settings.
+ *  @param[out] out	the settings, which the functions of the protocol take as `uctx`.
+ *  @param conf		the parsed configuration.
+ *  @return
+ *	- <0 on error.
+ *	- 0 on success.
+ */
+typedef int (*fr_bio_protocol_instantiate_t)(TALLOC_CTX *ctx, void **out, void const *conf);
+
 /** The settings and functions which define transport for a protocol.
  *
  *  Each protocol library can export one of these structures, as `libfreeradius_<name>_bio_protocol`.
@@ -124,6 +164,15 @@ typedef struct {
 
 	fr_bio_protocol_init_t		init;			//!< initialise the library, NULL for none
 	fr_bio_protocol_free_t		free;			//!< free what `init` allocated, NULL for none
+
+	struct conf_parser_s const	*config;		//!< rules for the protocol subsection of the
+								///< `listen` section, NULL for none
+	size_t				conf_size;		//!< size of the parsed configuration
+	char const			*conf_type;		//!< talloc type of the parsed configuration
+	fr_bio_protocol_parse_type_t	parse_type;		//!< parse the value of one `type` item,
+								///< NULL for none
+	fr_bio_protocol_instantiate_t	instantiate;		//!< build the settings from the parsed
+								///< configuration, NULL for none
 
 	size_t				min_packet_size;	//!< smallest valid packet
 	size_t				max_packet_size;	//!< largest valid packet
