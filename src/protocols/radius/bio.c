@@ -27,13 +27,16 @@ RCSID("$Id$")
 #include <freeradius-devel/radius/bio.h>
 #include <freeradius-devel/bio/dedup.h>
 
+#include "bio_priv.h"
+
 /*
  *	This file is in libfreeradius-radius-bio.  The dictionary pointers in attrs.h are private to
- *	libfreeradius-radius, so this library loads its own.
+ *	libfreeradius-radius, so this library loads its own.  bio_priv.h declares the pointers for the
+ *	other files of this library.
  */
 static uint32_t instance_count = 0;
 
-static fr_dict_t const *dict_radius;
+fr_dict_t const *dict_radius;
 
 static fr_dict_autoload_t radius_bio_dict[] = {
 	{ .out = &dict_radius, .proto = "radius" },
@@ -41,7 +44,7 @@ static fr_dict_autoload_t radius_bio_dict[] = {
 	DICT_AUTOLOAD_TERMINATOR
 };
 
-static fr_dict_attr_t const *attr_packet_type;
+fr_dict_attr_t const *attr_packet_type;
 
 static fr_dict_attr_autoload_t radius_bio_dict_attr[] = {
 	{ .out = &attr_packet_type, .name = "Packet-Type", .type = FR_TYPE_UINT32, .dict = &dict_radius },
@@ -378,6 +381,12 @@ fr_bio_protocol_t libfreeradius_radius_bio_protocol = {
 
 	.init			= fr_radius_bio_global_init,
 	.free			= fr_radius_bio_global_free,
+
+	.config			= fr_radius_bio_config,
+	.conf_size		= sizeof(fr_radius_bio_conf_t),
+	.conf_type		= "fr_radius_bio_conf_t",
+	.parse_type		= fr_radius_bio_parse_type,
+	.instantiate		= fr_radius_bio_instantiate,
 
 	.min_packet_size	= RADIUS_HEADER_LENGTH,
 	.max_packet_size	= RADIUS_MAX_PACKET_SIZE,

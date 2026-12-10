@@ -49,6 +49,9 @@ static void test_fini(void);
 #include <freeradius-devel/bio/pipe.h>
 #include <freeradius-devel/radius/bio.h>
 
+#include <freeradius-devel/server/cf_parse.h>
+#include <freeradius-devel/server/cf_util.h>
+
 #define MESSAGE_AUTHENTICATOR	80
 
 #define TEST_SECRET		"testing123"
@@ -1231,6 +1234,154 @@ static void test_client_flow(void)
 	talloc_free(ctx);
 }
 
+/** Parse a `radius` subsection, in the same way as proto_bio
+ *
+ *  The configuration is allocated with the size and the talloc type from libfreeradius_radius_bio_protocol.
+ */
+static fr_radius_bio_conf_t *conf_parse(TALLOC_CTX *ctx, CONF_SECTION *cs)
+{
+	fr_bio_protocol_t const	*proto = &libfreeradius_radius_bio_protocol;
+	void			*conf;
+
+	conf = talloc_zero_array(ctx, uint8_t, proto->conf_size);
+	if (!conf) return NULL;
+	talloc_set_name_const(conf, proto->conf_type);
+
+	if (cf_section_rules_push(cs, proto->config) < 0) return NULL;
+	if (cf_section_parse(conf, conf, cs) < 0) return NULL;
+
+	return conf;
+}
+
+static void test_conf_defaults(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	CONF_SECTION		*cs;
+	fr_radius_bio_conf_t	*conf;
+	fr_radius_ctx_t		*radius_ctx = NULL;
+	size_t			i;
+
+	TEST_CASE("an empty radius subsection takes the defaults");
+	cs = cf_section_alloc(ctx, NULL, "radius", NULL);
+	TEST_ASSERT(cs != NULL);
+
+	conf = conf_parse(ctx, cs);
+	TEST_ASSERT(conf != NULL);
+	TEST_CHECK(conf->require_message_authenticator == FR_RADIUS_REQUIRE_MA_NO);
+	TEST_CHECK(conf->limit_proxy_state == FR_RADIUS_LIMIT_PROXY_STATE_AUTO);
+	TEST_CHECK(conf->tunnel_password_zeros == false);
+	TEST_CHECK(conf->max_attributes == RADIUS_MAX_ATTRIBUTES);
+
+	TEST_CASE("instantiate maps auto to false, and sets the secret and the packet size");
+	TEST_ASSERT(libfreeradius_radius_bio_protocol.instantiate(ctx, (void **) &radius_ctx, conf) == 0);
+	TEST_ASSERT(radius_ctx != NULL);
+	TEST_CHECK(strcmp(radius_ctx->secret, TEST_SECRET) == 0);
+	TEST_CHECK(radius_ctx->secret_length == strlen(TEST_SECRET));
+	TEST_CHECK(radius_ctx->require_message_authenticator == false);
+	TEST_CHECK(radius_ctx->limit_proxy_state == false);
+	TEST_CHECK(radius_ctx->tunnel_password_zeros == false);
+	TEST_CHECK(radius_ctx->max_attributes == RADIUS_MAX_ATTRIBUTES);
+	TEST_CHECK(radius_ctx->max_packet_size == RADIUS_MAX_PACKET_SIZE);
+
+	TEST_CASE("without type items, no packet code is allowed");
+	for (i = 0; i < FR_RADIUS_CODE_MAX; i++) TEST_CHECK(!radius_ctx->allowed[i]);
+
+	talloc_free(ctx);
+}
+
+static void test_conf_values(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	CONF_SECTION		*cs;
+	fr_radius_bio_conf_t	*conf;
+	fr_radius_ctx_t		*radius_ctx = NULL;
+
+	cs = cf_section_alloc(ctx, NULL, "radius", NULL);
+	TEST_ASSERT(cs != NULL);
+	TEST_ASSERT(cf_pair_alloc(cs, "require_message_authenticator", "yes", T_OP_EQ, T_BARE_WORD, T_BARE_WORD) != NULL);
+	TEST_ASSERT(cf_pair_alloc(cs, "limit_proxy_state", "yes", T_OP_EQ, T_BARE_WORD, T_BARE_WORD) != NULL);
+	TEST_ASSERT(cf_pair_alloc(cs, "tunnel_password_zeros", "yes", T_OP_EQ, T_BARE_WORD, T_BARE_WORD) != NULL);
+	TEST_ASSERT(cf_pair_alloc(cs, "max_attributes", "10", T_OP_EQ, T_BARE_WORD, T_BARE_WORD) != NULL);
+
+	TEST_CASE("the radius subsection sets every item");
+	conf = conf_parse(ctx, cs);
+	TEST_ASSERT(conf != NULL);
+	TEST_CHECK(conf->require_message_authenticator == FR_RADIUS_REQUIRE_MA_YES);
+	TEST_CHECK(conf->limit_proxy_state == FR_RADIUS_LIMIT_PROXY_STATE_YES);
+	TEST_CHECK(conf->tunnel_password_zeros == true);
+	TEST_CHECK(conf->max_attributes == 10);
+
+	TEST_CASE("instantiate copies the values");
+	TEST_ASSERT(libfreeradius_radius_bio_protocol.instantiate(ctx, (void **) &radius_ctx, conf) == 0);
+	TEST_ASSERT(radius_ctx != NULL);
+	TEST_CHECK(radius_ctx->require_message_authenticator == true);
+	TEST_CHECK(radius_ctx->limit_proxy_state == true);
+	TEST_CHECK(radius_ctx->tunnel_password_zeros == true);
+	TEST_CHECK(radius_ctx->max_attributes == 10);
+
+	talloc_free(ctx);
+}
+
+static void test_conf_bad_value(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	CONF_SECTION		*cs;
+
+	TEST_CASE("an unknown value for require_message_authenticator is an error");
+	cs = cf_section_alloc(ctx, NULL, "radius", NULL);
+	TEST_ASSERT(cs != NULL);
+	TEST_ASSERT(cf_pair_alloc(cs, "require_message_authenticator", "sometimes", T_OP_EQ, T_BARE_WORD, T_BARE_WORD) != NULL);
+	TEST_CHECK(conf_parse(ctx, cs) == NULL);
+
+	talloc_free(ctx);
+}
+
+static void test_parse_type(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	CONF_SECTION		*listen_cs, *cs;
+	CONF_PAIR		*cp;
+	fr_radius_bio_conf_t	*conf;
+	fr_radius_ctx_t		*radius_ctx = NULL;
+	fr_bio_protocol_t const	*proto = &libfreeradius_radius_bio_protocol;
+
+	listen_cs = cf_section_alloc(ctx, NULL, "listen", NULL);
+	TEST_ASSERT(listen_cs != NULL);
+	cs = cf_section_alloc(listen_cs, listen_cs, "radius", NULL);
+	TEST_ASSERT(cs != NULL);
+
+	conf = conf_parse(ctx, cs);
+	TEST_ASSERT(conf != NULL);
+
+	TEST_CASE("type = Access-Request allows Access-Request");
+	cp = cf_pair_alloc(listen_cs, "type", "Access-Request", T_OP_EQ, T_BARE_WORD, T_BARE_WORD);
+	TEST_ASSERT(cp != NULL);
+	TEST_CHECK(proto->parse_type(ctx, NULL, conf, cf_pair_to_item(cp), NULL) == 0);
+	TEST_CHECK(conf->allowed[FR_RADIUS_CODE_ACCESS_REQUEST]);
+	TEST_CHECK(!conf->allowed[FR_RADIUS_CODE_ACCOUNTING_REQUEST]);
+
+	TEST_CASE("type = Accounting-Request allows Accounting-Request too");
+	cp = cf_pair_alloc(listen_cs, "type", "Accounting-Request", T_OP_EQ, T_BARE_WORD, T_BARE_WORD);
+	TEST_ASSERT(cp != NULL);
+	TEST_CHECK(proto->parse_type(ctx, NULL, conf, cf_pair_to_item(cp), NULL) == 0);
+	TEST_CHECK(conf->allowed[FR_RADIUS_CODE_ACCESS_REQUEST]);
+	TEST_CHECK(conf->allowed[FR_RADIUS_CODE_ACCOUNTING_REQUEST]);
+
+	TEST_CASE("an unknown packet name is an error");
+	cp = cf_pair_alloc(listen_cs, "type", "Not-A-Packet", T_OP_EQ, T_BARE_WORD, T_BARE_WORD);
+	TEST_ASSERT(cp != NULL);
+	TEST_CHECK(proto->parse_type(ctx, NULL, conf, cf_pair_to_item(cp), NULL) < 0);
+
+	TEST_CASE("instantiate copies the allowed packet codes");
+	TEST_ASSERT(proto->instantiate(ctx, (void **) &radius_ctx, conf) == 0);
+	TEST_ASSERT(radius_ctx != NULL);
+	TEST_CHECK(radius_ctx->allowed[FR_RADIUS_CODE_ACCESS_REQUEST]);
+	TEST_CHECK(radius_ctx->allowed[FR_RADIUS_CODE_ACCOUNTING_REQUEST]);
+	TEST_CHECK(!radius_ctx->allowed[FR_RADIUS_CODE_COA_REQUEST]);
+
+	talloc_free(ctx);
+}
+
 TEST_LIST = {
 	{ "stream_short_buffer",		test_stream_short_buffer },
 	{ "stream_one_packet",			test_stream_one_packet },
@@ -1255,5 +1406,9 @@ TEST_LIST = {
 	{ "encode_errors",			test_encode_errors },
 	{ "client_flow",			test_client_flow },
 	{ "message_authenticator_by_code",	test_message_authenticator_by_code },
+	{ "conf_defaults",			test_conf_defaults },
+	{ "conf_values",			test_conf_values },
+	{ "conf_bad_value",			test_conf_bad_value },
+	{ "parse_type",				test_parse_type },
 	{ NULL, NULL }
 };

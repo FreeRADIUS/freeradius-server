@@ -61,4 +61,24 @@ fr_cmp_ret_t	fr_radius_bio_dedup_cmp(void const *one, void const *two) CC_HINT(n
 
 fr_cmp_ret_t	fr_radius_bio_duplicate_cmp(void const *one, void const *two) CC_HINT(nonnull);
 
+/** The parsed configuration of the `radius` subsection of a `listen` section
+ *
+ *  The values are as the configuration file sets the values, including `auto`.
+ *  fr_radius_bio_instantiate() builds the #fr_radius_ctx_t from the values.
+ */
+typedef struct {
+	fr_radius_require_ma_t		require_message_authenticator;	//!< yes, no, or auto
+	fr_radius_limit_proxy_state_t	limit_proxy_state;		//!< yes, no, or auto
+	bool				tunnel_password_zeros;		//!< check for trailing zeros in
+									///< Tunnel-Password
+	uint32_t			max_attributes;			//!< 0 means no limit
+
+	bool				allowed[FR_RADIUS_CODE_MAX];	//!< set by fr_radius_bio_parse_type()
+} fr_radius_bio_conf_t;
+
+int		fr_radius_bio_parse_type(TALLOC_CTX *ctx, void *out, void *parent,
+					 struct cf_item *ci, struct conf_parser_s const *rule) CC_HINT(nonnull(3,4));
+
+int		fr_radius_bio_instantiate(TALLOC_CTX *ctx, void **out, void const *conf) CC_HINT(nonnull);
+
 extern fr_bio_protocol_t libfreeradius_radius_bio_protocol;
