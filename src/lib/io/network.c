@@ -737,7 +737,7 @@ retry:
  * @param buffer the packet to send
  * @param buflen size of the packet to send
  * @param recv_time of the packet
- * @param packet_ctx for the packet
+ * @param packet_ctx for the packet.  On error, the caller still owns packet_ctx.
  * @return
  *	- <0 on error
  *	- 0 on success
@@ -764,8 +764,10 @@ int fr_network_listen_send_packet(fr_network_t *nr, fr_listen_instance_t *parent
 	memcpy(cd->m.data, buffer, buflen);
 	cd->m.when = fr_time();
 
+	/*
+	 *	The caller keeps packet_ctx, and can send it again later.
+	 */
 	if (fr_network_send_request(nr, cd) < 0) {
-		talloc_free(cd->packet_ctx);
 		fr_message_done(&cd->m);
 		nr->stats.dropped++;
 		s->stats.dropped++;
@@ -1037,6 +1039,20 @@ next_message:
 	}
 }
 
+/** Send a packet to a worker
+ *
+ *  MUST only be called from the network thread.
+ *
+ * @param nr		the network
+ * @param li		the listener that the packet was "read" from.
+ * @param packet_ctx	for the packet.  On error, the caller still owns packet_ctx.
+ * @param data		the packet to send
+ * @param data_len	size of the packet to send
+ * @param recv_time	of the packet
+ * @return
+ *	- <0 on error
+ *	- 0 on success
+ */
 int fr_network_sendto_worker(fr_network_t *nr, fr_listen_instance_t *li, void *packet_ctx, uint8_t const *data,
 			     size_t data_len, fr_time_t recv_time)
 {
@@ -1060,7 +1076,6 @@ int fr_network_sendto_worker(fr_network_t *nr, fr_listen_instance_t *li, void *p
 	memcpy(cd->m.data, data, data_len);
 
 	if (fr_network_send_request(nr, cd) < 0) {
-		talloc_free(packet_ctx);
 		fr_message_done(&cd->m);
 		nr->stats.dropped++;
 		s->stats.dropped++;
