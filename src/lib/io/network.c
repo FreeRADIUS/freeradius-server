@@ -593,7 +593,6 @@ retry:
 		if (worker->blocked) {
 			RATE_LIMIT_GLOBAL(ERROR, "Failed sending packet to worker - "
 					  "In single-threaded mode and worker is blocked");
-	drop:
 			worker->stats.dropped++;
 			return -1;
 		}
@@ -671,25 +670,7 @@ retry:
 
 	(void) talloc_get_type_abort(worker, fr_network_worker_t);
 
-	/*
-	 *	Too many outstanding packets for this worker.  Drop
-	 *	the request.
-	 *
-	 *	If the worker we've picked has too many outstanding
-	 *	packets, then we have either only one worker, in which
-	 *	cae we should drop the packet.  Or, we were unable to
-	 *	find a worker with smaller than max_outstanding
-	 *	packets.  In which case all of the workers are likely
-	 *	at max_outstanding.
-	 *
-	 *	In both cases, we should just drop the new packet.
-	 */
 	fr_assert(worker->stats.in >= worker->stats.out);
-	if (nr->config.max_outstanding &&
-	    (OUTSTANDING(worker) >= nr->config.max_outstanding)) {
-		RATE_LIMIT_GLOBAL(PERROR, "max_outstanding reached - dropping packet");
-		goto drop;
-	}
 
 	/*
 	 *	Send the message to the channel.  If we fail, drop the
@@ -722,6 +703,17 @@ retry:
 	 *	reply from this channel.
 	 */
 	worker->cpu_time = fr_time_delta_add(worker->cpu_time, worker->predicted);
+
+	/*
+	 *	A worker which holds max_outstanding requests refuses the next
+	 *	request, so the worker is blocked before that request is read.
+	 */
+	if (nr->config.max_outstanding && (OUTSTANDING(worker) >= nr->config.max_outstanding)) {
+		worker->blocked = true;
+		nr->num_blocked++;
+
+		if (nr->num_blocked == nr->num_workers) fr_network_suspend(nr);
+	}
 
 	return 0;
 }
@@ -1615,6 +1607,12 @@ static void fr_network_worker_started_callback(void const *data, size_t data_siz
 	memcpy(&worker, data, data_size);
 	(void) talloc_get_type_abort(worker, fr_worker_t);
 	worker_config = fr_worker_config(worker);
+
+	/*
+	 *	The worker raises a max_requests which is below its minimum,
+	 *	so the limit which the worker enforces is read from the worker.
+	 */
+	nr->config.max_outstanding = worker_config->max_requests;
 
 	MEM(w = talloc_zero(nr, fr_network_worker_t));
 
