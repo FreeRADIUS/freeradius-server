@@ -2309,6 +2309,8 @@ static int mod_open(fr_listen_instance_t *li)
 }
 
 
+static void client_expiry_timer(fr_timer_list_t *tl, fr_time_t now, void *uctx);
+
 /** Set the event list for a new socket
  *
  * @param[in] li the listener
@@ -2344,6 +2346,13 @@ static void mod_event_list_set(fr_listen_instance_t *li, fr_event_list_t *el, vo
 	} else {
 		connection->el = el;
 		connection->nr = nr;
+
+		/*
+		 *	Because mod_read() and mod_write() only set the idle timeout once a packet
+		 *	has arrived, set the idle timeout here so that a connection which never
+		 *	receives a packet is closed.
+		 */
+		client_expiry_timer(el->tl, fr_time_wrap(0), connection->client);
 	}
 }
 
@@ -2417,6 +2426,14 @@ static void client_expiry_timer(fr_timer_list_t *tl, fr_time_t now, void *uctx)
 
 		case PR_CLIENT_DYNAMIC:
 			delay = inst->dynamic_timeout;
+			break;
+
+		/*
+		 *	Close a connection whose client is not defined yet when no packet arrives.
+		 */
+		case PR_CLIENT_PENDING:
+			fr_assert(connection != NULL);
+			delay = inst->idle_timeout;
 			break;
 
 		default:
