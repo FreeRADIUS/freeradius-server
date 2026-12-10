@@ -2726,6 +2726,63 @@ static void fr_io_connection_allow(fr_io_client_t *parent, fr_client_t *radclien
 	pthread_mutex_unlock(&parent->mutex);
 }
 
+/** Schedule one deferred connection of a pending client
+ *
+ *  A dynamic client is PR_CLIENT_PENDING until the `new client` section has run for a packet from the
+ *  client's address.  While the client is pending, only the first connection from the address is in the
+ *  scheduler.  Every later connection is deferred.  A deferred connection waits in parent->ht.
+ *
+ *  A deferred connection stops being deferred in one of three ways:
+ *
+ *  1. `new client` accepts the packet from the first connection.  fr_io_connection_allow() schedules
+ *     every deferred connection.
+ *  2. `new client` rejects the packet from the first connection.  fr_io_connection_deny() closes every
+ *     deferred connection.
+ *  3. The first connection closes before `new client` has finished.  fr_io_connection_deferred_schedule()
+ *     schedules one deferred connection in place of the first connection.
+ *
+ *  Without case 3, the deferred connections stay open and unscheduled until the server exits.
+ *
+ *  @note The caller must hold parent->mutex.
+ *
+ *  @param[in] parent	Pending client.
+ */
+static void fr_io_connection_deferred_schedule(fr_io_client_t *parent)
+{
+	fr_hash_iter_t		iter;
+	fr_io_connection_t	*conn;
+
+	fr_assert(parent->state == PR_CLIENT_PENDING);
+	fr_assert(parent->ht != NULL);
+
+	/*
+	 *	Another connection of the client is still scheduled.
+	 */
+	for (conn = fr_hash_table_iter_init(parent->ht, &iter);
+	     conn != NULL;
+	     conn = fr_hash_table_iter_next(parent->ht, &iter)) {
+		if (conn->nr != NULL) return;
+	}
+
+	for (conn = fr_hash_table_iter_init(parent->ht, &iter);
+	     conn != NULL;
+	     conn = fr_hash_table_iter_next(parent->ht, &iter)) {
+		if (conn->client->state != PR_CLIENT_PENDING) continue;
+
+		DEBUG("proto_%s - scheduling deferred connection %s for pending client %pV",
+		      parent->inst->app_io->common.name, conn->name, fr_box_ipaddr(parent->src_ipaddr));
+
+		conn->nr = fr_schedule_listen_add(parent->thread->sc, conn->inst);
+		if (conn->nr) return;
+
+		/*
+		 *	Try the next deferred connection.
+		 */
+		ERROR("proto_%s - Failed scheduling deferred connection %s",
+		      parent->inst->app_io->common.name, conn->name);
+	}
+}
+
 static ssize_t mod_write(fr_listen_instance_t *li, void *packet_ctx, fr_time_t request_time, uint8_t *buffer,
 			 size_t buffer_len, size_t written)
 {
@@ -3137,6 +3194,13 @@ static int mod_close(fr_listen_instance_t *li)
 	if ((connection->parent->state == PR_CLIENT_DYNAMIC) &&
 	    ((!connection->parent->ht) || (fr_hash_table_num_elements(connection->parent->ht) == 0))) {
 		client_expiry_timer(connection->el->tl, fr_time_wrap(0), connection->parent);
+	}
+
+	/*
+	 *	The closed connection may be the only scheduled connection of a pending client.
+	 */
+	if (connection->parent->state == PR_CLIENT_PENDING) {
+		fr_io_connection_deferred_schedule(connection->parent);
 	}
 	pthread_mutex_unlock(&connection->parent->mutex);
 
