@@ -554,7 +554,7 @@ char const *fr_radius_decode_fail_reason[FR_RADIUS_FAIL_MAX + 1] = {
  *
  * @param[in] packet		to check.
  * @param[in,out] packet_len_p	The size of the packet data, or 0 for "fatal error"
- * @param[in] max_attributes	to allow in the packet.
+ * @param[in] max_attributes	to allow in the packet.  0 means no limit.
  * @param[in] require_message_authenticator	whether we require Message-Authenticator.  Applies only
  *				to Access-Request, Access-Accept, Access-Reject, Access-Challenge, and
  *				Protocol-Error.  Because this function does not know the code of the request,
@@ -810,7 +810,7 @@ bool fr_radius_ok(uint8_t const *packet, size_t *packet_len_p,
 		 *	attributes, and we've seen more than that maximum,
 		 *	then throw the packet away, as a possible DoS.
 		 */
-		if (num_attributes > max_attributes) {
+		if (max_attributes && (num_attributes > max_attributes)) {
 			failure = FR_RADIUS_FAIL_TOO_MANY_ATTRIBUTES;
 			/* don't set *packet_len_p=0, we just discard _this_ packet */
 			goto finish;

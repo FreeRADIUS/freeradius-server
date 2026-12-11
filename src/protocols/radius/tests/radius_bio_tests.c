@@ -324,6 +324,12 @@ static void test_stream_too_many_attributes(void)
 	len = make_packet(buf, FR_RADIUS_CODE_ACCESS_REQUEST, attrs, 6);
 	TEST_CHECK(stream_verify(&ctx, buf, len, &size) == FR_BIO_VERIFY_OK);
 	TEST_CHECK_LEN(size, len);
+
+	TEST_CASE("three attributes, limit of zero means no limit");
+	ctx.max_attributes = 0;
+	len = make_packet(buf, FR_RADIUS_CODE_ACCESS_REQUEST, attrs, sizeof(attrs));
+	TEST_CHECK(stream_verify(&ctx, buf, len, &size) == FR_BIO_VERIFY_OK);
+	TEST_CHECK_LEN(size, len);
 }
 
 /** Errors which leave the stream without a known start of the next packet close the connection.
