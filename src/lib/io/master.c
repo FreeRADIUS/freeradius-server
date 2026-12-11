@@ -1561,6 +1561,7 @@ static ssize_t mod_read(fr_listen_instance_t *li, void **packet_ctx, fr_time_t *
 	fr_listen_instance_t	*child;
 	int			value, accept_fd = -1;
 	uint32_t		priority = PRIORITY_NORMAL;
+	bool			new_pending = false;	/* this call allocated a PENDING client */
 
 /** Log that we ignore clients in debug mode, or when it's enabled for a listener
  */
@@ -1944,7 +1945,10 @@ do_read:
 		 *	Parent the dynamic client radclient off the client - it
 		 *	is the client which gets freed by the dynamic client timers.
 		 */
-		if (state == PR_CLIENT_PENDING) talloc_steal(client, radclient);
+		if (state == PR_CLIENT_PENDING) {
+			talloc_steal(client, radclient);
+			new_pending = true;
+		}
 	}
 
 have_client:
@@ -1961,6 +1965,11 @@ have_client:
 
 			RATE_LIMIT_LOCAL(thread ? &thread->rate_limit.conn_alloc_failed : &alloc_failed,
 					 ERROR, "Failed to allocate connection from client %s", client->radclient->shortname);
+
+			/*
+			 *	Free the new PENDING client which we allocated.
+			 */
+			if (new_pending) talloc_free(client);
 			return 0;
 		}
 
