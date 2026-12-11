@@ -165,6 +165,7 @@ static NEVER_RETURNS void usage(void)
 	fprintf(stderr, "  -A <attribute>		     Use named 'attribute' to match CoA requests to packets.  Default is User-Name\n");
 	fprintf(stderr, "  -b                                Mandate checks for Blast RADIUS issue (this is not set by default).\n");
 	fprintf(stderr, "  -C [<client_ip>:]<client_port>    Client source port and source IP address.  Port values may be 1..65535\n");
+	fprintf(stderr, "  -C <client_ip>                    Client source IP address only.  With -P tcp, any source port is ignored.\n");
 	fprintf(stderr, "  -c <count>			     Send each packet 'count' times.\n");
 	fprintf(stderr, "  -d <confdir>                      Set user dictionary directory (defaults to " CONFDIR ").\n");
 	fprintf(stderr, "  -D <dictdir>                      Set main dictionary directory (defaults to " DICTDIR ").\n");
@@ -1015,7 +1016,11 @@ static int send_one_packet(rc_request_t *request)
 			}
 
 			if (ipproto == IPPROTO_TCP) {
-				mysockfd = fr_socket_client_tcp(NULL, NULL,
+				/*
+				 *	Pass in the src_ipaddr, so that fr_packet_list_id_alloc() can
+				 *	match it.
+				 */
+				mysockfd = fr_socket_client_tcp(NULL, &request->packet->socket.inet.src_ipaddr,
 								&request->packet->socket.inet.dst_ipaddr,
 								request->packet->socket.inet.dst_port, false);
 				if (mysockfd < 0) {
@@ -1778,7 +1783,10 @@ int main(int argc, char **argv)
 		{
 			int tmp;
 
-			if (strchr(optarg, ':')) {
+			/*
+			 *	Anything other than a port number is an address, with an optional port.
+			 */
+			if (strspn(optarg, "0123456789") != strlen(optarg)) {
 				if (fr_inet_pton_port(&client_ipaddr, &client_port,
 						      optarg, -1, AF_UNSPEC, true, false) < 0) {
 					fr_perror("Failed parsing source address");
@@ -1973,6 +1981,16 @@ int main(int argc, char **argv)
 	argc -= (optind - 1);
 	argv += (optind - 1);
 
+	/*
+	 *	Ignore -C for TCP, as the OS chooses the source port.
+	 *	Print a warning rather than an error.
+	 */
+	if ((ipproto == IPPROTO_TCP) && client_port) {
+		WARN("Ignoring the source port %u in '-C', which is not supported with '-P tcp'.  "
+		     "Use '-C <client_ip>' to set only the source address", client_port);
+		client_port = 0;
+	}
+
 	if ((argc < 3) || ((secret == NULL) && (argc < 4))) {
 		ERROR("Insufficient arguments");
 		usage();
@@ -2122,7 +2140,7 @@ int main(int argc, char **argv)
 	if (client_port == 0) client_port = request->packet->socket.inet.src_port;
 
 	if (ipproto == IPPROTO_TCP) {
-		sockfd = fr_socket_client_tcp(NULL, NULL, &server_ipaddr, server_port, false);
+		sockfd = fr_socket_client_tcp(NULL, &client_ipaddr, &server_ipaddr, server_port, false);
 		if (sockfd < 0) {
 			ERROR("Failed opening client TCP socket");
 			return -1;

@@ -45,10 +45,13 @@ endef
 
 $(foreach x,$(FILES),$(eval $(call RADCLIENT_TEST, $x)))
 
+#
+#	radclient ignores a source port with '-P tcp', and warns about it, so TCP tests do not get one.
+#
 RADCLIENT_CMD = \
 	$(TEST_BIN)/$(RADCLIENT) \
 	$(ARGV) \
-	-C $(RADCLIENT_CLIENT_PORT) \
+	$(if $(findstring -P tcp,$(ARGV)),,-C $(RADCLIENT_CLIENT_PORT)) \
 	-f $(call SHELL_QUOTE,$<) \
 	-d src/tests/radclient/config \
 	-D share/dictionary \
