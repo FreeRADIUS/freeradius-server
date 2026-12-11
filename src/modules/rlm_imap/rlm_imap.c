@@ -73,7 +73,7 @@ typedef struct {
 static const conf_parser_t module_config[] = {
 	{ FR_CONF_OFFSET("uri", rlm_imap_t, uri) },
 	{ FR_CONF_OFFSET("timeout", rlm_imap_t, timeout), .dflt = "5.0" },
-	{ FR_CONF_OFFSET_SUBSECTION("tls", 0, rlm_imap_t, tls, fr_curl_tls_config ) },//!<loading the tls values
+	{ FR_CONF_OFFSET_SUBSECTION("tls", 0, rlm_imap_t, tls, fr_curl_tls_starttls_config ) },//!<loading the tls values
 	{ FR_CONF_OFFSET_SUBSECTION("connection", 0, rlm_imap_t, conn_config, fr_curl_conn_config ) },
 	CONF_PARSER_TERMINATOR
 };

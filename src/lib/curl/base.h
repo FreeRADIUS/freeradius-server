@@ -126,6 +126,7 @@ typedef struct {
 } fr_curl_conn_config_t;
 
 extern conf_parser_t	 	fr_curl_tls_config[];
+extern conf_parser_t		fr_curl_tls_starttls_config[];
 extern conf_parser_t		fr_curl_conn_config[];
 extern global_lib_autoinst_t	fr_curl_autoinst;
 

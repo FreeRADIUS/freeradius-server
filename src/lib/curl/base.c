@@ -65,14 +65,45 @@ static int tls_config_dflt_capath(CONF_PAIR **out, UNUSED void *parent, CONF_SEC
 	return 0;
 }
 
+#ifdef WITH_TLS
+#  define FR_CURL_TLS_CONFIG_KEYLOG \
+	{ FR_CONF_OFFSET_FLAGS("keylog_file", CONF_FLAG_FILE_WRITABLE, fr_curl_tls_t,  keylog_file) },
+#else
+#  define FR_CURL_TLS_CONFIG_KEYLOG
+#endif
+
+/** TLS configuration items for every protocol
+ *
+ */
+#define FR_CURL_TLS_CONFIG_COMMON \
+	{ FR_CONF_OFFSET_FLAGS("ca_file", CONF_FLAG_FILE_READABLE, fr_curl_tls_t, ca_file) }, \
+	{ FR_CONF_OFFSET_FLAGS("ca_issuer_file", CONF_FLAG_FILE_READABLE, fr_curl_tls_t, ca_issuer_file) }, \
+	{ FR_CONF_OFFSET_FLAGS("ca_path", CONF_FLAG_FILE_READABLE, fr_curl_tls_t, ca_path), .dflt_func = tls_config_dflt_capath }, \
+	{ FR_CONF_OFFSET_FLAGS("certificate_file", CONF_FLAG_FILE_READABLE, fr_curl_tls_t, certificate_file) }, \
+	{ FR_CONF_OFFSET_FLAGS("private_key_file", CONF_FLAG_FILE_READABLE, fr_curl_tls_t, private_key_file) }, \
+	{ FR_CONF_OFFSET_FLAGS("private_key_password", CONF_FLAG_SECRET, fr_curl_tls_t, private_key_password) }, \
+	{ FR_CONF_OFFSET("random_file", fr_curl_tls_t, random_file) }, \
+	{ FR_CONF_OFFSET("check_cert", fr_curl_tls_t, check_cert), .dflt = "yes" }, \
+	{ FR_CONF_OFFSET("check_cert_cn", fr_curl_tls_t, check_cert_cn), .dflt = "yes" }, \
+	{ FR_CONF_OFFSET("extract_cert_attrs", fr_curl_tls_t, extract_cert_attrs), .dflt = "no" }, \
+	FR_CURL_TLS_CONFIG_KEYLOG
+
+/** TLS configuration for a protocol which has no STARTTLS
+ *
+ * The table has no `require_cert`, and #fr_curl_tls_t.require_cert stays at
+ * CURLUSESSL_NONE, the value of a zeroed #fr_curl_tls_t.
+ */
 conf_parser_t fr_curl_tls_config[] = {
-	{ FR_CONF_OFFSET_FLAGS("ca_file", CONF_FLAG_FILE_READABLE, fr_curl_tls_t, ca_file) },
-	{ FR_CONF_OFFSET_FLAGS("ca_issuer_file", CONF_FLAG_FILE_READABLE, fr_curl_tls_t, ca_issuer_file) },
-	{ FR_CONF_OFFSET_FLAGS("ca_path", CONF_FLAG_FILE_READABLE, fr_curl_tls_t, ca_path), .dflt_func = tls_config_dflt_capath },
-	{ FR_CONF_OFFSET_FLAGS("certificate_file", CONF_FLAG_FILE_READABLE, fr_curl_tls_t, certificate_file) },
-	{ FR_CONF_OFFSET_FLAGS("private_key_file", CONF_FLAG_FILE_READABLE, fr_curl_tls_t, private_key_file) },
-	{ FR_CONF_OFFSET_FLAGS("private_key_password", CONF_FLAG_SECRET, fr_curl_tls_t, private_key_password) },
-	{ FR_CONF_OFFSET("random_file", fr_curl_tls_t, random_file) },
+	FR_CURL_TLS_CONFIG_COMMON
+	CONF_PARSER_TERMINATOR
+};
+
+/** TLS configuration for a protocol which has STARTTLS
+ *
+ * `require_cert` sets CURLOPT_USE_SSL, which requests STARTTLS.
+ */
+conf_parser_t fr_curl_tls_starttls_config[] = {
+	FR_CURL_TLS_CONFIG_COMMON
 	{ FR_CONF_OFFSET_TYPE_FLAGS("require_cert", FR_TYPE_VOID, 0, fr_curl_tls_t, require_cert),
        		.func = cf_table_parse_int,
        		.uctx = &(cf_table_parse_ctx_t){
@@ -80,12 +111,6 @@ conf_parser_t fr_curl_tls_config[] = {
        			.len = &fr_curl_sslcode_table_len
        		},
 		.dflt = "allow" },
-	{ FR_CONF_OFFSET("check_cert", fr_curl_tls_t, check_cert), .dflt = "yes" },
-	{ FR_CONF_OFFSET("check_cert_cn", fr_curl_tls_t, check_cert_cn), .dflt = "yes" },
-	{ FR_CONF_OFFSET("extract_cert_attrs", fr_curl_tls_t, extract_cert_attrs), .dflt = "no" },
-#ifdef WITH_TLS
-	{ FR_CONF_OFFSET_FLAGS("keylog_file", CONF_FLAG_FILE_WRITABLE, fr_curl_tls_t,  keylog_file) },
-#endif
 	CONF_PARSER_TERMINATOR
 };
 

@@ -129,7 +129,7 @@ static const conf_parser_t module_config[] = {
 	{ FR_CONF_OFFSET("envelope_address", rlm_smtp_t, envelope_address) },
 	{ FR_CONF_OFFSET("timeout", rlm_smtp_t, timeout) },
 	{ FR_CONF_OFFSET("set_date", rlm_smtp_t, set_date), .dflt = "yes" },
-	{ FR_CONF_OFFSET_SUBSECTION("tls", 0, rlm_smtp_t, tls, fr_curl_tls_config) },//!<loading the tls values
+	{ FR_CONF_OFFSET_SUBSECTION("tls", 0, rlm_smtp_t, tls, fr_curl_tls_starttls_config) },//!<loading the tls values
 	{ FR_CONF_OFFSET_SUBSECTION("connection", 0, rlm_smtp_t, conn_config, fr_curl_conn_config) },
 	CONF_PARSER_TERMINATOR
 };
