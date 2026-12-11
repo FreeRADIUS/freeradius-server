@@ -121,16 +121,19 @@ ssize_t fr_bignum_copy_fixed(fr_dbuff_t *out, size_t outlen, fr_dbuff_t *in)
  */
 fr_cmp_ret_t fr_bignum_cmp(uint8_t const *a, size_t alen, uint8_t const *b, size_t blen)
 {
-	static uint8_t const	zero = 0x00;
+	/*
+	 *	An array of one, not a single byte, because `a` and `b` are used as arrays below.
+	 */
+	static uint8_t const	zero[1] = { 0x00 };
 	size_t			amin, bmin;
 	bool			a_neg, b_neg;
 
 	if (alen == 0) {
-		a = &zero;
+		a = zero;
 		alen = 1;
 	}
 	if (blen == 0) {
-		b = &zero;
+		b = zero;
 		blen = 1;
 	}
 

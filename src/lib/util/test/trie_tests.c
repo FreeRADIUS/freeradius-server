@@ -629,6 +629,11 @@ static void model_run(model_cfg_t const *cfg)
 			TEST_MSG("%s op %d: remove (%zu bits) returned %p, expected %p", cfg->name, op, keylen, found, e);
 
 			if (e) {
+				/*
+				 *	model_find() only returns an entry when the model has one.
+				 */
+				TEST_ASSERT(model->num > 0);
+
 				*e = model->entry[model->num - 1];
 				model->num--;
 
