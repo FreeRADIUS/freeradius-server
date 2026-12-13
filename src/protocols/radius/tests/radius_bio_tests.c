@@ -1169,6 +1169,12 @@ static void test_encode_errors(void)
 	TEST_CHECK(fr_radius_bio_encode(&list, reply, sizeof(reply), &packet_ctx) < 0);
 	vp->vp_uint32 = FR_RADIUS_CODE_ACCESS_REJECT;
 
+	TEST_CASE("a request code in reply to a request");
+	vp->vp_uint32 = FR_RADIUS_CODE_ACCESS_REQUEST;
+	TEST_CHECK(fr_radius_bio_encode(&list, reply, sizeof(reply), &packet_ctx) < 0);
+	TEST_CHECK_RET((int) packet_ctx.code, FR_RADIUS_CODE_ACCESS_REQUEST);
+	vp->vp_uint32 = FR_RADIUS_CODE_ACCESS_REJECT;
+
 	TEST_CASE("a reply without a request");
 	packet_ctx.code = 0;
 	TEST_CHECK(fr_radius_bio_encode(&list, reply, sizeof(reply), &packet_ctx) < 0);
@@ -1209,6 +1215,10 @@ static void test_client_flow(void)
 
 	TEST_CASE("the encoder fills in the packet context from the request");
 	TEST_CHECK_RET((int) client_ctx.code, FR_RADIUS_CODE_ACCESS_REQUEST);
+	TEST_CHECK(memcmp(client_ctx.vector, request + 4, RADIUS_AUTH_VECTOR_LENGTH) == 0);
+
+	TEST_CASE("the client cannot encode a second request with the same packet context");
+	TEST_CHECK(fr_radius_bio_encode(&list, reply, sizeof(reply), &client_ctx) < 0);
 	TEST_CHECK(memcmp(client_ctx.vector, request + 4, RADIUS_AUTH_VECTOR_LENGTH) == 0);
 
 	TEST_CASE("the server decodes the request, and encodes an Access-Accept");

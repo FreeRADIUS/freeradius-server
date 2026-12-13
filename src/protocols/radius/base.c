@@ -1097,6 +1097,11 @@ ssize_t fr_radius_encode_scratch(fr_dbuff_t *dbuff, fr_pair_list_t *vps, fr_radi
 
 	is_request = (allowed_packets[code] == FR_RADIUS_ALLOWED_REQUEST);
 	if (is_request) {
+		if (packet_ctx->code != 0) {
+			fr_strerror_const("Cannot send a request packet in response to a request packet");
+			return -1;
+		}
+
 		packet_ctx->code = code;
 
 	} else {
