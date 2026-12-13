@@ -648,6 +648,45 @@ static ssize_t eap_fast_decode_vp(TALLOC_CTX *request, DICT_ATTR const *parent,
 }
 
 
+/** Check that a TLV type is not truncated by the dictionary lookup
+ *
+ *	`eap_fast_verify()` checks each TLV by its full 14-bit type.
+ *	`dict_attrbyparent()` calls `dict_attr_child()`, which masks the type
+ *	before putting the type into the attribute number.  The mask is 8 bits
+ *	for the first two nested TLV levels, 5 bits for the third level, and
+ *	3 bits for the fourth level.
+ *
+ *	A type which does not fit in the mask is looked up as a different type.
+ *	For example, `dict_attrbyparent()` looks up 0x0101 as 0x01.
+ *	`eap_fast_verify()` saw the type 0x0101, so it does not apply its
+ *	checks for type 0x01 to that TLV.  Those checks include the status
+ *	test for Result and Intermediate-Result TLVs, and the limit on the
+ *	number of EAP-Payload TLVs.
+ *
+ *	The loop in `eap_fast_tlv_type_fits()` selects the mask in the same way
+ *	as `dict_attr_child()`.
+ *
+ * @param[in] parent	The dictionary attribute that contains the TLV.
+ * @param[in] attr	The type of the TLV.
+ * @return
+ *	- true if the type is the same after the dictionary lookup.
+ *	- false if the dictionary lookup would use a different type, or if
+ *	  `parent->attr` has no TLV bits set.
+ */
+static bool eap_fast_tlv_type_fits(DICT_ATTR const *parent, unsigned int attr)
+{
+	int i;
+
+	for (i = fr_attr_max_tlv - 1; i >= 0; i--) {
+		if (parent->attr & (fr_attr_mask[i] << fr_attr_shift[i])) break;
+	}
+
+	if (i < 0) return false;
+
+	return ((attr & ~fr_attr_mask[i + 1]) == 0);
+}
+
+
 VALUE_PAIR *eap_fast_fast2vp(REQUEST *request, SSL *ssl, uint8_t const *data, size_t data_len,
                              DICT_ATTR const *fast_da, vp_cursor_t *out)
 {
@@ -694,6 +733,17 @@ VALUE_PAIR *eap_fast_fast2vp(REQUEST *request, SSL *ssl, uint8_t const *data, si
 		if (length > data_left) {
 			RDEBUG2("TLV header Length field overflows available data");
 			return NULL;
+		}
+
+		/*
+		 *	The dictionary lookup below keeps only some of the bits of the TLV type, while
+		 *	`eap_fast_verify()` checks each TLV by its full 14-bit type.  Because of that, a
+		 *	type which does not fit would be found as a different attribute.  Skip any TLV
+		 *	whose type does not fit.
+		 */
+		if (!eap_fast_tlv_type_fits(fast_da, attr)) {
+			RDEBUG3("Skipping unknown attribute %u", attr);
+			goto next_attr;
 		}
 
 		/*
