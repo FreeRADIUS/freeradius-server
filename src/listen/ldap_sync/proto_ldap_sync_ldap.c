@@ -170,10 +170,19 @@ static int sync_state_free(sync_state_t *sync)
 {
 	fr_ldap_connection_t	*conn = talloc_get_type_abort(sync->conn, fr_ldap_connection_t);
 	fr_rb_tree_t		*tree = talloc_get_type_abort(conn->uctx, fr_rb_tree_t);
+	sync_packet_ctx_t	*sync_packet_ctx;
 
 	DEBUG3("Abandoning sync base dn \"%s\", filter \"%s\"", sync->config->base_dn, sync->config->filter);
 
 	trigger(unlang_interpret_get_thread_default(), sync->config->cs, NULL, "modules.ldap_sync.stop", true, &sync->trigger_args, sync);
+
+	/*
+	 *	Pop all pending sync_packet_ctx, and free them.  The _sync_packet_ctx_free() destructor won't free a
+	 *	packet ctx which is still in the pending list.
+	 */
+	while ((sync_packet_ctx = fr_dlist_pop_head(&sync->pending)) != NULL) {
+		talloc_free(sync_packet_ctx);
+	}
 
 	if (!sync->conn->handle) return 0;	/* Handled already closed? */
 
@@ -225,6 +234,44 @@ sync_state_t *sync_state_alloc(TALLOC_CTX *ctx, fr_ldap_connection_t *conn, prot
 	return sync;
 }
 
+static void ldap_sync_retry_event(fr_timer_list_t *tl, UNUSED fr_time_t now, void *uctx);
+
+/** Destructor for #sync_packet_ctx_t
+ *
+ *  We need to keep a sync_packet_ctx which is still in the pending list, as otherwise its context would be
+ *  lost.  The ctx is allocated from `sync`, so it's OK to leave it as pending.  It will get freed when it's
+ *  processed.
+ *
+ *  The network thread frees the packet_ctx of a request which was cancelled in a worker, or where the
+ *  listener has closed.  The sync ctx was not processed, which means that we have to leave it as pending.
+ *  Otherwise the cookie would be erroneously marked as synced, and the change wouldn't be processed.
+ *
+ *  The destructor refuses to free a packet ctx which is still in the pending list.  Instead, it marks the
+ *  packet as pending again, so that it is sent again.
+ *
+ * @param[in] sync_packet_ctx	to free.
+ * @return
+ *	- 0 when the packet ctx is not in the pending list, and can be freed.
+ *	- -1 when the packet ctx is in the pending list, and is kept.
+ */
+static int _sync_packet_ctx_free(sync_packet_ctx_t *sync_packet_ctx)
+{
+	sync_state_t *sync = sync_packet_ctx->sync;
+
+	if (!fr_dlist_entry_in_list(&sync_packet_ctx->entry)) {
+		return 0;
+	}
+
+	sync_packet_ctx->status = SYNC_PACKET_PENDING;
+
+	if ((sync_packet_ctx->type == SYNC_PACKET_TYPE_CHANGE) && !fr_timer_armed(sync->retry_ev)) {
+		(void) fr_timer_in(sync, sync->conn->conn->el->tl, &sync->retry_ev, sync->inst->retry_interval,
+				   false, ldap_sync_retry_event, sync);
+	}
+
+	return -1;
+}
+
 /** Add a new cookie packet ctx to the pending list
  *
  * Does not actually send the packet.
@@ -242,6 +289,7 @@ int ldap_sync_cookie_store(sync_state_t *sync, bool refresh)
 
 	MEM(sync_packet_ctx = talloc_zero(sync, sync_packet_ctx_t));
 	sync_packet_ctx->sync = sync;
+	talloc_set_destructor(sync_packet_ctx, _sync_packet_ctx_free);
 
 	sync_packet_ctx->type = SYNC_PACKET_TYPE_COOKIE;
 	if (cookie) sync_packet_ctx->cookie = talloc_memdup(sync_packet_ctx, cookie, talloc_array_length(cookie));
@@ -447,6 +495,7 @@ int ldap_sync_entry_send(sync_state_t *sync, uint8_t const uuid[SYNC_UUID_LENGTH
 
 	MEM(sync_packet_ctx = talloc_zero(sync, sync_packet_ctx_t));
 	sync_packet_ctx->sync = sync;
+	talloc_set_destructor(sync_packet_ctx, _sync_packet_ctx_free);
 
 	fr_pair_list_init(&sync_packet_ctx->pairs);
 	pairs = &sync_packet_ctx->pairs;
