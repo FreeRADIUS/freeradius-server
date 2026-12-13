@@ -1109,39 +1109,19 @@ fi
 
 %files common
 # The protocol libraries are needed to load dictionaries, which are used by the server
-# and the majority of utility binaries.
-%{_libdir}/freeradius/libfreeradius-arp.so
-%{_libdir}/freeradius/libfreeradius-bfd.so
-%{_libdir}/freeradius/libfreeradius-cbor.so
-%{_libdir}/freeradius/libfreeradius-der.so
-%{_libdir}/freeradius/libfreeradius-dhcpv4.so
-%{_libdir}/freeradius/libfreeradius-dhcpv6.so
-%{_libdir}/freeradius/libfreeradius-dns.so
-%{_libdir}/freeradius/libfreeradius-eap-aka-sim.so
-%{_libdir}/freeradius/libfreeradius-eap.so
-%{_libdir}/freeradius/libfreeradius-ethernet.so
-%{_libdir}/freeradius/libfreeradius-internal.so
-%{_libdir}/freeradius/libfreeradius-radius.so
-%{_libdir}/freeradius/libfreeradius-radius-bio.so
-%{_libdir}/freeradius/libfreeradius-radius-stats.so
-%{_libdir}/freeradius/libfreeradius-sim.so
-%{_libdir}/freeradius/libfreeradius-tacacs.so
-%{_libdir}/freeradius/libfreeradius-tftp.so
-%{_libdir}/freeradius/libfreeradius-vmps.so
-
-# Support libraries without external deps.
-%{_libdir}/freeradius/libfreeradius-control.so
-%{_libdir}/freeradius/libfreeradius-io.so
-%{_libdir}/freeradius/libfreeradius-server.so
-%{_libdir}/freeradius/libfreeradius-tls.so
-%{_libdir}/freeradius/libfreeradius-totp.so
-%{_libdir}/freeradius/libfreeradius-unlang.so
-
-# Utility libraries
-%{_libdir}/freeradius/libfreeradius-bio.so
-%{_libdir}/freeradius/libfreeradius-bio-config.so
-%{_libdir}/freeradius/libfreeradius-bio-tls.so
-%{_libdir}/freeradius/libfreeradius-util.so
+# and the majority of utility binaries.  The support and utility libraries have no
+# external deps.
+#
+# Libraries with external deps have their own libfreeradius-* package, and are
+# excluded here.
+%{_libdir}/freeradius/libfreeradius-*.so
+%exclude %{_libdir}/freeradius/libfreeradius-curl.so
+%exclude %{_libdir}/freeradius/libfreeradius-json.so
+%exclude %{_libdir}/freeradius/libfreeradius-kafka.so
+%exclude %{_libdir}/freeradius/libfreeradius-redis.so
+%if %{with ldap}
+%exclude %{_libdir}/freeradius/libfreeradius-ldap.so
+%endif
 
 # dictionaries
 %dir %attr(755,root,root) /usr/share/freeradius

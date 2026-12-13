@@ -178,7 +178,6 @@ install-arch: build-arch-stamp
 	rm $(freeradius_dir)/etc/freeradius/mods-enabled/*
 
 	dh_install -i --sourcedir=$(freeradius_dir)
-	dh_install --sourcedir=$(freeradius_dir) -p libfreeradius4
 	dh_install --sourcedir=$(freeradius_dir) -p libfreeradius-dev
 	dh_install --sourcedir=$(freeradius_dir) -p freeradius-config
 
@@ -187,7 +186,15 @@ install-arch: build-arch-stamp
 	  rm -f $(freeradius_dir)/usr/lib/freeradius/rlm_$$mod*.so ; \
 	  rm -f $(freeradius_dir)/usr/lib/freeradius/proto_$$mod*.so ; \
 	  rm -f $(freeradius_dir)/usr/lib/freeradius/process_$$mod*.so ; \
+	  rm -f $(freeradius_dir)/usr/lib/freeradius/libfreeradius-$$mod*.so ; \
 	done
+
+	# libfreeradius4 installs every remaining libfreeradius-*.so, so the
+	# packages with their own libfreeradius-* library go first, and the
+	# library is then removed.
+	dh_install --sourcedir=$(freeradius_dir) -p libfreeradius-curl
+	rm -f $(freeradius_dir)/usr/lib/freeradius/libfreeradius-curl.so
+	dh_install --sourcedir=$(freeradius_dir) -p libfreeradius4
 
 	for driver in ${sqldriverlist}; do \
 	  dh_install --sourcedir=$(freeradius_dir) -p freeradius-$$driver ; \
