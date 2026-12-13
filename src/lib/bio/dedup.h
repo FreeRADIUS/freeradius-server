@@ -53,7 +53,7 @@ typedef struct fr_bio_dedup_entry_s fr_bio_dedup_entry_t;
 struct  fr_bio_dedup_entry_s {
 	void		*uctx;			//!< user-writable context
 	void		*dedup_ctx;		//!< context for dedup purposes
-	uint8_t		*packet;	       	//!< cached packet data.
+	uint8_t		*packet;	       	//!< cached packet data, which the dedup bio copies and owns.
 	size_t		packet_size;		//!< size of the cached packet data
 	void		*reply_ctx;		//!< reply ctx
 	uint8_t		*reply;			//!< reply cached by the application
@@ -107,6 +107,8 @@ typedef struct {
 	fr_time_delta_t		lifetime;	//!< default lifetime of dedup entry
 
 	fr_protocol_dedup_ctx_t	dedup_ctx;	//!< create the dedup context of a packet.  It MUST be set.
+						///< It MUST NOT keep a pointer to the packet.  See
+						///< #fr_protocol_dedup_ctx_t.
 	fr_cmp_t		dedup_cmp;	//!< compare the dedup contexts of two #fr_bio_dedup_entry_t.
 						///< It MUST be set.
 	fr_cmp_t		duplicate_cmp;	//!< returns 0 when two entries with the same key hold the same

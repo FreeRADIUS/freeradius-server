@@ -130,7 +130,7 @@ typedef enum : uint8_t {
 struct fr_bio_dedup_entry_s {
 	void		*uctx;
 	void		*dedup_ctx;
-	uint8_t		*packet;	       	//!< cached packet data for finding duplicates
+	uint8_t		*packet;	       	//!< cached packet data, which the dedup bio copies and owns.
 	size_t		packet_size;		//!< size of the cached packet data
 	void		*reply_ctx;		//!< reply ctx
 	uint8_t		*reply;			//!< reply cached by the application
@@ -1293,6 +1293,21 @@ static ssize_t fr_bio_dedup_read(fr_bio_t *bio, void *packet_ctx, void *buffer, 
 		fr_assert(!fr_rb_node_inline_in_tree(&item->dedup));
 		fr_bio_dedup_entry_free(my, item);
 		return 0;
+	}
+
+	/*
+	 *	The caller owns `buffer`, and may reuse `buffer` for the next read.  Because the entry needs
+	 *	the packet until the entry is freed, we keep a local copy.  We copy the packet only after
+	 *	fr_bio_dedup_check(), so that duplicates are not copied.
+	 *
+	 *	fr_bio_dedup_check() has put the entry into the dedup tree, and fr_bio_dedup_entry_free() does
+	 *	not remove the entry from the dedup tree.  We therefore remove the entry before freeing it.
+	 */
+	item->packet = talloc_memdup(item, buffer, (size_t) rcode);
+	if (!item->packet) {
+		(void) fr_rb_remove_by_inline_node(&my->dedup, &item->dedup);
+		fr_bio_dedup_entry_free(my, item);
+		return fr_bio_error(OOM);
 	}
 
 	fr_bio_dedup_list_insert_tail(&my->active, item);

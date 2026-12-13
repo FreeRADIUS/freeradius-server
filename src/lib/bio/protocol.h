@@ -58,7 +58,9 @@ typedef int (*fr_bio_protocol_validate_t)(void *uctx, size_t *want, uint8_t cons
  *  @param ctx		talloc ctx for the dedup context.  The dedup bio passes the #fr_bio_dedup_entry_t.
  *			Allocate the dedup context under `ctx`.  The dedup bio frees every child of
  *			`ctx` when the dedup bio frees or reuses the entry.
- *  @param packet	the packet that the dedup bio read
+ *  @param packet	the packet that the dedup bio read.  `packet` points into the read buffer of the
+ *			caller, which the caller may reuse for the next read.  The dedup context MUST
+ *			copy any packet data which it needs, and MUST NOT keep a pointer to `packet`.
  *  @param packet_len	length of the packet
  *  @param uctx		the `packet_ctx` of the read, e.g. #fr_bio_fd_packet_ctx_t
  *  @return
