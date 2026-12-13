@@ -69,6 +69,7 @@ fr_dict_attr_autoload_t dns_dict_attr[] = {
 	[FR_DNS_QUERY] = "Query",
 	[FR_DNS_INVERSE_QUERY] = "Inverse-Query",
 	[FR_DNS_STATUS] = "Status",
+	[3] = "3",
 	[FR_DNS_NOTIFY] = "Notify",
 	[FR_DNS_UPDATE] = "Update",
 	[FR_DNS_STATEFUL_OPERATION] = "Stateful-Operation",
@@ -142,7 +143,11 @@ bool fr_dns_packet_ok(uint8_t const *packet, size_t packet_len, bool query, fr_d
 	qdcount = fr_nbo_to_uint16(packet + 4);
 
 	opcode = (packet[2] >> 3) & 0x0f;
-	if ((opcode >= FR_DNS_CODE_MAX) || !fr_dns_packet_names[opcode]) {
+	/*
+	 *	fr_dns_packet_names[] has a name for every opcode below FR_DNS_CODE_MAX, including opcode 3,
+	 *	which has no FR_DNS_* value.  So we have to check for it explicitly.
+	 */
+	if ((opcode >= FR_DNS_CODE_MAX) || (opcode == 3)) {
 		DECODE_FAIL(UNKNOWN_OPCODE);
 		return false;
 	}
