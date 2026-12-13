@@ -801,10 +801,17 @@ static int fr_dhcp_attr2vp(TALLOC_CTX *ctx, VALUE_PAIR **vp_p, uint8_t const *da
 			}
 			fr_cursor_insert(&cursor, vp);
 		}
+
+		/*
+		 *	fr_pair_value_bstrncpy() has already set the length of each element.  At
+		 *	this point "vp" is the last element, so we must not set its length to the
+		 *	length of the whole option.
+		 */
+		return 0;
 	}
-		break;
 
 	case PW_TYPE_ETHERNET:
+		if (len != sizeof(vp->vp_ether)) goto raw;
 		memcpy(vp->vp_ether, data, sizeof(vp->vp_ether));
 		vp->vp_length = sizeof(vp->vp_ether);
 		break;
