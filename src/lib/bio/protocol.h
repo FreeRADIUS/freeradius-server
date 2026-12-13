@@ -69,6 +69,23 @@ typedef int (*fr_bio_protocol_validate_t)(void *uctx, size_t *want, uint8_t cons
  */
 typedef void *(*fr_protocol_dedup_ctx_t)(TALLOC_CTX *ctx, uint8_t const *packet, size_t packet_len, void *uctx);
 
+/** Allocate the packet context of one exchange
+ *
+ *  The decoder and the encoder take the packet context as `uctx`.  For each request, the caller:
+ *
+ *    1. Allocates one packet context.
+ *    2. Passes the packet context to the decoder for the request.
+ *    3. Passes the same packet context to the encoder for the reply.
+ *
+ *  @param ctx		talloc ctx for the packet context.
+ *  @param uctx		the protocol settings, e.g. #fr_radius_ctx_t.  Because the packet context points
+ *			to the settings, the settings MUST outlive the packet context.
+ *  @return
+ *	- NULL on error.
+ *	- the packet context, e.g. #fr_radius_packet_ctx_t.
+ */
+typedef void *(*fr_bio_protocol_packet_ctx_alloc_t)(TALLOC_CTX *ctx, void *uctx);
+
 /** Decode a packet into pairs
  *
  *  @param ctx		talloc ctx for the pairs.
@@ -196,6 +213,8 @@ typedef struct {
 	fr_cmp_t			duplicate_cmp;		//!< 0 if two entries with the same key hold
 								///< the same packet
 
+	fr_bio_protocol_packet_ctx_alloc_t packet_ctx_alloc;	//!< allocate the packet context which
+									///< `decode` and `encode` take
 	fr_bio_protocol_decode_t	decode;			//!< decode a packet into pairs
 	fr_bio_protocol_encode_t	encode;			//!< encode pairs into a packet
 } fr_bio_protocol_t;

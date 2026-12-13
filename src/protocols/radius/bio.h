@@ -37,6 +37,8 @@ void		fr_radius_bio_global_free(void);
 
 int		fr_radius_bio_validate(void *uctx, size_t *want, uint8_t const *data, size_t data_len) CC_HINT(nonnull);
 
+void		*fr_radius_bio_packet_ctx_alloc(TALLOC_CTX *ctx, void *uctx) CC_HINT(nonnull(2));
+
 ssize_t		fr_radius_bio_decode(TALLOC_CTX *ctx, fr_pair_list_t *out, uint8_t *data, size_t data_len,
 				     void *uctx) CC_HINT(nonnull);
 

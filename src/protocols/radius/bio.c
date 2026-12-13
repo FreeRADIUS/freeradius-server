@@ -373,6 +373,28 @@ ssize_t fr_radius_bio_encode(fr_pair_list_t *in, uint8_t *data, size_t data_len,
 	return fr_radius_encode(&FR_DBUFF_TMP(data, data_len), in, packet_ctx, vp->vp_uint32);
 }
 
+/** Allocate a RADIUS packet context, which points to the RADIUS settings in `uctx`
+ *
+ *  fr_radius_bio_decode() then fills in the rest of the packet context from the header of the request.
+ *
+ *  @param ctx		talloc ctx for the packet context.
+ *  @param uctx		a #fr_radius_ctx_t, which MUST outlive the packet context.
+ *  @return
+ *	- NULL on error.
+ *	- a #fr_radius_packet_ctx_t
+ */
+void *fr_radius_bio_packet_ctx_alloc(TALLOC_CTX *ctx, void *uctx)
+{
+	fr_radius_packet_ctx_t	*packet_ctx;
+
+	packet_ctx = talloc_zero(ctx, fr_radius_packet_ctx_t);
+	if (!packet_ctx) return NULL;
+
+	packet_ctx->common = talloc_get_type_abort_const(uctx, fr_radius_ctx_t);
+
+	return packet_ctx;
+}
+
 /** The RADIUS settings and functions for managing packets.
  *
  */
@@ -407,6 +429,7 @@ fr_bio_protocol_t libfreeradius_radius_bio_protocol = {
 	.dedup_cmp		= fr_radius_bio_dedup_cmp,
 	.duplicate_cmp		= fr_radius_bio_duplicate_cmp,
 
+	.packet_ctx_alloc	= fr_radius_bio_packet_ctx_alloc,
 	.decode			= fr_radius_bio_decode,
 	.encode			= fr_radius_bio_encode,
 };
