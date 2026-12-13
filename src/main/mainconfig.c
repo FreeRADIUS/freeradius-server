@@ -1497,7 +1497,7 @@ void main_config_hup(void)
 	 */
 	if ((rcode & CF_FILE_CONFIG) == 0) {
 		if ((rcode & CF_FILE_MODULE) != 0) {
-			INFO("HUP - Files loaded by a module have changed.");
+			ERROR("HUP - Files loaded by a module have changed - not reloading!");
 
 			/*
 			 *	FIXME: reload the module.
