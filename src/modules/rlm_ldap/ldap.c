@@ -1316,6 +1316,30 @@ static int rlm_ldap_rebind(LDAP *handle, LDAP_CONST char *url, UNUSED ber_tag_t 
 
 	DEBUG("rlm_ldap (%s): Rebinding to URL %s", conn->inst->name, url);
 
+#ifdef HAVE_LDAP_START_TLS_S
+	/*
+	 *	Referrals are new connections, and require the same security
+	 *	settings as the original connection.  We therefore check for
+	 *	ldaps, and if set, use StartTLS.
+	 *
+	 *	libldap has set the handle to the new referral
+	 *	connection, so we just call ldap_start_tls_s() for
+	 *	connections which aren't ldaps://.  For ldaps
+	 *	connections, libldap has already started TLS, so we
+	 *	don't need to.
+	 */
+	if (conn->inst->start_tls && (strncasecmp(url, "ldaps://", 8) != 0)) {
+		int ret;
+
+		ret = ldap_start_tls_s(handle, NULL, NULL);
+		if (ret != LDAP_SUCCESS) {
+			ERROR("rlm_ldap (%s): Failed using StartTLS on the referral connection, "
+			      "refusing to use insecure connection: %s", conn->inst->name, ldap_err2string(ret));
+			return ret;
+		}
+	}
+#endif
+
 	status = rlm_ldap_bind(conn->inst, NULL, &conn, conn->inst->admin_identity, conn->inst->admin_password,
 			       &(conn->inst->admin_sasl), false);
 	if (status != LDAP_PROC_SUCCESS) {
@@ -1496,23 +1520,6 @@ void *mod_conn_create(TALLOC_CTX *ctx, void *instance)
 		do_ldap_option(LDAP_OPT_DEREF, "dereference", &(inst->dereference));
 	}
 
-	/*
-	 *	Leave "chase_referrals" unset to use the OpenLDAP default.
-	 */
-	if (!inst->chase_referrals_unset) {
-		if (inst->chase_referrals) {
-			do_ldap_option(LDAP_OPT_REFERRALS, "chase_referrals", LDAP_OPT_ON);
-
-			if (inst->rebind == true) {
-#if LDAP_SET_REBIND_PROC_ARGS == 3
-				ldap_set_rebind_proc(conn->handle, rlm_ldap_rebind, conn);
-#endif
-			}
-		} else {
-			do_ldap_option(LDAP_OPT_REFERRALS, "chase_referrals", LDAP_OPT_OFF);
-		}
-	}
-
 #ifdef LDAP_OPT_NETWORK_TIMEOUT
 	if (inst->net_timeout) {
 		memset(&tv, 0, sizeof(tv));
@@ -1605,6 +1612,24 @@ void *mod_conn_create(TALLOC_CTX *ctx, void *instance)
 		}
 	}
 #endif /* HAVE_LDAP_START_TLS_S */
+
+	/*
+	 *	Set chase_referrals after StartTLS, so that `rlm_ldap_rebind() sends the
+	 *	credentials over a secure connection.
+	 */
+	if (!inst->chase_referrals_unset) {
+		if (inst->chase_referrals) {
+			do_ldap_option(LDAP_OPT_REFERRALS, "chase_referrals", LDAP_OPT_ON);
+
+			if (inst->rebind == true) {
+#if LDAP_SET_REBIND_PROC_ARGS == 3
+				ldap_set_rebind_proc(conn->handle, rlm_ldap_rebind, conn);
+#endif
+			}
+		} else {
+			do_ldap_option(LDAP_OPT_REFERRALS, "chase_referrals", LDAP_OPT_OFF);
+		}
+	}
 
 	if (inst->sasl_secprops) {
 		do_ldap_option(LDAP_OPT_X_SASL_SECPROPS, "SASL_SECPROPS", inst->sasl_secprops);

@@ -551,6 +551,13 @@ ldap {
 		#  for this module.  If it is set to 'no' libldap will bind
 		#  to those connections anonymously.
 		#
+		#  If the main connection uses TLS or StartTLS, a
+ 		#  referral connection requires TLS, too.
+		#
+		#  If a referral is returned in response to a StartTLS request,
+		#  then that referral isn't trusted, and doesn't get the sent
+		#  the admin credentials.
+		#
 		chase_referrals = yes
 		rebind = yes
 
