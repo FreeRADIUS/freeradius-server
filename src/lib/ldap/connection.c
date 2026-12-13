@@ -917,6 +917,17 @@ fr_ldap_thread_trunk_t *fr_thread_ldap_trunk_get(fr_ldap_thread_t *thread, char 
 	new->config.admin_identity = talloc_strdup(new, bind_dn);
 	new->config.admin_password = talloc_strdup(new, bind_password);
 
+	/*
+	 *	A referral can point to an ldaps:// server even when the module uses StartTLS.  libldap
+	 *	starts TLS on an ldaps:// connection, so we do not send StartTLS on that connection.  We set
+	 *	tls_mode, as fr_ldap_server_url_check() does for ldaps:// servers, so that the TLS options
+	 *	are still set on the handle.
+	 */
+	if (strncasecmp(uri, "ldaps://", 8) == 0) {
+		new->config.start_tls = false;
+		new->config.tls_mode = LDAP_OPT_X_TLS_HARD;
+	}
+
 	new->uri = new->config.server;
 	new->bind_dn = new->config.admin_identity;
 
