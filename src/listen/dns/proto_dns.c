@@ -248,16 +248,35 @@ static int mod_priority_set(void const *instance, uint8_t const *buffer, size_t 
 	fr_dns_packet_t const	*packet = (fr_dns_packet_t const *) buffer;
 	proto_dns_t const	*inst = talloc_get_type_abort_const(instance, proto_dns_t);
 
-	if (buflen < DNS_HDR_LEN) return -1;
+	if (buflen < DNS_HDR_LEN) {
+		fr_strerror_printf("packet is too short (%zu < %d)", buflen, DNS_HDR_LEN);
+		return -1;
+	}
 
 	opcode = packet->opcode;
 
 	/*
+	 *	The opcode is a 4-bit field, and `priorities` and `allowed` have FR_DNS_CODE_MAX entries.
+	 *	fr_dns_packet_ok() already rejects larger opcodes, but we check again before indexing the
+	 *	arrays.
+	 */
+	if (opcode >= FR_DNS_CODE_MAX) {
+		fr_strerror_printf("packet has an invalid opcode %d", opcode);
+		return -1;
+	}
+
+	/*
 	 *	Disallowed packet
 	 */
-	if (!inst->priorities[opcode]) return 0;
+	if (!inst->priorities[opcode]) {
+		fr_strerror_printf("priority was not set for %s", fr_dns_packet_names[opcode]);
+		return 0;
+	}
 
-	if (!inst->allowed[opcode]) return -1;
+	if (!inst->allowed[opcode]) {
+		fr_strerror_printf("it is not listed as an allowed packet in 'type = %s'", fr_dns_packet_names[opcode]);
+		return -1;
+	}
 
 	/*
 	 *	@todo - if we cared, we could also return -1 for "this

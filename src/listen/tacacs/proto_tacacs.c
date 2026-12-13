@@ -392,25 +392,38 @@ static ssize_t mod_encode(UNUSED void const *instance, request_t *request, uint8
 	return data_len;
 }
 
+/*
+ *	The priorities are indexed by the type in the TACACS+ header, and not by `Packet-Type`.
+ */
+static char const *packet_type_name[FR_TACACS_CODE_MAX] = {
+	"0",
+	[FR_TAC_PLUS_AUTHEN] = "Authentication",
+	[FR_TAC_PLUS_AUTHOR] = "Authorization",
+	[FR_TAC_PLUS_ACCT] = "Accounting",
+	"4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18",
+};
+
 static int mod_priority_set(void const *instance, uint8_t const *buffer, size_t buflen)
 {
 	proto_tacacs_t const *inst = talloc_get_type_abort_const(instance, proto_tacacs_t);
 
-	fr_assert(FR_TACACS_PACKET_CODE_VALID(buffer[1]));
+	if (buflen < sizeof(fr_tacacs_packet_hdr_t)) {
+		fr_strerror_printf("packet is too short (%zu < %zu)", buflen, sizeof(fr_tacacs_packet_hdr_t));
+		return 0;
+	}
 
-	if (!buflen) return 0;
+	if (!FR_TACACS_PACKET_CODE_VALID(buffer[1])) {
+		fr_strerror_printf("invalid packet code %u", buffer[1]);
+		return 0;
+	}
 
 	/*
 	 *	Disallowed packet
 	 */
-	if (!inst->priorities[buffer[1]]) return 0;
-
-	/*
-	 *	@todo - if we cared, we could also return -1 for "this
-	 *	is a bad packet".  But that's really only for
-	 *	mod_inject, as we assume that app_io->read() always
-	 *	returns good packets.
-	 */
+	if (!inst->priorities[buffer[1]]) {
+		fr_strerror_printf("priority was not set for %s", packet_type_name[buffer[1]]);
+		return 0;
+	}
 
 	/*
 	 *	Return the configured priority.

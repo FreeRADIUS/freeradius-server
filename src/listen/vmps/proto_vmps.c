@@ -277,7 +277,11 @@ static int mod_priority_set(void const *instance, uint8_t const *buffer, UNUSED 
 	/*
 	 *	Disallowed packet
 	 */
-	if (!inst->priorities[buffer[1]]) return 0;
+	if (!inst->priorities[buffer[1]]) {
+		fr_strerror_printf("priority was not set for %s",
+				   fr_vmps_packet_names[buffer[1]] ? fr_vmps_packet_names[buffer[1]] : "unknown");
+		return 0;
+	}
 
 	/*
 	 *	@todo - if we cared, we could also return -1 for "this

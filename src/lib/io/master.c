@@ -1782,8 +1782,10 @@ do_read:
 				 */
 				if (LOG_IGNORED_CLIENTS(inst)) {
 					RATE_LIMIT_LOCAL(thread ? &thread->rate_limit.bad_type : &bad_type, INFO,
-							 "proto_%s - ignoring packet from IP %pV. It is not configured as 'type = ...'",
-							 inst->app_io->common.name, fr_box_ipaddr(address.socket.inet.src_ipaddr));
+							 "proto_%s - ignoring packet from IP %pV - %s",
+							 inst->app_io->common.name,
+							 fr_box_ipaddr(address.socket.inet.src_ipaddr),
+							 fr_strerror());
 				}
 				return 0;
 			}

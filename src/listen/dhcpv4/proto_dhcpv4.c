@@ -323,7 +323,10 @@ static int mod_priority_set(void const *instance, uint8_t const *buffer, size_t 
 	proto_dhcpv4_t const *inst = talloc_get_type_abort_const(instance, proto_dhcpv4_t);
 	uint8_t const *code;
 
-	if (buflen < MIN_PACKET_SIZE) return -1;
+	if (buflen < MIN_PACKET_SIZE) {
+		fr_strerror_printf("Packet is too short (%zu < %d)", buflen, MIN_PACKET_SIZE);
+		return -1;
+	}
 
 	code = fr_dhcpv4_packet_get_option((dhcp_packet_t const *) buffer, buflen, attr_message_type);
 
@@ -332,15 +335,24 @@ static int mod_priority_set(void const *instance, uint8_t const *buffer, size_t 
 	 *	here are simply to quiet the static analyzer.
 	 */
 #ifdef STATIC_ANALYZER
-	if (!code || (code[1] != 1) || (code[2] == 0) || (code[2] >= FR_DHCP_CODE_MAX)) return -1;
+	if (!code || (code[1] != 1) || (code[2] == 0) || (code[2] >= FR_DHCP_CODE_MAX)) {
+		fr_strerror_const("packet has an invalid DHCP-Message-Type");
+		return -1;
+	}
 #endif
 
 	/*
 	 *	Disallowed packet
 	 */
-	if (!inst->priorities[code[2]]) return 0;
+	if (!inst->priorities[code[2]]) {
+		fr_strerror_printf("priority was not set for %s", dhcp_message_types[code[2]]);
+		return 0;
+	}
 
-	if (!inst->allowed[code[2]]) return -1;
+	if (!inst->allowed[code[2]]) {
+		fr_strerror_printf("it is not listed as an allowed packet in 'type = %s'", dhcp_message_types[code[2]]);
+		return -1;
+	}
 
 	/*
 	 *	@todo - if we cared, we could also return -1 for "this

@@ -699,9 +699,15 @@ static int mod_priority_set(void const *instance, uint8_t const *buffer, UNUSED 
 	/*
 	 *	Disallowed packet
 	 */
-	if (!inst->priorities[buffer[0]]) return 0;
+	if (!inst->priorities[buffer[0]]) {
+		fr_strerror_printf("priority was not set for %s", fr_radius_packet_name[buffer[0]]);
+		return 0;
+	}
 
-	if (!inst->allowed[buffer[0]]) return -1;
+	if (!inst->allowed[buffer[0]]) {
+		fr_strerror_printf("it is not listed as an allowed packet in 'type = %s'", fr_radius_packet_name[buffer[0]]);
+		return -1;
+	}
 
 	/*
 	 *	@todo - if we cared, we could also return -1 for "this
