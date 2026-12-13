@@ -687,7 +687,7 @@ static bool eap_fast_tlv_type_fits(DICT_ATTR const *parent, unsigned int attr)
 }
 
 
-VALUE_PAIR *eap_fast_fast2vp(REQUEST *request, SSL *ssl, uint8_t const *data, size_t data_len,
+VALUE_PAIR *eap_fast_fast2vp(REQUEST *request, UNUSED SSL *ssl, uint8_t const *data, size_t data_len,
                              DICT_ATTR const *fast_da, vp_cursor_t *out)
 {
 	uint16_t	attr;
@@ -757,13 +757,15 @@ VALUE_PAIR *eap_fast_fast2vp(REQUEST *request, SSL *ssl, uint8_t const *data, si
 					fast_da->name, attr, fast_da->vendor);
 			goto next_attr;
 		}
+
+		/*
+		 *	Do not recurse into nested TLVs.  Ignore them.
+		 */
 		if (da->type == PW_TYPE_TLV) {
-			if (!eap_fast_fast2vp(request, ssl, data, length, da, out)) {
-				RDEBUG2("Contents of %s are malformed", da->name);
-				return NULL;
-			}
+			RDEBUG("Skipping unsupported nested TLV %s", da->name);
 			goto next_attr;
 		}
+
 		decoded = eap_fast_decode_vp(request, da, data, length, &vp);
 		if (decoded < 0) {
 			RERROR("Failed decoding %s: %s", da->name, fr_strerror());
