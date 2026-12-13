@@ -1750,9 +1750,11 @@ static void fr_network_post_event(UNUSED fr_event_list_t *el, UNUSED fr_time_t n
 		}
 
 		/*
-		 *	Just mark the message done, and skip it.
+		 *	Free the packet_ctx because we're not calling write(), mark the message as done, and
+		 *	grab the next message.
 		 */
 		if (s->dead) {
+			talloc_free(cd->packet_ctx);
 			fr_message_done(&cd->m);
 
 			/*
@@ -1765,9 +1767,13 @@ static void fr_network_post_event(UNUSED fr_event_list_t *el, UNUSED fr_time_t n
 		}
 
 		/*
-		 *	No data to write to the socket, so we skip the message.
+		 *	No data to write to the socket, because the worker has cancelled the request.
+		 *
+		 *	Free the packet_ctx because we're not calling write(), mark the message as done, and
+		 *	grab the next message.
 		 */
 		if (!cd->m.data_size) {
+			talloc_free(cd->packet_ctx);
 			fr_message_done(&cd->m);
 			continue;
 		}
