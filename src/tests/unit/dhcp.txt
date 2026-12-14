@@ -49,3 +49,22 @@ data 39 02 05 dc 3d 0f ff 48 9f 87 af 00 03 00 01 ac db 48 9f 87 af 52 56 01 06 
 # Option 82 sub-options must be encoded as ONE option even when the pairs also contain a packet header field (DHCP-Your-IP-Address)
 encode-dhcp DHCP-Relay-Remote-Id = 0xacdb489f87b0, DHCP-Domain-Name-Server = 8.8.8.8, DHCP-Router-Address = 10.9.9.1, DHCP-Subnet-Mask = 255.255.255.0, DHCP-TFTP-Server-Name = "tftp.example", DHCP-Your-IP-Address = 10.9.9.50, DHCP-Relay-Circuit-Id = 0xacdb489f87af
 data 01 04 ff ff ff 00 03 04 0a 09 09 01 06 04 08 08 08 08 42 0c 74 66 74 70 2e 65 78 61 6d 70 6c 65 52 10 01 06 ac db 48 9f 87 af 02 06 ac db 48 9f 87 b0
+
+#
+#  String options which are arrays have '\0' delimited elements.  The length of
+#  each element is the length of that element, and not the length of the whole option.
+#
+decode-dhcp 58 07 66 6f 6f 00 62 61 72
+data DHCP-BCMS-Server-IPv4-FQDN = "foo", DHCP-BCMS-Server-IPv4-FQDN = "bar"
+
+#
+#  A trailing '\0' does not create an empty element.
+#
+decode-dhcp 58 04 66 6f 6f 00
+data DHCP-BCMS-Server-IPv4-FQDN = "foo"
+
+#
+#  Empty elements are kept.  The last element is much shorter than the option.
+#
+decode-dhcp 58 03 00 00 5a
+data DHCP-BCMS-Server-IPv4-FQDN = "", DHCP-BCMS-Server-IPv4-FQDN = "", DHCP-BCMS-Server-IPv4-FQDN = "Z"
