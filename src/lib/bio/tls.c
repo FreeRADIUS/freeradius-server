@@ -1108,9 +1108,7 @@ static int fr_bio_tls_destructor(fr_bio_tls_t *my)
 {
 	my->cb.failed = NULL;
 
-	(void) fr_event_fd_delete(my->el, my->fd, FR_EVENT_FILTER_IO);
-	my->events = false;
-	my->write_wait = false;
+	fr_bio_tls_events_delete(my);
 
 	fr_bio_tls_close_send(my);
 
