@@ -42,3 +42,22 @@ data ADSL-Forum-Device-Manufacturer-OUI = 0x303030313946, ADSL-Forum-Device-Seri
 
 encode-dhcp -
 data 7d 1e 00 00 0d e9 19 01 06 30 30 30 31 39 46 02 0a 52 4e 56 35 30 34 35 39 34 34 03 03 41 54 41
+
+#
+#  String options which are arrays have '\0' delimited elements.  The length of
+#  each element is the length of that element, and not the length of the whole option.
+#
+decode-dhcp 58 07 66 6f 6f 00 62 61 72
+data DHCP-BCMS-Server-IPv4-FQDN = "foo", DHCP-BCMS-Server-IPv4-FQDN = "bar"
+
+#
+#  A trailing '\0' does not create an empty element.
+#
+decode-dhcp 58 04 66 6f 6f 00
+data DHCP-BCMS-Server-IPv4-FQDN = "foo"
+
+#
+#  Empty elements are kept.  The last element is much shorter than the option.
+#
+decode-dhcp 58 03 00 00 5a
+data DHCP-BCMS-Server-IPv4-FQDN = "", DHCP-BCMS-Server-IPv4-FQDN = "", DHCP-BCMS-Server-IPv4-FQDN = "Z"
