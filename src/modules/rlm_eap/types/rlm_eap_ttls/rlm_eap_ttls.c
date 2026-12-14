@@ -314,10 +314,10 @@ static ssize_t eap_ttls_decode_pair(request_t *request, TALLOC_CTX *ctx, fr_pair
 				if (!tmp_ctx) {
 					fr_dict_attr_t *n;
 
-					MEM(our_parent = n = fr_dict_attr_unknown_vendor_afrom_num(ctx, parent, vendor));
+					MEM(our_parent = n = fr_dict_attr_unknown_vendor_afrom_num(ctx, attr_vendor_specific, vendor));
 					tmp_ctx = n;
 				} else {
-					MEM(our_parent = fr_dict_attr_unknown_vendor_afrom_num(tmp_ctx, parent, vendor));
+					MEM(our_parent = fr_dict_attr_unknown_vendor_afrom_num(tmp_ctx, attr_vendor_specific, vendor));
 				}
 			} else {
 				uint32_t type = 1; /* length of vendor encoding in bytes */
