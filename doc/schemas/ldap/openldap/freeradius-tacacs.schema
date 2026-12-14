@@ -1,14 +1,7 @@
 #
-# tacacsServiceProfile should be added to a freeradiusPolicy, user/subscriber objects, groups,
-# or any other object which needs TACACS+ attributes associated with it.
-#
-# The DN of the tacacsServiceProfile will usually be a combination of cn=<policy_id>+tacacsService=<service>
-# where <policy_id> is the group, role or client type, and service is the TACACS+ service received in the
-# authen_service attribute in the Authorization or Authentication request.
-#
 # 11344.4.5.2.[1|2]
 # |     | | |   |_ .1 Profile attributes, .2 profile objects
-# |     | | |_ tacacsServiceProfile
+# |     | | |_ Profile
 # |     | |_ TACACS+
 # |     |_ LDAP Attributes
 # |_ Vendor
@@ -54,6 +47,27 @@ attributetype ( 1.3.6.1.4.1.11344.4.5.2.1.5
 	SYNTAX 1.3.6.1.4.1.1466.115.121.1.15
  )
 
+#
+# tacacsProfile should be added to a freeradiusPolicy, or to any other object,
+# that holds TACACS+ attributes but does not name a TACACS+ service or command.
+# tacacsServiceProfile and tacacsCommandProfile cover an object that names a
+# service or a command.
+#
+objectclass ( 1.3.6.1.4.1.11344.4.5.2.2.1
+	NAME 'tacacsProfile'
+	SUP top
+	AUXILIARY
+	MAY ( tacacsAttribute $ tacacsProfilePriority $ tacacsProfileCondition $ tacacsProfileFallthrough )
+ )
+
+#
+# tacacsServiceProfile should be added to a freeradiusPolicy, user/subscriber objects, groups,
+# or any other object which needs TACACS+ attributes associated with it.
+#
+# The DN of the tacacsServiceProfile will usually be a combination of cn=<policy_id>+tacacsService=<service>
+# where <policy_id> is the group, role or client type, and service is the TACACS+ service received in the
+# authen_service attribute in the Authorization or Authentication request.
+#
 objectclass ( 1.3.6.1.4.1.11344.4.5.2.2.2
 	NAME 'tacacsServiceProfile'
 	SUP top
