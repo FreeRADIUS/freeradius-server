@@ -78,6 +78,7 @@ struct fr_listen_instance_s {
 	fr_socket_t		*app_io_addr;		//!< for tracking duplicate sockets
 
 	bool			connected;		//!< is this for a connected socket?
+	bool			blocked;		//!< The socket has data to write, but is not writeable
 };
 
 /**

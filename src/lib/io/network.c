@@ -76,7 +76,6 @@ typedef struct {
 	fr_event_file_watch_t	*ew;			//!< the file watch event, for directory "sockets"
 
 	bool			dead;			//!< is it dead?
-	bool			blocked;		//!< is it blocked?
 	bool			closed;			//!< the descriptor has been closed.
 
 	unsigned int		outstanding;		//!< number of outstanding packets sent to the worker
@@ -1160,6 +1159,29 @@ static void fr_network_write(UNUSED fr_event_list_t *el, UNUSED int sockfd, UNUS
 	(void) talloc_get_type_abort(nr, fr_network_t);
 
 	/*
+	 *	The socket was blocked, and is now writable.  Flush any pending data to the socket.  If that
+	 *	fails, close the socket.  If the flush doesn't complete, then it's still blocked, and we
+	 *	return.
+	 *
+	 *	Otherwise, we can start writing the replies again.
+	 */
+	if (li->blocked && li->listen->app_io->flush) {
+		int ret;
+
+		ret = li->listen->app_io->flush(li);
+		if (ret < 0) {
+			PERROR("Failed flushing data to socket %s", li->name);
+			fr_network_socket_dead(nr, s);
+			return;
+		}
+
+		if (ret == 0) {
+			fr_assert(li->blocked);
+			return;
+		}
+	}
+
+	/*
 	 *	Start with the currently pending message, and then
 	 *	work through the priority heap.
 	 */
@@ -1213,13 +1235,13 @@ static void fr_network_write(UNUSED fr_event_list_t *el, UNUSED int sockfd, UNUS
 					cd = (fr_channel_data_t *) lm;
 				}
 
-				if (!s->blocked) {
+				if (!s->inst->blocked) {
 					if (fr_event_filter_update_handle(s->ef, resume_write) < 0) {
 						PERROR("Failed adding write callback to event loop");
 						goto dead;
 					}
 
-					s->blocked = true;
+					s->inst->blocked = true;
 				}
 
 				s->pending = cd;
@@ -1289,16 +1311,44 @@ static void fr_network_write(UNUSED fr_event_list_t *el, UNUSED int sockfd, UNUS
 	 *	We've successfully written all of the packets.  Remove
 	 *	the write callback.
 	 *
-	 *	The write callback is only active after a write blocked.
+	 *	The write callback is active after a write blocked.
 	 */
-	if (!s->blocked) return;
+	if (!s->inst->blocked) return;
+
+	/*
+	 *	A write() can send a whole reply, but there may still be data which needs flushing after the
+	 *	write.  The listener can set `blocked`, which means that we need to call flush() to send that
+	 *	data out.
+	 *
+	 *	@todo - perhaps separate "blocked" from "pending".  i.e. for the network side, "blocked" could
+	 *	mean "listener blocked".  and "pending" could mean "network side blocked sending a response".
+	 *	But much of the "pending" bits will be negated when we move to the BIOs, which handle this
+	 *	themselves via the memory bio.
+	 *
+	 *	Or, have the listeners update the event handler write() callback to be their own "flush"
+	 *	routine.  After flushing, it can then update the write() callback to be the "write pending" or
+	 *	"write reply" function.  Checking in-line here is likely cheaper than updating the event
+	 *	loop. :(
+	 */
+	if (li->listen->app_io->flush) {
+		int ret;
+
+		ret = li->listen->app_io->flush(li);
+		if (ret < 0) {
+			PERROR("Failed flushing data to socket %s", li->name);
+			fr_network_socket_dead(nr, s);
+			return;
+		}
+
+		if (ret == 0) return;
+	}
 
 	if (fr_event_filter_update_handle(s->ef, pause_write) < 0) {
 		PERROR("Failed removing write callback from event loop");
 		fr_network_socket_dead(nr, s);
 	}
 
-	s->blocked = false;
+	s->inst->blocked = false;
 }
 
 /** Stop a socket's I/O events and close its descriptor
@@ -1781,11 +1831,11 @@ static void fr_network_post_event(UNUSED fr_event_list_t *el, UNUSED fr_time_t n
 		(void) fr_heap_insert(&s->waiting, cd);
 
 		/*
-		 *	No pending message, write it.  If there is a pending write, the message will be left
-		 *	in the waiting queue.
+		 *	The socket isn't blocked, so write the data now.  If the socket is blocked, then the
+		 *	reply is in the queue, and will be written when the socket is writeable.
 		 */
-		if (!s->pending) {
-			fr_assert(!s->blocked);
+		if (!s->inst->blocked) {
+			fr_assert(!s->pending);
 			fr_network_write(nr->el, s->inst->fd, 0, s);
 		}
 	}
