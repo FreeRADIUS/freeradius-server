@@ -3,6 +3,7 @@
 #
 string test_string1
 string test_string2
+string test_string3
 
 #
 #  Strings which are expanded in a regex have regex special
@@ -15,6 +16,13 @@ if !(test_string1 =~ /example\.com$/) {
 	test_fail
 }
 elsif !(test_string2 =~ /\^foo\$bar/) {
+	test_fail
+}
+
+if (test_string3 =~ /foo/) {
+	test_fail
+}
+if (test_string3 !~ /foo/) {
 	test_fail
 }
 
