@@ -650,7 +650,7 @@ static int xlat_instantiate_regex(xlat_inst_ctx_t const *xctx)
 
 
 static xlat_arg_parser_t const regex_op_xlat_args[] = {
-	{ .required = true, .type = FR_TYPE_STRING },
+	{ .type = FR_TYPE_STRING },
 	{ .concat = true, .type = FR_TYPE_STRING },
 	XLAT_ARG_PARSER_TERMINATOR
 };
@@ -851,6 +851,7 @@ static xlat_action_t xlat_func_ ## _name(TALLOC_CTX *ctx, fr_dcursor_t *out, \
 				   xlat_ctx_t const *xctx, \
 				   request_t *request, fr_value_box_list_t *in)  \
 { \
+	if (!fr_value_box_list_head(in)) return XLAT_ACTION_DONE; \
 	return xlat_regex_op(ctx, out, xctx, request, in, _op); \
 }
 
