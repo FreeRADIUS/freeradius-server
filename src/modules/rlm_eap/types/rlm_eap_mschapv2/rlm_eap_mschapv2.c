@@ -641,7 +641,7 @@ failure:
 	response->vp_octets = p = talloc_array(response, uint8_t, response->vp_length);
 
 	p[0] = eap_ds->response->type.data[1];
-	p[1] = eap_ds->response->type.data[5 + MSCHAPV2_RESPONSE_LEN];
+	p[1] = eap_ds->response->type.data[5 + MSCHAPV2_RESPONSE_LEN - 2];
 	memcpy(p + 2, &eap_ds->response->type.data[5], MSCHAPV2_RESPONSE_LEN - 2);
 
 	name = pair_make_request("MS-CHAP-User-Name", NULL, T_OP_EQ);
