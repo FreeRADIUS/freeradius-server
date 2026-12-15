@@ -684,9 +684,8 @@ static xlat_arg_parser_t const regex_search_xlat_args[] = {
  * @param[out] out		Where result is written.
  * @param[in] op		the operation to perform.
  * @return
- *	- -1 on failure.
- *	- 0 for "no match".
- *	- 1 for "match".
+ *	- XLAT_ACTION_DONE on success.
+ *	- XLAT_ACTION_FAIL on failure.
  */
 static xlat_action_t xlat_regex_do_op(TALLOC_CTX *ctx, request_t *request, fr_value_box_list_t *in, regex_t **preg,
 				      fr_dcursor_t *out, fr_token_t op)
