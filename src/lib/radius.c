@@ -1469,6 +1469,11 @@ static ssize_t vp2attr_vsa(RADIUS_PACKET *packet,
 				   attribute, ptr, room);
 	}
 
+	/*
+	 *	There must be room for the attribute header.
+	 */
+	if (room <= (size_t) (dv->type + dv->length)) return 0;
+
 	switch (dv->type) {
 	default:
 		fr_strerror_printf("vp2attr_vsa: Internal sanity check failed,"
@@ -1621,6 +1626,13 @@ int rad_vp2vsa(RADIUS_PACKET *packet, RADIUS_PACKET const *original,
 			  vp->da->attr, vp->da->vendor,
 			  ptr + ptr[1], room - ptr[1]);
 	if (len < 0) return len;
+
+	/*
+	 *	Nothing was encoded, and the VP was not consumed: there
+	 *	was no room for it.  Don't leave an empty Vendor-Specific
+	 *	header in the packet.
+	 */
+	if ((len == 0) && (*pvp == vp)) return 0;
 
 #ifndef NDEBUG
 	if ((fr_debug_lvl > 3) && fr_log_fp) {
