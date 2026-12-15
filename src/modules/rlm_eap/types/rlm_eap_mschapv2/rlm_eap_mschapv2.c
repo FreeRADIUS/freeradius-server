@@ -630,7 +630,7 @@ failure:
 	MEM(pair_update_request(&response, attr_ms_chap2_response) >= 0);
 	MEM(fr_pair_value_mem_alloc(response, &p, MSCHAPV2_RESPONSE_LEN, false) == 0);
 	p[0] = eap_round->response->type.data[1];
-	p[1] = eap_round->response->type.data[5 + MSCHAPV2_RESPONSE_LEN];
+	p[1] = eap_round->response->type.data[5 + MSCHAPV2_RESPONSE_LEN - 2];
 	memcpy(p + 2, &eap_round->response->type.data[5], MSCHAPV2_RESPONSE_LEN - 2);
 
 	/*
