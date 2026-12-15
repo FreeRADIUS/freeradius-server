@@ -975,9 +975,9 @@ static ssize_t vp2data_any(RADIUS_PACKET *packet,
 	}
 
 	/*
-	 *	No data: skip it.
+	 *	No data to encode, or no room left, skip it.
 	 */
-	if (len == 0) {
+	if ((len == 0) || (room == 0)) {
 		*pvp = vp->next;
 		return 0;
 	}
@@ -1739,7 +1739,11 @@ int rad_vp2rfc(RADIUS_PACKET *packet,
 			if (zero) {
 				if (attr[1] == 255) {
 					attr = p;
-					if ((attr + 3) >= end) break;
+
+					/*
+					 *	Check length.  2 octet header, 0x00 separator, end then the data.
+					 */
+					if ((attr + 3 + vp->vp_length) > end) break;
 
 					attr[0] = PW_NAS_FILTER_RULE;
 					attr[1] = 2;

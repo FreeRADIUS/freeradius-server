@@ -1478,6 +1478,12 @@ static void process_file(const char *root_dir, char const *filename)
 
 				memcpy(&qvp, &pvp, sizeof(pvp));
 
+				/*
+				 *	Like rad_encode(): don't try to
+				 *	encode an attribute which cannot fit.
+				 */
+				if ((size_t) (data + sizeof(data) - attr) < (2 + vp->vp_length)) break;
+
 				len = rad_vp2attr(my_packet, my_original, my_secret, qvp,
 						  attr, data + sizeof(data) - attr);
 				if (len < 0) {
