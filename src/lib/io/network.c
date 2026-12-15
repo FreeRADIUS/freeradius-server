@@ -65,6 +65,7 @@ typedef struct {
 typedef struct {
 	fr_rb_node_t		listen_node;		//!< rbtree node for looking up by listener.
 	fr_rb_node_t		num_node;		//!< rbtree node for looking up by number.
+	fr_dlist_t		to_free_entry;		//!< entry in list of sockets to free.
 
 	fr_network_t		*nr;			//!< O(N) issues in talloc
 	int			number;			//!< unique ID
@@ -124,6 +125,8 @@ struct fr_network_s {
 
 	fr_rb_tree_t		*sockets;		//!< list of sockets we're managing, ordered by the listener
 	fr_rb_tree_t		*sockets_by_num;       	//!< ordered by number;
+
+	fr_dlist_head_t		sockets_to_free;	//!< Sockets which can be freed.
 
 	unsigned int		num_workers;		//!< number of active workers
 	unsigned int		num_blocked;		//!< number of blocked workers
@@ -823,11 +826,11 @@ static void fr_network_socket_dead(fr_network_t *nr, fr_network_socket_t *s)
 	}
 
 	/*
-	 *	If there are no outstanding packets, then we can free
-	 *	it now.
+	 *	If there are no outstanding packets, then add to the list of
+	 *	sockets which can be freed.
 	 */
 	if (!s->outstanding) {
-		talloc_free(s);
+		fr_dlist_insert_tail(&nr->sockets_to_free, s);
 		return;
 	}
 
@@ -1426,6 +1429,11 @@ static int _network_socket_free(fr_network_socket_t *s)
 		fr_message_done(&cd->m);
 	}
 
+	/*
+	 *	Ensure the socket is no longer in the "to free" list.
+	 */
+	fr_dlist_remove(&nr->sockets_to_free, s);
+
 	/* s->waiting is already talloc parented from s */
 	talloc_free(s->inst);
 
@@ -1769,6 +1777,7 @@ static void fr_network_post_event(UNUSED fr_event_list_t *el, UNUSED fr_time_t n
 {
 	fr_channel_data_t *cd;
 	fr_network_t *nr = talloc_get_type_abort(uctx, fr_network_t);
+	fr_network_socket_t *s;
 
 	/*
 	 *	Pull the replies off of our global heap, and try to
@@ -1776,7 +1785,6 @@ static void fr_network_post_event(UNUSED fr_event_list_t *el, UNUSED fr_time_t n
 	 */
 	while ((fr_heap_pop((void **)&cd, &nr->replies) == 0) && cd) {
 		fr_listen_instance_t *li;
-		fr_network_socket_t *s;
 
 		li = cd->inst;
 
@@ -1839,6 +1847,11 @@ static void fr_network_post_event(UNUSED fr_event_list_t *el, UNUSED fr_time_t n
 			fr_network_write(nr->el, s->inst->fd, 0, s);
 		}
 	}
+
+	/*
+	 *	Free any sockets which are ready to free.
+	 */
+	while ((s = fr_dlist_pop_head(&nr->sockets_to_free))) talloc_free(s);
 }
 
 static int fr_network_pre_close_event(UNUSED fr_time_t now, UNUSED fr_time_delta_t wake, void *uctx)
@@ -2279,6 +2292,8 @@ fr_network_t *fr_network_create(TALLOC_CTX *ctx, fr_event_list_t *el, char const
 		fr_strerror_const("Failed inserting event for signal pipe");
 		goto fail2;
 	}
+
+	fr_dlist_talloc_init(&nr->sockets_to_free, fr_network_socket_t, to_free_entry);
 
 	return nr;
 }
