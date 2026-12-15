@@ -278,7 +278,6 @@ static ssize_t eap_ttls_decode_pair(request_t *request, TALLOC_CTX *ctx, fr_pair
 		 *	Account for the 8 bytes we've already read from the packet.
 		 */
 		if ((p + ((value_len + 0x03) & ~0x03)) - 8 > end) {
-		overflow:
 			fr_strerror_printf("Malformed diameter attribute at offset %td.  Value length %u overflows input",
 					   p - data, (unsigned int) value_len);
 			goto error;
@@ -290,11 +289,14 @@ static ssize_t eap_ttls_decode_pair(request_t *request, TALLOC_CTX *ctx, fr_pair
 		 *	Do we have a vendor field?
 		 */
 		if (flags & FR_DIAMETER_AVP_FLAG_VENDOR) {
+			if (value_len <= 8) {
+				fr_strerror_printf("Malformed diameter attribute at offset %td.  Value length %u underflows input",
+						   p - data, (unsigned int) value_len);
+				goto error;
+			}
+
 			vendor = fr_nbo_to_uint32(p);
 			p += 4;
-
-			if (value_len <= 4) goto overflow;
-
 			value_len -= 4;	/* -= 4 for the vendor ID field */
 
 			/*
