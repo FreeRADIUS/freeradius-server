@@ -1950,7 +1950,7 @@ ssize_t fr_value_box_from_network(TALLOC_CTX *ctx,
 	min = network_min_size(type);
 	max = network_max_size(type);
 
-	fr_assert(max > 0);
+	if (unlikely(max == 0)) return -1;
 
 	if (len < min) {
 		fr_strerror_printf("Got truncated value parsing type \"%s\". "
