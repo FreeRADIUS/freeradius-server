@@ -1693,8 +1693,7 @@ fr_bio_t *fr_bio_dedup_alloc(TALLOC_CTX *ctx, fr_bio_dedup_config_t const *cfg, 
 	/*
 	 *	Limit to reasonable values.
 	 */
-	if (!my->config.max_active) my->config.max_active = 1024;
-	if (my->config.max_active > (1 << 18)) my->config.max_active = (1 << 18);
+	if (!my->config.max_active || (my->config.max_active > (1 << 18))) my->config.max_active = (1 << 18);
 
 	if (!my->config.max_free) my->config.max_free = 1024;
 	if (my->config.max_free > (1 << 18)) my->config.max_free = (1 << 18);
