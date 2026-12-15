@@ -355,12 +355,17 @@ static ssize_t eap_ttls_decode_pair(request_t *request, TALLOC_CTX *ctx, fr_pair
 
 		/*
 		 *	Is the attribute known?
+		 *
+		 *	Diameter AVPs carry only leaf values.  Structural attributes cannot be encoded in
+		 *	Diameter, except possibly as RADIUS-encoded data in Vendor-Specific.  However, we
+		 *	don't support that case here.
 		 */
 		da_unknown = NULL;
 		da = fr_dict_attr_child_by_num(our_parent, attr);
-		if (!da) {
+		if (!da || !fr_type_is_leaf(da->type)) {
 			if (flags & FR_DIAMETER_AVP_FLAG_MANDATORY) {
-				fr_strerror_printf("Mandatory bit set and no attribute %u defined for parent %s", attr, parent->name);
+				fr_strerror_printf("Mandatory bit set for unsupported attribute %u under parent %s",
+						   attr, our_parent->name);
 				goto error;
 			}
 
