@@ -443,6 +443,12 @@ static void fr_network_suspend(fr_network_t *nr)
 		 */
 		if (!s->ef) continue;
 
+		/*
+		 *	The transport must check this flag before it resumes reads, because the network may
+		 *	have suspended the socket for it's own reasons.
+		 */
+		s->inst->worker_read_blocked = true;
+
 		if (fr_event_filter_update_handle(s->ef, pause_read) < 0) {
 			PERROR("Failed removing read callback from event loop");
 			fr_network_socket_dead(nr, s);
@@ -451,6 +457,14 @@ static void fr_network_suspend(fr_network_t *nr)
 	nr->suspended = true;
 }
 
+/** Resume reads on all sockets, unless the transport has paused reads.
+ *
+ *  A transport can buffer data / packets in a MEM bio.  Buffered data does not make the socket readable
+ *  again.  Any transport which has buffered data MUST call fr_event_fd_mark_readable().
+ *
+ *  The event loop keeps the FD marked while reads are suspended.  Once the network is unsuspended, reads will
+ *  then be resumed automatially.
+ */
 static void fr_network_unsuspend(fr_network_t *nr)
 {
 	fr_rb_iter_inorder_t	iter;
@@ -465,6 +479,13 @@ static void fr_network_unsuspend(fr_network_t *nr)
 		 *	fr_network_suspend() skips the same sockets.
 		 */
 		if (!s->ef) continue;
+
+		s->inst->worker_read_blocked = false;
+
+		/*
+		 *	The transport paused reads on the socket, and only the transport resumes reads on the socket.
+		 */
+		if (s->inst->transport_read_blocked) continue;
 
 		if (fr_event_filter_update_handle(s->ef, resume_read) < 0) {
 			PERROR("Failed adding read callback to event loop");
@@ -884,6 +905,14 @@ next_message:
 	 */
 	if (num_messages > 16) {
 		s->cd = cd;
+
+		/*
+		 *	If there is leftover data, then ensure that we read from this socket again in the
+		 *	future.
+		 */
+		if (s->ef && (fr_event_fd_mark_readable(nr->el, sockfd, s->filter) < 0)) {
+			PERROR("Failed marking socket %s as readable", s->inst->name);
+		}
 		return;
 	}
 
@@ -1168,7 +1197,7 @@ static void fr_network_write(UNUSED fr_event_list_t *el, UNUSED int sockfd, UNUS
 	 *
 	 *	Otherwise, we can start writing the replies again.
 	 */
-	if (li->blocked && li->listen->app_io->flush) {
+	if (li->write_blocked && li->listen->app_io->flush) {
 		int ret;
 
 		ret = li->listen->app_io->flush(li);
@@ -1179,7 +1208,7 @@ static void fr_network_write(UNUSED fr_event_list_t *el, UNUSED int sockfd, UNUS
 		}
 
 		if (ret == 0) {
-			fr_assert(li->blocked);
+			fr_assert(li->write_blocked);
 			return;
 		}
 	}
@@ -1238,13 +1267,13 @@ static void fr_network_write(UNUSED fr_event_list_t *el, UNUSED int sockfd, UNUS
 					cd = (fr_channel_data_t *) lm;
 				}
 
-				if (!s->inst->blocked) {
+				if (!s->inst->write_blocked) {
 					if (fr_event_filter_update_handle(s->ef, resume_write) < 0) {
 						PERROR("Failed adding write callback to event loop");
 						goto dead;
 					}
 
-					s->inst->blocked = true;
+					s->inst->write_blocked = true;
 				}
 
 				s->pending = cd;
@@ -1316,11 +1345,11 @@ static void fr_network_write(UNUSED fr_event_list_t *el, UNUSED int sockfd, UNUS
 	 *
 	 *	The write callback is active after a write blocked.
 	 */
-	if (!s->inst->blocked) return;
+	if (!s->inst->write_blocked) return;
 
 	/*
 	 *	A write() can send a whole reply, but there may still be data which needs flushing after the
-	 *	write.  The listener can set `blocked`, which means that we need to call flush() to send that
+	 *	write.  The listener can set `write_blocked`, which means that we need to call flush() to send that
 	 *	data out.
 	 *
 	 *	@todo - perhaps separate "blocked" from "pending".  i.e. for the network side, "blocked" could
@@ -1351,7 +1380,7 @@ static void fr_network_write(UNUSED fr_event_list_t *el, UNUSED int sockfd, UNUS
 		fr_network_socket_dead(nr, s);
 	}
 
-	s->inst->blocked = false;
+	s->inst->write_blocked = false;
 }
 
 /** Stop a socket's I/O events and close its descriptor
@@ -1565,7 +1594,10 @@ static int fr_network_listen_add_self(fr_network_t *nr, fr_listen_instance_t *li
 	 *	Because fr_network_unsuspend() resumes every live socket,
 	 *	a socket added during a suspension starts suspended.
 	 */
-	if (nr->suspended) (void) fr_event_filter_update_handle(s->ef, pause_read);
+	if (nr->suspended) {
+		s->inst->worker_read_blocked = true;
+		(void) fr_event_filter_update_handle(s->ef, pause_read);
+	}
 
 	/*
 	 *	Add the listener before calling the app_io, so that
@@ -1842,7 +1874,7 @@ static void fr_network_post_event(UNUSED fr_event_list_t *el, UNUSED fr_time_t n
 		 *	The socket isn't blocked, so write the data now.  If the socket is blocked, then the
 		 *	reply is in the queue, and will be written when the socket is writeable.
 		 */
-		if (!s->inst->blocked) {
+		if (!s->inst->write_blocked) {
 			fr_assert(!s->pending);
 			fr_network_write(nr->el, s->inst->fd, 0, s);
 		}
