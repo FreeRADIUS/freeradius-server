@@ -376,7 +376,7 @@ linelog log_auth_access_accept {
 		facility = ${log.syslog_facility}
 		severity = notice
 	}
-	format = "Login OK: [%{User-Name}] (from %client(shortname) port %{NAS-Port} cli %{Calling-Station-Id})"
+	format = "Login OK: [%{User-Name}] (from %client('shortname') port %{NAS-Port} cli %{Calling-Station-Id})"
 }
 linelog log_auth_access_reject {
 	destination = ${log.destination}
@@ -387,7 +387,7 @@ linelog log_auth_access_reject {
 		facility = ${log.syslog_facility}
 		severity = notice
 	}
-	format = "Login incorrect (%{Module-Failure-Message}): [%{User-Name}] (from %client(shortname) port %{NAS-Port} cli %{Calling-Station-Id})"
+	format = "Login incorrect (%{Module-Failure-Message}): [%{User-Name}] (from %client('shortname') port %{NAS-Port} cli %{Calling-Station-Id})"
 }
 linelog log_auth_authentication_pass {
 	destination = ${log.destination}
@@ -398,7 +398,7 @@ linelog log_auth_authentication_pass {
 		facility = ${log.syslog_facility}
 		severity = notice
 	}
-	format = "Login OK: [%{User-Name}] (from client %client(shortname))"
+	format = "Login OK: [%{User-Name}] (from client %client('shortname'))"
 }
 linelog log_auth_authentication_fail {
 	destination = ${log.destination}
@@ -409,7 +409,7 @@ linelog log_auth_authentication_fail {
 		facility = ${log.syslog_facility}
 		severity = notice
 	}
-	format = "Login incorrect (%{Module-Failure-Message}): [%{User-Name}] (from %client(shortname))"
+	format = "Login incorrect (%{Module-Failure-Message}): [%{User-Name}] (from %client('shortname'))"
 }
 ----
 
