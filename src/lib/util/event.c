@@ -1005,6 +1005,10 @@ int _fr_event_fd_move(NDEBUG_LOCATION_ARGS
 
 /** Suspend/resume a subset of filters, by handle
  *
+ * Suspending a function which is already suspended does nothing, and neither does resuming a function which
+ * isn't suspended.  There is no count of suspends, so the first resume undoes all of them.  If two callers
+ * both suspend the same function, they have to agree on when it's resumed.
+ *
  * @param[in] ef	to update filters for, as returned by #fr_event_fd_insert
  *			or #fr_event_fd_handle.
  * @param[in] updates	An array of updates to toggle filters on/off without removing
@@ -1038,16 +1042,31 @@ int _fr_event_filter_update_handle(NDEBUG_LOCATION_ARGS
 	 *	Apply modifications to our copies of the active/stored array.
 	 */
 	for (i = 0; updates[i].op; i++) {
+		fr_event_fd_cb_t	func;
+
 		switch (updates[i].op) {
 		default:
 		case FR_EVENT_OP_SUSPEND:
 			fr_assert(ef->armour == 0); /* can't suspect protected FDs */
+
+			/*
+			 *	The function is already suspended.  Don't overwrite it.
+			 */
+			memcpy(&func, (uint8_t *)&ef->stored + updates[i].offset, sizeof(func));
+			if (func) break;
+
 			memcpy((uint8_t *)&ef->stored + updates[i].offset,
 			       (uint8_t *)&ef->active + updates[i].offset, sizeof(fr_event_fd_cb_t));
 			memset((uint8_t *)&ef->active + updates[i].offset, 0, sizeof(fr_event_fd_cb_t));
 			break;
 
 		case FR_EVENT_OP_RESUME:
+			/*
+			 *	The function isn't suspended.  Leave the active one alone.
+			 */
+			memcpy(&func, (uint8_t *)&ef->stored + updates[i].offset, sizeof(func));
+			if (!func) break;
+
 			memcpy((uint8_t *)&ef->active + updates[i].offset,
 			       (uint8_t *)&ef->stored + updates[i].offset, sizeof(fr_event_fd_cb_t));
 			memset((uint8_t *)&ef->stored + updates[i].offset, 0, sizeof(fr_event_fd_cb_t));

@@ -14,7 +14,7 @@
  *   Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
-/** Tests for marking file descriptors as readable in the event loop
+/** Tests for suspending, resuming, and marking file descriptors as readable in the event loop
  *
  * @file src/lib/util/test/event_tests.c
  *
@@ -444,6 +444,39 @@ static void mark_paused_in_callback(void)
 	test_fd_close(&b);
 }
 
+/** Suspending or resuming reads twice is the same as doing it once
+ */
+static void update_twice(void)
+{
+	fr_event_list_t	*el = test_event_list_alloc();
+	test_fd_t	a;
+
+	test_socket_open(el, &a);
+
+	/*
+	 *	Reads aren't suspended, so there's nothing to resume.
+	 */
+	CHECK_INT(update(el, &a, resume_read), 0);
+	TEST_ASSERT(write(a.peer, "x", 1) == 1);
+	CHECK_EVENTS(el);
+	CHECK_INT(a.reads, 1);
+
+	CHECK_INT(update(el, &a, pause_read), 0);
+	CHECK_INT(update(el, &a, pause_read), 0);
+	TEST_ASSERT(write(a.peer, "x", 1) == 1);
+	CHECK_IDLE(el);
+	CHECK_INT(a.reads, 1);
+
+	CHECK_INT(update(el, &a, resume_read), 0);
+	CHECK_INT(update(el, &a, resume_read), 0);
+	CHECK_EVENTS(el);
+	CHECK_INT(a.reads, 2);
+	CHECK_IDLE(el);
+
+	talloc_free(el);
+	test_fd_close(&a);
+}
+
 /** When the peer closes the socket, the read callback is run before the error callback
  */
 static void mark_eof(void)
@@ -506,6 +539,7 @@ TEST_LIST = {
 	{ "mark_then_delete_in_callback",	mark_then_delete_in_callback },
 	{ "mark_paused",			mark_paused },
 	{ "mark_paused_in_callback",		mark_paused_in_callback },
+	{ "update_twice",			update_twice },
 	{ "mark_eof",				mark_eof },
 	{ "mark_invalid",			mark_invalid },
 

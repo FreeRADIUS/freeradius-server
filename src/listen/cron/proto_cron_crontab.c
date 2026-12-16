@@ -358,6 +358,11 @@ static ssize_t mod_read(fr_listen_instance_t *li, void **packet_ctx, fr_time_t *
 		 *	Don't read from it the first time.
 		 */
 		thread->suspended = true;
+
+		/*
+		 *	Tell the network side to not resume reads.  It checks the flag on the parent listener.
+		 */
+		thread->parent->transport_read_blocked = true;
 		return 0;
 	}
 
