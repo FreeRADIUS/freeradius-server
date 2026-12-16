@@ -427,21 +427,23 @@ static unlang_action_t CC_HINT(nonnull) mod_files_resume(unlang_result_t *p_resu
 	PAIR_LIST_LIST		*default_list = env->data->def;
 	fr_value_box_t		*key_vb = fr_value_box_list_head(&env->values);
 
-	if (!key_vb) {
-		RERROR("Missing key value");
-		RETURN_UNLANG_FAIL;
-	}
-
 	if (!tree && !default_list) {
 		RETURN_UNLANG_NOOP;
 	}
 
-	RDEBUG2("%s - Looking for key \"%pV\"", env->name, key_vb);
+	/*
+	 *	Without a key there is no user entry to find, but the DEFAULT entries still apply.
+	 */
+	if (!key_vb) {
+		RDEBUG("%s - Missing key value - using DEFAULT entry", env->name);
+	} else {
+		RDEBUG2("%s - Looking for key \"%pV\"", env->name, key_vb);
+	}
 
 	el = unlang_interpret_edit_list(request);
 	MEM(child = fr_edit_list_alloc(request, 50, el));
 
-	if (tree) {
+	if (tree && key_vb) {
 		my_list.name = NULL;
 		my_list.box = key_vb;
 

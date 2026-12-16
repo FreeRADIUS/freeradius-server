@@ -182,6 +182,11 @@ The `expiration` module has been replaced with an `unlang` policy. The
 policy is located in `policy.d/time`.  The `Expiration` attribute
 should continue to work the same as with v3.
 
+[#rlm_files]
+=== rlm_files
+
+A missing key matches the `DEFAULT` entry instead of `NONE`.
+
 [#rlm_ldap]
 === rlm_ldap
 

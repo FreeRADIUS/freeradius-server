@@ -1,0 +1,13 @@
+#
+#  Input packet
+#
+Packet-Type = Accounting-Request
+Acct-Status-Type = Accounting-On
+Acct-Session-Id = "00000000"
+NAS-IP-Address = 192.0.2.10
+
+#
+#  Expected answer
+#
+Packet-Type == Accounting-Response
+Reply-Message == 'success-default'

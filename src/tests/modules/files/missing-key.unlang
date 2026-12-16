@@ -1,0 +1,21 @@
+#
+#  Accounting-On packets do not have a User-Name, so the key of the
+#  "files" module does not have a value.
+#
+#  The "enum_key" file does not have a DEFAULT entry, so there is
+#  nothing to match.
+#
+enum_key
+if (!noop) {
+	test_fail
+}
+
+#
+#  The "authorize" file has DEFAULT entries, which are run even when
+#  there is no key.  The entries which check User-Name do not match.  The
+#  last DEFAULT entry does match, and sets the Reply-Message.
+#
+files
+if (!ok) {
+	test_fail
+}

@@ -30,7 +30,8 @@ files {
 	#  key:: The default key attribute to use for matches.
 	#
 	#  The content of this attribute is used to match the `name` of the
-	#  entry.
+	#  entry.  If the key is missing, the `DEFAULT` values are matched.
+	#  Unlike v3, a missing key does not match the `NONE` entry.
 	#
 	#  Note that unlike v4, the key does not have to be a string, but
 	#  could instead be an IP address or netmask!

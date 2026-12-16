@@ -15,7 +15,8 @@ matches this instance of the files module.
 key:: The default key attribute to use for matches.
 
 The content of this attribute is used to match the `name` of the
-entry.
+entry.  If the key is missing, the `DEFAULT` values are matched.
+Unlike v3, a missing key does not match the `NONE` entry.
 
 Note that unlike v4, the key does not have to be a string, but could
 instead be an IP address or netmask!
@@ -39,6 +40,26 @@ with migrating v3 configurations to v4.
 
 Default value "false". Allowed vaues, `true` and `false`.
 
+match:: How the key is matched.
+
+[options="header,autowidth"]
+|===
+| Option    | Description
+| `exact`   | Find the entry whose key is equal to the key.
+| `prefix`  | Find the entry with the longest key which is a prefix
+              of the key.  For example, an entry for `192.168.0.0/16`
+              is found for the key `192.168.1.1`.
+|===
+
+When `match` is not set, the module matches by `prefix` if the entries
+are stored in a prefix trie, and by `exact` otherwise.
+
+`prefix` needs a prefix trie.  The entries are stored in a prefix trie
+when the data type of the key is an IP address or an IP prefix.
+
+With `exact`, the module also does not look for entries with a shorter
+prefix.
+
 == An instance of the `files` module for use in processing accounting packets
 
 == Default Configuration
@@ -50,6 +71,7 @@ files {
 	filename = ${moddir}/authorize
 #	match_attr = control.User-Category
 #	v3_compat = false
+#	match = exact
 }
 files files_accounting {
 #	key = "%{Stripped-User-Name || User-Name}"
