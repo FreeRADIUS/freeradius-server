@@ -140,6 +140,32 @@ static fr_event_update_t resume_read[] = {
 	{ 0 }
 };
 
+/** Pause reading from the file
+ *
+ *  fr_network_unsuspend() does not resume reads while `transport_read_blocked` is set.
+ */
+static void work_read_pause(proto_detail_work_thread_t *thread, fr_listen_instance_t *li)
+{
+	thread->paused = true;
+	li->transport_read_blocked = true;
+
+	(void) fr_event_filter_update(thread->el, thread->fd, FR_EVENT_FILTER_IO, pause_read);
+}
+
+/** Resume reading from the file
+ *
+ *  If the network side has suspended reads, then fr_network_unsuspend() resumes reads later.
+ */
+static void work_read_resume(proto_detail_work_thread_t *thread, fr_listen_instance_t *li)
+{
+	thread->paused = false;
+	li->transport_read_blocked = false;
+
+	if (li->worker_read_blocked) return;
+
+	(void) fr_event_filter_update(thread->el, thread->fd, FR_EVENT_FILTER_IO, resume_read);
+}
+
 static ssize_t mod_read(fr_listen_instance_t *li, void **packet_ctx, fr_time_t *recv_time_p, uint8_t *buffer,
 			size_t buffer_len, size_t *leftover, UNUSED bool *msg_used)
 {
@@ -521,8 +547,7 @@ done:
 	 *	Pause reading until such time as we need more packets.
 	 */
 	if (!thread->paused && (thread->outstanding >= inst->max_outstanding)) {
-		(void) fr_event_filter_update(thread->el, thread->fd, FR_EVENT_FILTER_IO, pause_read);
-		thread->paused = true;
+		work_read_pause(thread, li);
 
 		/*
 		 *	Back up so that read() knows there's more data.
@@ -551,8 +576,7 @@ static void work_retransmit(UNUSED fr_timer_list_t *tl, UNUSED fr_time_t now, vo
 	fr_dlist_insert_tail(&thread->list, track);
 
 	if (thread->paused && (thread->outstanding < thread->inst->max_outstanding)) {
-		(void) fr_event_filter_update(thread->el, thread->fd, FR_EVENT_FILTER_IO, resume_read);
-		thread->paused = false;
+		work_read_resume(thread, thread->li);
 	}
 
 	fr_assert(thread->fd >= 0);
@@ -620,8 +644,7 @@ static ssize_t mod_write(fr_listen_instance_t *li, void *packet_ctx, UNUSED fr_t
 		}
 
 		if (!thread->paused && (thread->outstanding >= inst->max_outstanding)) {
-			(void) fr_event_filter_update(thread->el, thread->fd, FR_EVENT_FILTER_IO, pause_read);
-			thread->paused = true;
+			work_read_pause(thread, li);
 		}
 
 		return 1;
@@ -646,8 +669,7 @@ free_track:
 	 *	If we need to read some more packet, let's do so.
 	 */
 	if (thread->paused && (thread->outstanding < inst->max_outstanding)) {
-		(void) fr_event_filter_update(thread->el, thread->fd, FR_EVENT_FILTER_IO, resume_read);
-		thread->paused = false;
+		work_read_resume(thread, li);
 
 		/*
 		 *	And seek to the start of the file, so that the

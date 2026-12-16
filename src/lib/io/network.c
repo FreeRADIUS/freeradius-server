@@ -449,6 +449,11 @@ static void fr_network_suspend(fr_network_t *nr)
 		 */
 		s->inst->worker_read_blocked = true;
 
+		/*
+		 *	The transport has already paused reads.  Don't update the FD.
+		 */
+		if (s->inst->transport_read_blocked) continue;
+
 		if (fr_event_filter_update_handle(s->ef, pause_read) < 0) {
 			PERROR("Failed removing read callback from event loop");
 			fr_network_socket_dead(nr, s);

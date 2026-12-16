@@ -172,7 +172,7 @@ struct fr_io_connection_s {
 	module_instance_t   		*mi;		//!< for submodule
 
 	bool				dead;		//!< roundabout way to get the network side to close a socket
-	bool				paused;		//!< event filter doesn't like resuming something that isn't paused
+	bool				paused;		//!< reads are paused until the client is verified
 	bool				in_parent_hash;	//!< for tracking thread issues
 	fr_event_list_t			*el;		//!< event list for this connection
 	fr_network_t			*nr;		//!< network for this connection
@@ -1804,6 +1804,11 @@ do_read:
 			fr_assert(!connection->paused);
 
 			connection->paused = true;
+
+			/*
+			 *	The network side checks the flag on the master listener, not on the child.
+			 */
+			connection->inst->transport_read_blocked = true;
 			(void) fr_event_filter_update(connection->el,
 						      child->fd,
 						      FR_EVENT_FILTER_IO, pause_read);
@@ -2840,8 +2845,15 @@ static void fr_io_connection_allow(fr_io_connection_t *connection, fr_client_t *
 		 */
 		if (conn->paused) {
 			conn->paused = false;
-			(void) fr_event_filter_update(conn->el, conn->child_inst->fd,
-						      FR_EVENT_FILTER_IO, resume_read);
+			conn->inst->transport_read_blocked = false;
+
+			/*
+			 *	If the network side has suspended reads, it will resume them.
+			 */
+			if (!conn->inst->worker_read_blocked) {
+				(void) fr_event_filter_update(conn->el, conn->child_inst->fd,
+							      FR_EVENT_FILTER_IO, resume_read);
+			}
 		}
 	}
 	pthread_mutex_unlock(&parent->mutex);
