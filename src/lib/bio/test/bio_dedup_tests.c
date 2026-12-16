@@ -512,6 +512,96 @@ done:
 	talloc_free(ctx);
 }
 
+static size_t			stub_waiting;		//!< bytes which the stub transport accepted, but has not sent
+
+/** A stub transport write function which accepts one reply, and then blocks until it is flushed.
+ *
+ *  The TLS bio does the same thing when the socket is blocked.
+ */
+static ssize_t stub_write_buffered(UNUSED fr_bio_t *bio, UNUSED void *pctx, void const *buffer, size_t size)
+{
+	if (!buffer) {
+		stub_bytes += stub_waiting;
+		stub_waiting = 0;
+		return 0;
+	}
+
+	if (stub_waiting) return fr_bio_error(IO_WOULD_BLOCK);
+
+	stub_waiting = size;
+	return size;
+}
+
+/** A write with a NULL buffer sends the pending replies.
+ */
+static void test_flush_sends_pending(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = {};
+	fr_bio_t		*dedup, *stub;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+	stub = fr_bio_next(dedup);
+
+	TEST_CHECK(test_pending_reply(dedup, stub, buffer, sizeof(buffer)));
+	TEST_CHECK(test_pending_reply(dedup, stub, buffer, sizeof(buffer)));
+
+	TEST_CASE("a flush reports that writes are still blocked, and keeps the pending replies");
+	TEST_CHECK_RET((int) fr_bio_write(dedup, NULL, NULL, SIZE_MAX), (int) fr_bio_error(IO_WOULD_BLOCK));
+	TEST_CHECK_RET((int) stub_bytes, 0);
+
+	TEST_CASE("a flush sends both pending replies");
+	stub->write = stub_write_all;
+	TEST_CHECK_RET((int) fr_bio_write(dedup, NULL, NULL, SIZE_MAX), 0);
+	TEST_CHECK_RET((int) stub_bytes, (int) (2 * sizeof(reply)));
+
+	TEST_CASE("another flush has nothing to send");
+	TEST_CHECK_RET((int) fr_bio_write(dedup, NULL, NULL, SIZE_MAX), 0);
+	TEST_CHECK_RET((int) stub_bytes, (int) (2 * sizeof(reply)));
+
+	TEST_CASE("the dedup entries then expire once the lifetime is over");
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(expired_count, 2);
+
+done:
+	talloc_free(ctx);
+}
+
+/** When the next bio blocks again part way through a flush, the rest of the replies stay pending.
+ */
+static void test_flush_blocks_again(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = {};
+	fr_bio_t		*dedup, *stub;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+	stub = fr_bio_next(dedup);
+	stub_waiting = 0;
+
+	TEST_CHECK(test_pending_reply(dedup, stub, buffer, sizeof(buffer)));
+	TEST_CHECK(test_pending_reply(dedup, stub, buffer, sizeof(buffer)));
+
+	TEST_CASE("the stub transport accepts one reply, so the flush reports that writes are still blocked");
+	stub->write = stub_write_buffered;
+	TEST_CHECK_RET((int) fr_bio_write(dedup, NULL, NULL, SIZE_MAX), (int) fr_bio_error(IO_WOULD_BLOCK));
+	TEST_CHECK_RET((int) stub_waiting, (int) sizeof(reply));
+
+	TEST_CASE("the next flush sends both replies, and leaves nothing waiting in the stub transport");
+	TEST_CHECK_RET((int) fr_bio_write(dedup, NULL, NULL, SIZE_MAX), 0);
+	TEST_CHECK_RET((int) stub_bytes, (int) (2 * sizeof(reply)));
+	TEST_CHECK_RET((int) stub_waiting, 0);
+
+done:
+	talloc_free(ctx);
+}
+
 /** When the stub transport writes only part of a pending reply, the next resume writes the rest.
  */
 static void test_resume_partial(void)
@@ -1869,6 +1959,8 @@ TEST_LIST = {
 	{ "resume_sends_pending",	test_resume_sends_pending },
 	{ "resume_still_blocked",	test_resume_still_blocked },
 	{ "resume_partial",		test_resume_partial },
+	{ "flush_sends_pending",	test_flush_sends_pending },
+	{ "flush_blocks_again",		test_flush_blocks_again },
 	{ "no_reply_expires",		test_no_reply_expires },
 	{ "no_reply_write",		test_no_reply_write },
 	{ "conflict_active",		test_conflict_active },

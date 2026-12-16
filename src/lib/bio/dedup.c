@@ -1082,6 +1082,9 @@ static void fr_bio_dedup_timer(UNUSED fr_timer_list_t *tl, fr_time_t now, void *
  *  When there is no entry, the data is written as un-tracked data.
  *
  *  The application can call fr_bio_dedup_respond() directly instead of calling this function.
+ *
+ *  A NULL buffer flushes the next bio, writes the replies on the pending list, and then flushes the next bio
+ *  again.  The function returns IO_WOULD_BLOCK if this bio or the next bio still has data to write.
  */
 static ssize_t fr_bio_dedup_write(fr_bio_t *bio, void *packet_ctx, void const *buffer, size_t size)
 {
@@ -1099,10 +1102,21 @@ static ssize_t fr_bio_dedup_write(fr_bio_t *bio, void *packet_ctx, void const *b
 	fr_assert(next != NULL);
 
 	/*
-	 *	The caller is trying to flush partial data.  But we don't have any partial data, so just call
-	 *	the next bio to flush it.
+	 *	The caller is trying to flush data.  We don't have any partial data, but the next bio might,
+	 *	and that data has to be written before any pending replies.
 	 */
 	if (!buffer) {
+		rcode = next->write(next, packet_ctx, NULL, size);
+		if (rcode < 0) return rcode;
+
+		rcode = fr_bio_dedup_flush_pending(my);
+		if (rcode < 0) return rcode;
+
+		/*
+		 *	The next bio can accept a reply, but still be waiting to write it.  e.g. the TLS bio,
+		 *	when the socket is blocked.  Flush it again, so that the caller knows if there's still
+		 *	data to write.
+		 */
 		return next->write(next, packet_ctx, NULL, size);
 	}
 
