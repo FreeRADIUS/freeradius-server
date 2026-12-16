@@ -8,6 +8,7 @@ SUBMAKEFILES := \
 	dlist_tests.mk \
 	dns_tests.mk \
 	edit_tests.mk \
+	event_tests.mk \
 	fifo_tests.mk \
 	hash_tests.mk \
 	heap_tests.mk \

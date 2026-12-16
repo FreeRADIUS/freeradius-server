@@ -301,11 +301,12 @@ struct fr_event_fd {
 
 	bool			is_registered;		//!< Whether this fr_event_fd_t's FD has been registered with
 							///< kevent.  Mostly for debugging.
+	bool			marked_readable;	//!< Has the application forced it to be marked as readable?
 
 	void			*uctx;			//!< Context pointer to pass to each file descriptor callback.
 	TALLOC_CTX		*linked_ctx;		//!< talloc ctx this event was bound to.
 
-	fr_dlist_t		entry;			//!< Entry in free list.
+	fr_dlist_t		entry;			//!< Entry in the free list, or (if active) in marked_readable
 
 #ifndef NDEBUG
 	uintptr_t		armour;			//!< protection flag from being deleted.
@@ -439,6 +440,7 @@ struct fr_event_list_s {
 								///< handlers complete.
 
 	fr_dlist_head_t			fd_to_free;		//!< File descriptor events pending deletion.
+	fr_dlist_head_t			marked_readable;       	//!< File descriptors which were forced to be readable
 
 #ifdef WITH_EVENT_DEBUG
 	fr_timer_t			*report;		//!< Report event.
@@ -631,6 +633,37 @@ fr_time_t fr_event_list_time(fr_event_list_t *el)
 static void fr_event_fd_noop(UNUSED fr_event_list_t *el, UNUSED int fd, UNUSED int flags, UNUSED void *uctx)
 {
 	return;
+}
+
+/** See if a file descriptor has an active read callback
+ *
+ * @param[in] ef	to check.  Must use FR_EVENT_FILTER_IO.
+ * @return
+ *	- true if there is a read callback, and it is not suspended.
+ *	- false otherwise.
+ */
+static inline CC_HINT(always_inline) bool event_fd_read_active(fr_event_fd_t const *ef)
+{
+	return ef->active.io.read && (ef->active.io.read != fr_event_fd_noop);
+}
+
+/** Add or remove a marked file descriptor from el->marked_readable, after its callbacks have changed
+ *
+ * A file descriptor is in the list only while it can be read.  Otherwise a suspended file descriptor would keep
+ * the list from being empty, and the event loop would never sleep.
+ *
+ * @param[in] ef	to update.
+ */
+static void event_fd_marked_readable_update(fr_event_fd_t *ef)
+{
+	if (!ef->marked_readable) return;
+
+	if (!event_fd_read_active(ef)) {
+		(void) fr_dlist_remove(&ef->el->marked_readable, ef);
+
+	} else if (!fr_dlist_entry_in_list(&ef->entry)) {
+		fr_dlist_insert_tail(&ef->el->marked_readable, ef);
+	}
 }
 
 /** Build a new evset based on function pointers present
@@ -886,6 +919,15 @@ static int _event_fd_delete(fr_event_fd_t *ef)
 
 		fr_rb_delete(el->fds, ef);
 		ef->is_registered = false;
+
+		/*
+		 *	If we're deleting it, we don't care if it's readable.  Remove it from the
+		 *	"marked_readable" list and clear the flag.
+		 */
+		if (ef->marked_readable) {
+			(void) fr_dlist_remove(&el->marked_readable, ef);
+			ef->marked_readable = false;
+		}
 	}
 
 	/*
@@ -1026,6 +1068,8 @@ int _fr_event_filter_update_handle(NDEBUG_LOCATION_ARGS
 		fr_strerror_printf("Failed updating filters for FD %i: %s", ef->fd, fr_syserror(errno));
 		goto error;
 	}
+
+	event_fd_marked_readable_update(ef);
 
 	return 0;
 }
@@ -1204,6 +1248,8 @@ int _fr_event_filter_insert(NDEBUG_LOCATION_ARGS
 		 *	Clear any previously suspended functions
 		 */
 		memset(&ef->stored, 0, sizeof(ef->stored));
+
+		event_fd_marked_readable_update(ef);
 	}
 
 #ifndef NDEBUG
@@ -1302,6 +1348,61 @@ int fr_event_fd_delete_handle(fr_event_fd_t *ef)
 
 	return 0;
 }
+
+/** Mark an FD as readable
+ *
+ *  Sometimes there is pending data in memory which can be read.  We therefore allow applications to make the
+ *  FD as readable, even if there's no data ready.  Doing this in the event loop means that we reduce the number
+ *  of special cases everywhere else in the code.
+ *
+ * @param[in] el	event list
+ * @param[in] fd	to mark
+ * @param[in] filter	The type of filter to change
+ * @return
+ *	- 0 the operation succeeded
+ *	- <0 on error.
+ */
+int fr_event_fd_mark_readable(fr_event_list_t *el, int fd, fr_event_filter_t filter)
+{
+	fr_event_fd_t	*ef;
+
+	if (filter != FR_EVENT_FILTER_IO) {
+		fr_strerror_printf("Cannot mark non-IO readable for fd %d, filter %u", fd, filter);
+		return -1;
+	}
+
+	fr_rb_find((void **)&ef, el->fds, &(fr_event_fd_t){ .fd = fd, .filter = filter });
+	if (unlikely(!ef)) {
+		fr_strerror_printf("No events are registered for fd %d, filter %u", fd, filter);
+		return -1;
+	}
+
+	/*
+	 *	Pipes have type "file", and can also have pending data in memory.
+	 */
+	if ((ef->type != FR_EVENT_FD_SOCKET) && (ef->type != FR_EVENT_FD_FILE)) {
+		fr_strerror_printf("Cannot mark fd %d readable, type %s is not supported", fd,
+				   fr_table_str_by_value(fr_event_fd_type_table, ef->type, "<INVALID>"));
+		return -1;
+	}
+
+	if (ef->marked_readable) return 0;
+
+	if (!event_fd_read_active(ef) && !ef->stored.io.read) {
+		fr_strerror_printf("Cannot mark fd %d readable, it has no read callback", fd);
+		return -1;
+	}
+
+	/*
+	 *	Mark it as readable.  Note that reading might be paused.  In which case we will resume the
+	 *	read as soon as reading is un-paused.
+	 */
+	ef->marked_readable = true;
+	event_fd_marked_readable_update(ef);
+
+	return 0;
+}
+
 
 /** Get the opaque event handle from a file descriptor
  *
@@ -2141,7 +2242,8 @@ int fr_event_post_delete(fr_event_list_t *el, fr_event_post_cb_t callback, void 
  * @param[in] wait	if true, block on the kevent() call until a timer or file descriptor event occurs.
  * @return
  *	- <0 error, or the event loop is exiting
- *	- the number of outstanding I/O events, +1 if at least one timer will fire.
+ *	- the number of outstanding I/O events, +1 if at least one timer will fire, +1 if at least one file
+ *	  descriptor was marked readable.
  */
 int fr_event_corral(fr_event_list_t *el, fr_time_t now, bool wait)
 {
@@ -2150,6 +2252,7 @@ int fr_event_corral(fr_event_list_t *el, fr_time_t now, bool wait)
 	int			num_fd_events;
 	bool			timer_event_ready = false;
 	fr_time_t		next;
+	bool			marked_readable;
 
 	el->num_fd_events = 0;
 
@@ -2159,6 +2262,14 @@ int fr_event_corral(fr_event_list_t *el, fr_time_t now, bool wait)
 		fr_strerror_const("Event loop exiting");
 		return -1;
 	}
+
+	/*
+	 *	There is already data to read, so don't wait for more.
+	 *	We still poll kevent(), so that the other file
+	 *	descriptors are serviced, too.
+	 */
+	marked_readable = !fr_dlist_empty(&el->marked_readable);
+	if (marked_readable) wait = false;
 
 	/*
 	 *	By default we wait for 0ns, which means returning
@@ -2255,8 +2366,9 @@ int fr_event_corral(fr_event_list_t *el, fr_time_t now, bool wait)
 	 *
 	 *	num_fd_events	  > 0 - if kevent() returns FD events
 	 *	timer_event_ready > 0 - if there were timers ready BEFORE or AFTER calling kevent()
+	 *	marked_readable	  > 0 - if the application marked file descriptors as readable
 	 */
-	return num_fd_events + timer_event_ready;
+	return num_fd_events + timer_event_ready + marked_readable;
 }
 
 CC_NO_UBSAN(function) /* UBSAN: false positive - public vs private fr_event_list_t trips --fsanitize=function*/
@@ -2264,6 +2376,19 @@ static inline CC_HINT(always_inline)
 void event_callback(fr_event_list_t *el, fr_event_fd_t *ef, int *filter, int flags, uint32_t *fflags)
 {
 	fr_event_fd_cb_t	fd_cb;
+
+	/*
+	 *	We are about to run the read callback, so the mark has been
+	 *	dealt with.  Clear it first, so that the callback can mark
+	 *	the file descriptor again.
+	 *
+	 *	An earlier callback may have suspended reads.  In that case,
+	 *	keep the mark until reads are resumed.
+	 */
+	if ((*filter == EVFILT_READ) && ef->marked_readable && event_fd_read_active(ef)) {
+		(void) fr_dlist_remove(&el->marked_readable, ef);
+		ef->marked_readable = false;
+	}
 
 	while ((fd_cb = event_fd_func(ef, filter, fflags))) {
 		fd_cb(el, ef->fd, flags, ef->uctx);
@@ -2372,8 +2497,12 @@ void event_service(fr_event_list_t *el, bool fd_events)
 				 *	but there may still be pending data.
 				 *
 				 *	Dispatch the read event and then error.
+				 *
+				 *	The pending data may also be in memory, in which
+				 *	case the kernel doesn't know about it.
 				 */
-				if ((el->events[i].filter == EVFILT_READ) && (el->events[i].data > 0)) {
+				if ((el->events[i].filter == EVFILT_READ) &&
+				    ((el->events[i].data > 0) || ef->marked_readable)) {
 					event_callback(el, ef, &filter, flags, &fflags);
 				}
 
@@ -2392,6 +2521,29 @@ void event_service(fr_event_list_t *el, bool fd_events)
 			 */
 			event_callback(el, ef, &filter, flags, &fflags);
 		}
+		}
+	}
+
+	/*
+	 *	Run the read callbacks for the file descriptors which are still `marked_readable`.
+	 *
+	 *	Only run the callbacks once.  If a callback marks the FD as readable, we just leave it,
+	 *	so that other events get serviced.
+	 *
+	 *	`in_handler` is still set, as the callbacks can delete file descriptors.
+	 */
+	if (fd_events) {
+		unsigned int   num_marked = fr_dlist_num_elements(&el->marked_readable);
+		fr_event_fd_t *ef;
+
+		while ((num_marked-- > 0) && (ef = fr_dlist_head(&el->marked_readable))) {
+			int	  filter = EVFILT_READ;
+			uint32_t  fflags = 0;
+
+			fr_assert(ef->is_registered);
+			fr_assert(ef->marked_readable);
+
+			event_callback(el, ef, &filter, 0, &fflags);
 		}
 	}
 
@@ -2531,8 +2683,8 @@ CC_HINT(flatten) int fr_event_loop(fr_event_list_t *el)
  * are being closed.
  *
  * A file descriptor which is always ready makes kevent() return at once, so the loop does not sleep while
- * such a file descriptor is open.  The loop ends when #fr_event_loop_exit is called, which the close events
- * do.
+ * such a file descriptor is open.  The same is true for a file descriptor which is marked as readable.  The
+ * loop ends when #fr_event_loop_exit is called, which the close events do.
  *
  * @note Will not return until #fr_event_loop_exit is called.
  *
@@ -2710,6 +2862,7 @@ fr_event_list_t *fr_event_list_alloc(TALLOC_CTX *ctx, fr_event_status_cb_t statu
 	fr_dlist_talloc_init(&el->post_callbacks, fr_event_post_t, entry);
 	fr_dlist_talloc_init(&el->pid_to_reap, fr_event_pid_reap_t, entry);
 	fr_dlist_talloc_init(&el->fd_to_free, fr_event_fd_t, entry);
+	fr_dlist_talloc_init(&el->marked_readable, fr_event_fd_t, entry);
 	if (status) (void) fr_event_pre_insert(el, status, status_uctx);
 
 	/*

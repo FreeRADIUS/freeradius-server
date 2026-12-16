@@ -258,6 +258,8 @@ int		fr_event_fd_delete(fr_event_list_t *el, int fd, fr_event_filter_t filter);
 
 int		fr_event_fd_delete_handle(fr_event_fd_t *ef);
 
+int		fr_event_fd_mark_readable(fr_event_list_t *el, int fd, fr_event_filter_t filter);
+
 fr_event_fd_t	*fr_event_fd_handle(fr_event_list_t *el, int fd, fr_event_filter_t filter);
 
 fr_event_fd_cb_t fr_event_fd_cb(fr_event_fd_t *ef, int filter, uint32_t fflags);
