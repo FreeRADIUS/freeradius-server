@@ -942,6 +942,12 @@ int tls_handshake_recv(REQUEST *request, tls_session_t *ssn)
 	if (!ssn->is_init_finished && SSL_is_init_finished(ssn->ssl)) {
 		VALUE_PAIR *vp;
 		char const *str_version;
+#if OPENSSL_VERSION_NUMBER >= 0x30200000L && !defined(LIBRESSL_VERSION_NUMBER)
+		char const *group;
+#endif
+#if OPENSSL_VERSION_NUMBER >= 0x30500000L && !defined(LIBRESSL_VERSION_NUMBER)
+		char const *scheme = NULL;
+#endif
 
 		RDEBUG2("(TLS) %s - Connection Established", ssn->conf->name);
 		ssn->is_init_finished = true;
@@ -994,6 +1000,37 @@ int tls_handshake_recv(REQUEST *request, tls_session_t *ssn)
 			rdebug_pair(L_DBG_LVL_2, request, vp, NULL);
 			REXDENT();
 		}
+
+#if OPENSSL_VERSION_NUMBER >= 0x30200000L && !defined(LIBRESSL_VERSION_NUMBER)
+		/*
+		 *	Not every session has a key exchange group.
+		 */
+		group = SSL_get0_group_name(ssn->ssl);
+		if (group) {
+			MEM(vp = fr_pair_afrom_num(request->state_ctx, PW_TLS_SESSION_KEY_EXCHANGE_GROUP, 0));
+			fr_pair_value_strcpy(vp, group);
+			fr_pair_add(&request->state, vp);
+			RINDENT();
+			rdebug_pair(L_DBG_LVL_2, request, vp, NULL);
+			REXDENT();
+		}
+#endif
+
+#if OPENSSL_VERSION_NUMBER >= 0x30500000L && !defined(LIBRESSL_VERSION_NUMBER)
+		/*
+		 *	There is no peer signature without a client
+		 *	certificate, or on a resumed session.
+		 */
+		SSL_get0_peer_signature_name(ssn->ssl, &scheme);
+		if (scheme) {
+			MEM(vp = fr_pair_afrom_num(request->state_ctx, PW_TLS_SESSION_PEER_SIGNATURE_SCHEME, 0));
+			fr_pair_value_strcpy(vp, scheme);
+			fr_pair_add(&request->state, vp);
+			RINDENT();
+			rdebug_pair(L_DBG_LVL_2, request, vp, NULL);
+			REXDENT();
+		}
+#endif
 	}
 	else if (SSL_in_init(ssn->ssl)) { RDEBUG2("(TLS) %s - In Handshake Phase", ssn->conf->name); }
 	else if (SSL_in_before(ssn->ssl)) { RDEBUG2("(TLS) %s - Before Handshake Phase", ssn->conf->name); }

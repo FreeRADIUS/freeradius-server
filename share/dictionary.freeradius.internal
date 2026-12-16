@@ -642,6 +642,9 @@ VALUE	TLS-Session-Version-Client-Supported		TLS-1.3		0x0304
 VALUE	TLS-Session-Version-Client-Supported		DTLS-1.0	0xfeff
 VALUE	TLS-Session-Version-Client-Supported		DTLS-1.2	0xfefd
 
+ATTRIBUTE	TLS-Session-Key-Exchange-Group		1953	string
+ATTRIBUTE	TLS-Session-Peer-Signature-Scheme	1954	string
+
 ATTRIBUTE	TLS-Cert-CRL-Distribution-Points	1960	string
 ATTRIBUTE	TLS-Client-Cert-CRL-Distribution-Points	1961	string
 
