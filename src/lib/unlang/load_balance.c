@@ -310,9 +310,12 @@ selected_child:
 
 	/*
 	 *	Plain "load-balance".  Just do one child, and return the result directly back to the caller.
+	 *
+	 *	The load-balance frame is not resumed after the child runs.  Passing a NULL p_result means
+	 *	that the interpreter merges the result of the child into the load-balance frame.
 	 */
 	if (frame->instruction->type == UNLANG_TYPE_LOAD_BALANCE) {
-		if (unlang_interpret_push(p_result, request, redundant->start,
+		if (unlang_interpret_push(NULL, request, redundant->start,
 					  FRAME_CONF(RLM_MODULE_NOT_SET, UNLANG_SUB_FRAME), UNLANG_NEXT_STOP) < 0) {
 			RETURN_UNLANG_ACTION_FATAL;
 		}

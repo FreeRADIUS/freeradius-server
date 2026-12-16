@@ -1,0 +1,31 @@
+#
+# PRE: load-balance try
+#
+#  A "reject" from the child of a load-balance section is the result
+#  of the load-balance section, and stops the enclosing section.
+#
+#  Both children return "reject", so the test does not depend on
+#  which child is chosen.
+#
+string caught
+
+try {
+	load-balance {
+		reject
+		reject
+	}
+
+	#
+	#  The load-balance section returned "reject", so this is never run.
+	#
+	test_fail
+}
+catch reject {
+	caught := "yes"
+}
+
+if (caught != "yes") {
+	test_fail
+}
+
+success
