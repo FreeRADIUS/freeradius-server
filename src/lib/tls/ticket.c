@@ -147,7 +147,6 @@ request_t *tls_subrequest_alloc(request_t *parent, uint32_t packet_type, fr_valu
 }
 
 /** Serialize the session-state list and store it in the SSL_SESSION *
- *
  */
 int tls_ticket_app_data_set(request_t *request, SSL_SESSION *sess,
 				  fr_value_box_t const *session_id)
@@ -179,6 +178,14 @@ int tls_ticket_app_data_set(request_t *request, SSL_SESSION *sess,
 	for (vp = fr_pair_dcursor_init(&dcursor, &request->session_state_pairs);
 	     vp;
 	     vp = fr_dcursor_current(&dcursor)) {
+		/*
+		 *	Skip TLS-Client-Hello, which changes on every session.
+		 */
+		if (vp->da == attr_tls_client_hello) {
+			(void) fr_dcursor_next(&dcursor);
+			continue;
+		}
+
 		slen = fr_internal_encode_pair(&dbuff, &dcursor, NULL);
 		if (slen < 0) {
 			RPERROR("(TLS) Session ID %pV - Failed serialising session-state list", session_id);
