@@ -35,7 +35,7 @@ my $sql_host		= 'localhost';
 my $sql_user		= 'radius';
 my $sql_pass		= 'radpass';
 my $sql_database	= 'radius';
-my $sql_table		= 'dhcpippool';
+my $sql_table		= 'fr_ippool';
 my $pool_name		= '';
 my $insert_only 	= 0;
 
@@ -43,7 +43,7 @@ my $verbose;
 my $help;
 
 sub error {
-	print STDERR @_, "\n";	
+	print STDERR @_, "\n";
 	exit(64);
 }
 
@@ -106,33 +106,33 @@ my $dt_sql = DateTime::Format::DBI->new($handle);
 
 for my $lease ($leases->get_objects) {
 	next unless ($lease->binding_state && $lease->binding_state eq 'active');
-	
+
 	my($query, @result);
 	eval {
 		$query = $handle->prepare("
-			SELECT expiry_time, framedipaddress FROM $sql_table
+			SELECT expiry_time, address FROM $sql_table
 			WHERE pool_name = ?
-			AND pool_key = ?;"
+			AND owner = ?;"
 			, undef);
 
 		$query->bind_param(1, $pool_name);
 		$query->bind_param(2, $lease->mac_address);
-		
+
 		$query->execute();
-		
+
 		@result = $query->fetchrow_array();
 	};
-	
+
 	error($@) if $@;
-	
+
 	my $ends_isc = $dt_isc->parse_datetime($lease->ends =~ m{^(?:[0-9]+) (.+)});
-	
+
 	if (!$query->rows) {
 		eval {
 			$handle->do("
 				INSERT INTO $sql_table (
-					pool_name, framedipaddress,
-					expiry_time, pool_key)
+					pool_name, address,
+					expiry_time, owner)
 				VALUES (?, ?, ?, ?);"
 				, undef
 				, $pool_name
@@ -141,27 +141,27 @@ for my $lease ($leases->get_objects) {
 				, $lease->mac_address
 			);
 		};
-		
+
 		error($@) if $@;
-		
-		notice("MAC:'%s' inserted with IP:'%s'.", 
+
+		notice("MAC:'%s' inserted with IP:'%s'.",
 			$lease->mac_address, $lease->ip_address);
-		
+
 		next;
 	}
 
 	my $ends_sql = $dt_sql->parse_datetime($result[0]);
-	
+
 	if ($insert_only && (($result[1] ne $lease->ip_address) ||
 		(DateTime->compare($ends_sql, $ends_isc) < 0))) {
 
 		eval {
 			$handle->do("
 				UPDATE $sql_table
-				SET 
-					pool_key = ?, expiry_time = ?
+				SET
+					owner = ?, expiry_time = ?
 				WHERE pool_name = ?
-				AND framedipaddress = ?;"
+				AND address = ?;"
 				, undef
 				, $lease->mac_address
 				, $dt_sql->format_datetime($ends_isc)
@@ -169,7 +169,7 @@ for my $lease ($leases->get_objects) {
 				, $lease->ip_address
 			);
 		};
-		
+
 		error($@) if $@;
 
 		notice("MAC:'%s' updated. ISC-TS: '%s', SQL-TS: '%s', ISC-IP: '%s', SQL-IP: '%s'.",
@@ -178,10 +178,10 @@ for my $lease ($leases->get_objects) {
 			$dt_sql->format_datetime($ends_sql),
 			$lease->ip_address,
 			$result[1]);
-		
+
 		next;
 	}
-	
+
 	notice("MAC:'%s' skipped (no update %s). ",
 		$lease->mac_address, $insert_only ? 'allowed' : 'needed');
 }
