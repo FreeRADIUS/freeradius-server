@@ -165,6 +165,9 @@ static char const *tls_handshake_type_str[] = {
 #ifdef SSL3_MT_KEY_UPDATE
 	[SSL3_MT_KEY_UPDATE]			= "key_update",
 #endif
+#ifdef SSL3_MT_COMPRESSED_CERTIFICATE
+	[SSL3_MT_COMPRESSED_CERTIFICATE]	= "compressed_certificate",
+#endif
 #ifdef SSL3_MT_NEXT_PROTO
 	[SSL3_MT_NEXT_PROTO]			= "next_proto",
 #endif
