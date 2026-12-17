@@ -294,8 +294,11 @@ static unlang_action_t tls_connection_connected(request_t *request, void *uctx)
 
 	/*
 	 *	We've successfully run all ticket policies.  The connection can now carry application data.
+	 *	It may already have data which is left in `dirty_in`.  We also clear `pending`, because the
+	 *	available application data doesn't need another handshake round.
 	 */
 	conn->state = TLS_CONNECTION_CONNECTED;
+	conn->pending = false;
 	FR_TIMER_DELETE(&conn->timer_ev);
 
 	RDEBUG2("(TLS) %s - connection state is now %s", conn->name,
@@ -704,6 +707,14 @@ static unlang_action_t tls_connection_handshake(request_t *request, void *uctx)
 	TLS_CONNECTION_FUNC_SET(conn, tls_connection_handshake);
 
 	/*
+	 *	The peer can send data while a policy section is paused.  If there's an error or we're
+	 *	finished the handhsakes, then the `dirty_in` contents are the error / application data.  We
+	 *	clear `pending`, so that we can read the available data.
+	 */
+	if ((conn->tls_session->result == FR_TLS_RESULT_ERROR) ||
+	    fr_tls_session_is_init_finished(conn->tls_session)) conn->pending = false;
+
+	/*
 	 *	No record is waiting for OpenSSL, yield until the next
 	 *	record arrives.
 	 */
@@ -1065,11 +1076,15 @@ void fr_tls_connection_received(fr_tls_connection_t *conn, size_t data_len)
 	RDEBUG3("(TLS) Read %zu bytes from the connection", data_len);
 
 	/*
-	 *	Pushing a handshake round after the handshake has finished is
-	 *	a logic error.  See src/lib/tls/session.c.  Application data
-	 *	is not handled yet, so a record arriving now is an error.
+	 *	Before the connection is up, the peer can send application data as soon as the peer has
+	 *	finished its side of the handshake.  Because we may still be running a policy section, the
+	 *	data stays in `dirty_in`.
+	 *
+	 *	Once the connection is up, the application has to read the data.  Calls to this function are
+	 *	therefore an error.
+	 *
 	 */
-	if (fr_tls_session_is_init_finished(tls_session)) {
+	if (conn->state == TLS_CONNECTION_CONNECTED) {
 		REDEBUG("(TLS) Received %zu bytes of application data, which is not supported", data_len);
 		fr_tls_session_error_alert(request, tls_session,
 					   FR_ERROR_VALUE_RECORD_AFTER_HANDSHAKE, SSL_AD_UNEXPECTED_MESSAGE);
@@ -1078,8 +1093,9 @@ void fr_tls_connection_received(fr_tls_connection_t *conn, size_t data_len)
 	}
 
 	/*
-	 *	Hand the round over to the connection frame, which is currently yielded and waiting for the
-	 *	initial record.
+	 *	Tell the connection frame about the data.  If the frame is waiting for a record, the request is
+	 *	marked runnable.  Otherwise the frame looks at the data when the current policy section has
+	 *	finished.
 	 */
 	fr_tls_connection_wake(conn);
 }
