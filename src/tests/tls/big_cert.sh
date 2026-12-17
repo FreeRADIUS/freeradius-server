@@ -72,10 +72,13 @@ openssl req -new -newkey rsa:2048 -nodes -keyout "$BIG_KEY" -out "$BIG_CSR" \
 	-subj "/C=FR/ST=Radius/O=Example Inc./CN=Example Server Certificate" \
 	>> "$OPENSSL_LOG" 2>&1 || { cat "$OPENSSL_LOG"; fail "failed creating the key"; }
 
+#
+#  When stdin is a socket, openssl fails to read the CA key, even with -passin.
+#
 openssl x509 -req -in "$BIG_CSR" -CA "$CERTDIR/ca.pem" -CAkey "$CERTDIR/ca.key" \
 	-passin pass:whatever -CAcreateserial -CAserial "$OUTPUT/big_cert.srl" -days 2 \
 	-extfile "$BIG_EXT" -extensions big -out "$BIG_CERT" \
-	>> "$OPENSSL_LOG" 2>&1 || { cat "$OPENSSL_LOG"; fail "failed signing the certificate"; }
+	< /dev/null >> "$OPENSSL_LOG" 2>&1 || { cat "$OPENSSL_LOG"; fail "failed signing the certificate"; }
 
 size=$(openssl x509 -in "$BIG_CERT" -outform DER | wc -c | tr -d ' ')
 [ "$size" -gt 65000 ] || fail "the certificate is only $size octets"

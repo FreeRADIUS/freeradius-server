@@ -40,8 +40,7 @@
  *
  * This function will setup a TLS subrequest to run a virtual server section.
  *
- * @note FIXME - The result of these callback sections are ignored... We may
- *       want to change this in the future.
+ * @note The result of the section is ignored unless the caller passes a `resume` function.
  *
  * @param[out] child		to run as a subrequest of the parent.
  * @param[in] resume		Function to call after the virtual server

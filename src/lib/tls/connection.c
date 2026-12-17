@@ -180,6 +180,13 @@ static void tls_connection_check(fr_tls_connection_t *conn)
 	}
 
 	/*
+	 *	OpenSSL has finished the handshake, but `establish session { ... }` is still running, and can
+	 *	still refuse the session.  The frame checks the connection again when the section has finished
+	 *	its work.
+	 */
+	if (SSL_is_init_finished(tls_session->ssl) && (tls_session->result == FR_TLS_RESULT_IN_PROGRESS)) return;
+
+	/*
 	 *	The TLS handshake is continuing, OR it's done but
 	 *	there's still data to push to the peer.
 	 */

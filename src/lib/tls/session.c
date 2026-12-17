@@ -1742,7 +1742,34 @@ void fr_tls_session_close_send(request_t *request, fr_tls_session_t *session)
 	if (!bound) fr_tls_session_request_unbind(session->ssl);
 }
 
+/** Process the result of `establish session { ... }`
+ *
+ * The handshake has finished, and the records are now encrypted.  Because fr_tls_session_alert() cannot send
+ * an error alert in an encrypted record, the peer gets a `close_notify` instead.
+ */
+static unlang_action_t tls_establish_session_result(request_t *request, void *uctx)
+{
+	fr_tls_session_t	*tls_session = talloc_get_type_abort(uctx, fr_tls_session_t);
+	fr_pair_t		*vp;
+
+	vp = fr_pair_find_by_da(&request->reply_pairs, NULL, attr_tls_packet_type);
+	if (vp && (vp->vp_uint32 == enum_tls_packet_type_success->vb_uint32)) {
+		tls_session->result = FR_TLS_RESULT_SUCCESS;
+		return UNLANG_ACTION_CALCULATE_RESULT;
+	}
+
+	REDEBUG("(TLS) Closing the session, as 'establish session' failed");
+	fr_tls_session_error_add(request->parent, FR_ERROR_VALUE_ESTABLISH_SESSION_FAILED);
+
+	fr_tls_session_close_send(request->parent, tls_session);
+	tls_session->result = FR_TLS_RESULT_ERROR;
+
+	return UNLANG_ACTION_CALCULATE_RESULT;
+}
+
 /** Push an `establish session { ... }` call into the current request, using a subrequest
+ *
+ * tls_establish_session_result() sets `tls_session->result` once the section has finished.
  *
  * @param[in] request		The current request.
  * @param[in] conf		TLS configuration.
@@ -1763,12 +1790,19 @@ unlang_action_t tls_establish_session_push(request_t *request, fr_tls_conf_t *co
 					 &tls_session->session_id));
 
 	/*
+	 *	The section can yield, and can still refuse the session.  Until the section returns,
+	 *	tls_connection_check() must not tell the application that the connection is up.
+	 */
+	tls_session->result = FR_TLS_RESULT_IN_PROGRESS;
+
+	/*
 	 *	Allocate a child, and set it up to call
 	 *      the TLS virtual server.
 	 */
-	ua = fr_tls_call_push(child, NULL, conf, tls_session, false);
+	ua = fr_tls_call_push(child, tls_establish_session_result, conf, tls_session, false);
 	if (ua == UNLANG_ACTION_FAIL) {
 		talloc_free(child);
+		tls_session->result = FR_TLS_RESULT_ERROR;
 		return UNLANG_ACTION_FAIL;
 	}
 

@@ -209,8 +209,16 @@ cause the server to emit a warning.
 This section is run after the TLS session is established, and all TLS
 negotiation has finished.
 
-It is intended for logging session details such as TLS version or
-cipher suite.
+It is intended for logging session details such as TLS version, client
+hello, cipher suite, group information, etc.
+
+It also also be used for policy checks, to see if the connection is
+from the correct source.  In v3, these checks were done in the
+`Autz-Type New-TLS-Connection` section.
+
+This section should return 'ok', 'noop', or 'updated'.  If it instead
+returns any other code, the server closes the session, and runs `fail
+session`.
 
 ----
 ##	establish session {
@@ -218,8 +226,8 @@ cipher suite.
 
 ----
 
-This section is run when a TLS session has failed. i.e. it is run
-instead of "establish session".
+This section is run when a TLS session has failed, including session
+that were refused by a
 
 It is intended for logging session failure details.
 

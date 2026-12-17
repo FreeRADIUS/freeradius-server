@@ -241,3 +241,8 @@ VALUE	Error				DTLS-Handshake-Timeout		42
 #  The peer closed the connection.
 #
 VALUE	Error				Peer-Closed-Connection		43
+
+#
+#  `establish session` did not return `ok`, `noop`, or `updated`.
+#
+VALUE	Error				Establish-Session-Failed	44
