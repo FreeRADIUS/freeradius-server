@@ -53,7 +53,7 @@ int cbtls_client_hello(SSL *ssl, UNUSED int *al, UNUSED void *arg)
 		 *	one octet length of data, and then an array of uint16.
 		 */
 		if ((len < 3) || (tlsext[0] < 2) || ((tlsext[0] & 0x01) != 0) ||
-		    (len != (1 + tlsext[0]))) {
+		    (len != (size_t) (1 + tlsext[0]))) {
 			return SSL_CLIENT_HELLO_ERROR;
 		}
 		p = tlsext + 1;
