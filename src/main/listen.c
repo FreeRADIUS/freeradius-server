@@ -434,6 +434,12 @@ int rad_status_server(REQUEST *request)
 
 			RDEBUG("(TLS) Checking connection to see if it is authorized.");
 
+			/*
+			 *	This request was made from the packet, and
+			 *	doesn't have the TLS-* attributes.
+			 */
+			fr_pair_add(&request->state, fr_pair_list_copy(request->state_ctx, sock->request->state));
+
 			dval = dict_valbyname(autz_type, 0, "New-TLS-Connection");
 			if (dval) {
 				PTHREAD_MUTEX_UNLOCK(sock->mutex);
