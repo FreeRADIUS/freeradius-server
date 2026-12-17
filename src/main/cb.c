@@ -28,10 +28,19 @@ USES_APPLE_DEPRECATED_API	/* OpenSSL API has been deprecated by Apple */
 #include <ctype.h>
 
 #ifdef WITH_TLS
+#ifdef FR_TLS_CLIENT_HELLO_CB
+/** Record the TLS versions offered by the client
+ *
+ *  An SSL_CTX has only one ClientHello callback.  It is set once, when
+ *  the context is created, so any other ClientHello check (e.g. RADIUS/1.1
+ *  ALPN) has to call this function itself.
+ */
 int cbtls_client_hello(SSL *ssl, UNUSED int *al, UNUSED void *arg)
 {
 	REQUEST *request = SSL_get_ex_data(ssl, FR_TLS_EX_INDEX_REQUEST);
 	VALUE_PAIR *vp;
+
+	if (!request) return SSL_CLIENT_HELLO_SUCCESS;
 
 #ifdef TLS1_3_VERSION
 	const unsigned char *tlsext;
@@ -64,18 +73,17 @@ int cbtls_client_hello(SSL *ssl, UNUSED int *al, UNUSED void *arg)
 	} else
 #endif
 	{
-		vp = fr_pair_afrom_num(request->state_ctx, PW_TLS_SESSION_VERSION_CLIENT_SUPPORTED, 0);
-		if (vp) {
-			vp->vp_integer = SSL_client_hello_get0_legacy_version(ssl);
-			fr_pair_add(&request->state, vp);
-			RINDENT();
-			rdebug_pair(L_DBG_LVL_2, request, vp, NULL);
-			REXDENT();
-		}
+		MEM(vp = fr_pair_afrom_num(request->state_ctx, PW_TLS_SESSION_VERSION_CLIENT_SUPPORTED, 0));
+		vp->vp_integer = SSL_client_hello_get0_legacy_version(ssl);
+		fr_pair_add(&request->state, vp);
+		RINDENT();
+		rdebug_pair(L_DBG_LVL_2, request, vp, NULL);
+		REXDENT();
 	}
 
 	return SSL_CLIENT_HELLO_SUCCESS;
 }
+#endif	/* FR_TLS_CLIENT_HELLO_CB */
 
 void cbtls_info(SSL const *s, int where, int ret)
 {

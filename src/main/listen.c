@@ -1066,10 +1066,17 @@ static int radiusv11_server_alpn_cb(SSL *ssl,
 	return SSL_TLSEXT_ERR_ALERT_FATAL;
 }
 
-static int radiusv11_client_hello_cb(UNUSED SSL *s, int *alert, void *arg)
+static int radiusv11_client_hello_cb(SSL *s, int *alert, void *arg)
 {
 	rad_listen_t *this = arg;
 	listen_socket_t *sock = this->data;
+	int ret;
+
+	/*
+	 *	This callback replaces the one set in tls_init_ctx().  Run that one first.
+	 */
+	ret = cbtls_client_hello(s, alert, NULL);
+	if (ret != SSL_CLIENT_HELLO_SUCCESS) return ret;
 
 	/*
 	 *	The server_alpn_cb ran, and checked that the configured ALPN matches the negotiated one.
