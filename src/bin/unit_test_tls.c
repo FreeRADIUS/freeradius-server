@@ -709,9 +709,9 @@ static void tls_connection_recv_resume(fr_tls_connection_t *conn)
  * returns 0, this function suspends the read event.
  * tls_connection_recv_resume() then resumes the read event.
  *
- * For a datagram socket, when fr_tls_connection_recv_room() returns 0, this
- * function does not suspend the read event.  Instead, this function reads one
- * datagram, and discards that datagram.
+ * For a datagram socket, each read returns one datagram.  This function also
+ * suspends the read event for a datagram socket.  Because the socket is
+ * connected to one peer, the suspend does not affect any other peer.
  */
 static void _tls_connection_read(UNUSED fr_event_list_t *el, int fd, UNUSED int flags, void *uctx)
 {
@@ -719,16 +719,11 @@ static void _tls_connection_read(UNUSED fr_event_list_t *el, int fd, UNUSED int 
 	uint8_t			buf[SSL3_RT_MAX_PLAIN_LENGTH];
 	size_t			room;
 	ssize_t			slen;
-	bool			discard = false;
 
 	if (utt->done) return;
 
 	room = fr_tls_connection_recv_room(utt->conn);
-	if ((room == 0) && (utt->conn->tls_session->socket_type == SOCK_DGRAM)) {
-		discard = true;
-		room = sizeof(buf);
-
-	} else if (room == 0) {
+	if (room == 0) {
 		DEBUG3("No room for more data, waiting for OpenSSL to read what the connection holds");
 
 		if (fr_event_filter_update(utt->el, fd, FR_EVENT_FILTER_IO, pause_read) < 0) {
@@ -778,8 +773,6 @@ static void _tls_connection_read(UNUSED fr_event_list_t *el, int fd, UNUSED int 
 
 		return;
 	}
-
-	if (discard) return;
 
 	fr_tls_connection_recv(utt->conn, buf, (size_t) slen);
 }

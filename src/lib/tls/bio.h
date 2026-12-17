@@ -59,8 +59,10 @@ typedef struct fr_tls_bio_dbuff_s fr_tls_bio_dbuff_t;
  * it stops the server from holding unbounded state.  A handshake
  * flight is a handful of datagrams even at the smallest possible MTU.
  * Any write which would exceed this limit fails, rather than growing
- * the queue.  The caller discards any received datagram which would
- * exceed this limit.
+ * the queue.  When the queue is full, fr_tls_connection_recv_room()
+ * returns 0, and the caller stops reading the socket.
+ * fr_tls_connection_recv() discards any datagram which would exceed
+ * this limit.
  */
 #define FR_TLS_MAX_DATAGRAMS (256)
 

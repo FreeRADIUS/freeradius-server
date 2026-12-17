@@ -189,8 +189,8 @@ struct fr_tls_connection_s {
 							///< complete the handshake.  The connection fails only
 							///< if the handshake reads that record and then
 							///< determines it needs another record.
-	bool			recv_blocked;		//!< `dirty_in` is full, and we're waiting for `recv_resume`.
-							///< Only set for stream connections.
+	bool			recv_blocked;		//!< There is not enough room for more data, and the
+							///< application waits for `recv_resume`.
 
 	void			*uctx;			//!< Context for the callback functions below.
 							///< The callbacks read `conn->uctx` rather than

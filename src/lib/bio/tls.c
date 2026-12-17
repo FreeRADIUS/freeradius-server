@@ -853,9 +853,10 @@ static void fr_bio_tls_conn_recv_resume(fr_tls_connection_t *conn)
  *  This function only reads the fd.  The read goes straight into `dirty_in`, and `fr_tls_connection_received()`
  *  passes the octets to the TLS connection.
  *
- *  `fr_tls_connection_recv_room()` limits each read to the free space in `dirty_in`.  When `dirty_in` has no
- *  free space, we pause reads, so that the event loop does not keep reporting that the fd is readable.  For
- *  DTLS, we discard one datagram when the free space is less than `max_datagram_len`.
+ *  `fr_tls_connection_recv_room()` limits each read to the free space in `dirty_in`.  When there is not
+ *  enough room for more data, we pause reads, so that the event loop stops reading the FD.  For DTLS, a full
+ *  datagram queue also pauses reads.  The data waits in the socket.  Because a DTLS socket is connected to
+ *  one peer, the pause does not affect any other connection.
  */
 static void fr_bio_tls_el_read(UNUSED fr_event_list_t *el, UNUSED int fd, UNUSED int flags, void *uctx)
 {
@@ -864,20 +865,11 @@ static void fr_bio_tls_el_read(UNUSED fr_event_list_t *el, UNUSED int fd, UNUSED
 	fr_dbuff_t	*dirty_in;
 	size_t		room;
 	ssize_t		slen;
-	bool		discard = false;
-	uint8_t		unused[1];
 
 	room = fr_tls_connection_recv_room(my->conn);
 	dirty_in = my->conn->tls_session->dirty_in;
 
-	/*
-	 *	Reading any part of a datagram removes the whole datagram from the socket.
-	 */
-	if ((room == 0) && (my->conn->tls_session->socket_type == SOCK_DGRAM)) {
-		discard = true;
-		room = sizeof(unused);
-
-	} else if (room == 0) {
+	if (room == 0) {
 		if (fr_event_filter_update(my->el, my->fd, FR_EVENT_FILTER_IO, pause_read) < 0) {
 			fr_tls_connection_failed(my->conn, TLS_CONNECTION_FAIL_APPLICATION);
 			return;
@@ -888,10 +880,8 @@ static void fr_bio_tls_el_read(UNUSED fr_event_list_t *el, UNUSED int fd, UNUSED
 	}
 
 	while (true) {
-		slen = next->read(next, NULL, discard ? unused : fr_dbuff_current(dirty_in), room);
+		slen = next->read(next, NULL, fr_dbuff_current(dirty_in), room);
 		if (slen > 0) {
-			if (discard) return;
-
 			fr_dbuff_advance(dirty_in, (size_t) slen);
 			fr_tls_connection_received(my->conn, (size_t) slen);
 			return;
