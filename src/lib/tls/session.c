@@ -1858,6 +1858,18 @@ unlang_action_t fr_tls_session_fail_session(request_t *request, fr_tls_session_t
 	return ua;
 }
 
+static inline void tls_session_state_add(request_t *request, fr_dict_attr_t const *da, char const *str)
+{
+	fr_pair_t *vp;
+
+	if (!str) return;
+
+	MEM(pair_update_session_state(&vp, da) >= 0);
+	fr_pair_value_strdup(vp, str, false);
+	RDEBUG2("(TLS) session-state.%pP", vp);
+
+}
+
 /** Finish off a handshake round, possibly adding attributes to the request
  *
  */
@@ -1884,8 +1896,7 @@ static unlang_action_t tls_session_async_handshake_done_round(request_t *request
 	if (!tls_session->init_finished_processed && SSL_is_init_finished(tls_session->ssl)) {
 		SSL_CIPHER const	*cipher;
 		fr_pair_t		*vp;
-		char const		*version;
-
+		char const		*str;
 		char cipher_desc[256], cipher_desc_clean[256];
 		char *p = cipher_desc, *q = cipher_desc_clean;
 
@@ -1924,20 +1935,37 @@ static unlang_action_t tls_session_async_handshake_done_round(request_t *request
 
 		RDEBUG2("(TLS) Adding TLS session information to request");
 		RINDENT();
-		MEM(pair_update_session_state(&vp, attr_tls_session_cipher_suite) >= 0);
-		fr_pair_value_strdup(vp,  SSL_CIPHER_get_name(cipher), false);
-		RDEBUG2("(TLS) session-state.%pP", vp);
+		tls_session_state_add(request, attr_tls_session_cipher_suite, SSL_CIPHER_get_name(cipher));
 
 		if (((size_t)tls_session->info.version >= NUM_ELEMENTS(tls_version_str)) ||
 		    !tls_version_str[tls_session->info.version]) {
-			version = "UNKNOWN";
+			str = "UNKNOWN";
 		} else {
-			version = tls_version_str[tls_session->info.version];
+			str = tls_version_str[tls_session->info.version];
 		}
 
-		MEM(pair_update_session_state(&vp, attr_tls_session_version) >= 0);
-		fr_pair_value_strdup(vp, version, false);
-		RDEBUG2("(TLS) session-state.%pP", vp);
+		tls_session_state_add(request, attr_tls_session_version, str);
+
+		/*
+		 *	The name of a TLS 1.3 cipher suite doesn't include the key exchange or the signature,
+		 *	so we need to record them separately.
+		 */
+#if OPENSSL_VERSION_NUMBER >= 0x30200000L
+		/*
+		 *	RSA key exchange doesn't use a group.
+		 */
+		tls_session_state_add(request, attr_tls_session_key_exchange_group, SSL_get0_group_name(tls_session->ssl));
+#endif
+
+#if OPENSSL_VERSION_NUMBER >= 0x30500000L
+		/*
+		 *	The peer doesn't sign the handshake if it has no certificate, or if the session was
+		 *	resumed.
+		 */
+		if ((SSL_get0_peer_signature_name(tls_session->ssl, &str) == 1) && str) {
+			tls_session_state_add(request, attr_tls_session_peer_signature_scheme, str);
+		}
+#endif
 		REXDENT();
 
 		/*

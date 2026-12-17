@@ -179,9 +179,12 @@ int tls_ticket_app_data_set(request_t *request, SSL_SESSION *sess,
 	     vp;
 	     vp = fr_dcursor_current(&dcursor)) {
 		/*
-		 *	Skip TLS-Client-Hello, which changes on every session.
+		 *	Skip ClientHello, key exchange group and the signature scheme, which change on every
+		 *	session.
 		 */
-		if (vp->da == attr_tls_client_hello) {
+		if ((vp->da == attr_tls_client_hello) ||
+		    (vp->da == attr_tls_session_key_exchange_group) ||
+		    (vp->da == attr_tls_session_peer_signature_scheme)) {
 			(void) fr_dcursor_next(&dcursor);
 			continue;
 		}

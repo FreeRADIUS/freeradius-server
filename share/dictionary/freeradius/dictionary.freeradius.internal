@@ -463,6 +463,8 @@ ATTRIBUTE	TLS-Session-Certificate-File		1934	string
 ATTRIBUTE	TLS-Session-Require-Client-Certificate	1935	bool
 ATTRIBUTE	TLS-PSK-Key				1936	octets	secret
 ATTRIBUTE	TLS-ALPN				1937	string
+ATTRIBUTE	TLS-Session-Key-Exchange-Group		1938	string
+ATTRIBUTE	TLS-Session-Peer-Signature-Scheme	1939	string
 
 # Set and retrieved by EAP-TLS code
 ATTRIBUTE	TLS-OCSP-Cert-Valid			1943	integer
@@ -536,10 +538,14 @@ ATTRIBUTE	Cast-Time-Res-Nano-Sec			1960	time_delta	precision=nanoseconds
 
 ATTRIBUTE	TLS-Client-Hello			1961	tlv
 ATTRIBUTE	TLS-Version				.1	uint16
+VALUE	TLS-Version		SSL2.0				0x0002
+VALUE	TLS-Version		SSL3.0				0x0300
 VALUE	TLS-Version		TLS1.0				0x0301
 VALUE	TLS-Version		TLS1.1				0x0302
 VALUE	TLS-Version		TLS1.2				0x0303
 VALUE	TLS-Version		TLS1.3				0x0304
+VALUE	TLS-Version		DTLS1.2				0xfefd
+VALUE	TLS-Version		DTLS1.0				0xfeff
 
 ATTRIBUTE	Cipher					.2	string
 
@@ -572,6 +578,9 @@ VALUE	Signature-Algorithm	ecdsa_brainpoolP384r1_sha384	0x081b
 VALUE	Signature-Algorithm	ecdsa_brainpoolP512r1_sha512	0x081c
 VALUE	Signature-Algorithm	gost2012_256_intrinsic		0x0840
 VALUE	Signature-Algorithm	gost2012_512_intrinsic		0x0841
+VALUE	Signature-Algorithm	mldsa44				0x0904
+VALUE	Signature-Algorithm	mldsa65				0x0905
+VALUE	Signature-Algorithm	mldsa87				0x0906
 VALUE	Signature-Algorithm	gost2001_gost94			0xeded
 VALUE	Signature-Algorithm	gost2012_256_gost2012		0xeeee
 VALUE	Signature-Algorithm	gost2012_512_gost2012		0xefef
@@ -622,6 +631,12 @@ VALUE	Supported-Group		ffdhe3072			257
 VALUE	Supported-Group		ffdhe4096			258
 VALUE	Supported-Group		ffdhe6144			259
 VALUE	Supported-Group		ffdhe8192			260
+VALUE	Supported-Group		MLKEM512			512
+VALUE	Supported-Group		MLKEM768			513
+VALUE	Supported-Group		MLKEM1024			514
+VALUE	Supported-Group		SecP256r1MLKEM768		4587
+VALUE	Supported-Group		X25519MLKEM768			4588
+VALUE	Supported-Group		SecP384r1MLKEM1024		4589
 VALUE	Supported-Group		X25519Kyber768Draft00		25497
 VALUE	Supported-Group		SecP256r1Kyber768Draft00	25498
 VALUE	Supported-Group		arbitrary_explicit_prime_curves	0xFF01
