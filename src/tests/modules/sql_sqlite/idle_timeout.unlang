@@ -6,6 +6,19 @@
 #  connection, and "query_only" is a setting of that connection, so a
 #  new connection reads it as 0.
 #
+
+#
+#  SQLite on CentOS 7 doesn't return anything in response to PRAGMA query_only
+#  so we first check if we get a response, before the real test.
+#
+update {
+	&Tmp-String-0 := "%{sql_idle:PRAGMA query_only}"
+}
+if (&Tmp-String-0 == "") {
+	test_pass
+	return
+}
+
 update {
 	&Tmp-String-0 := "%{sql_idle:PRAGMA query_only = 1}"
 	&Tmp-String-1 := "%{sql_idle_reuse:PRAGMA query_only = 1}"
