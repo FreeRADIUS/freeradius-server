@@ -616,7 +616,7 @@ ATTRIBUTE	TLS-Session-Lifetime			1943	integer
 ATTRIBUTE	TLS-Session-Expiry			1944	date
 
 # Set by EAP-TLS code
-ATTRIBUTE	TLS-OCSP-Cert-Valid			1943	integer
+ATTRIBUTE	TLS-OCSP-Cert-Valid			1945	integer
 VALUE	TLS-OCSP-Cert-Valid		unknown			3
 VALUE	TLS-OCSP-Cert-Valid		skipped			2
 VALUE	TLS-OCSP-Cert-Valid		yes			1
