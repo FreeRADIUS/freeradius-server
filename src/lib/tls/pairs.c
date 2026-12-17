@@ -583,6 +583,15 @@ static int fr_tls_extension_decode(request_t *request, fr_pair_t *container, uin
 		return -1;
 	}
 
+	/*
+	 *	The loop below reads `dlen` octets at a time.  If the length isn't a multiple of `dlen`, then
+	 *	the extension is invalid.
+	 */
+	if ((extension_len % dlen) != 0) {
+		REDEBUG("(TLS) Invalid length %zu in %s extension", extension_len, da->name);
+		return -1;
+	}
+
 	data = extension + hlen;
 
 	for (i = 0; i < extension_len; i += dlen) {
@@ -608,10 +617,18 @@ static int fr_tls_extension_decode(request_t *request, fr_pair_t *container, uin
 
 /** Callback to extract pairs from a Client Hello
  *
+ * The pairs go into the session-state list of the parent request, or of the request itself when the
+ * request has no parent.
+ *
+ * @param[in] ssl	to read the Client Hello from.  Must be inside the ClientHello callback.
+ * @param[in] request	which is running the TLS handshake.
+ * @return
+ *	- SSL_CLIENT_HELLO_SUCCESS on success.
+ *	- SSL_CLIENT_HELLO_ERROR if the Client Hello is malformed.
  */
 int fr_tls_session_client_hello_pairs(SSL *ssl, request_t *request)
 {
-	request_t		*parent = request->parent;
+	request_t		*state;
 	uint8_t	const		*ciphers, *extension;
 	int			i, *extensions = NULL;
 	size_t			data_size, j;
@@ -620,12 +637,16 @@ int fr_tls_session_client_hello_pairs(SSL *ssl, request_t *request)
 	STACK_OF(SSL_CIPHER)	*scsvs;
 	fr_pair_t		*container, *vp;
 
-	fr_assert(parent);
+	/*
+	 *	RADIUS/TLS connections have no parent, and put the data into their own request.
+	 *	EAP methods run the TLS handshake in a subrequest, so the data goes into the parent.
+	 */
+	state = request->parent ? request->parent : request;
 
-	container = fr_pair_find_by_da(&parent->session_state_pairs, NULL, attr_tls_client_hello);
+	container = fr_pair_find_by_da(&state->session_state_pairs, NULL, attr_tls_client_hello);
 	if (container) return SSL_CLIENT_HELLO_SUCCESS;
 
-	MEM(container = fr_pair_afrom_da(parent->session_state_ctx, attr_tls_client_hello));
+	MEM(container = fr_pair_afrom_da(state->session_state_ctx, attr_tls_client_hello));
 
 	data_size = SSL_client_hello_get0_ciphers(ssl, &ciphers);
 	if (SSL_bytes_to_cipher_list(ssl, ciphers, data_size,
@@ -702,11 +723,16 @@ int fr_tls_session_client_hello_pairs(SSL *ssl, request_t *request)
 	/*
 	 *	This is the version being negotiated by the client, but tops at	1.2.
 	 *	After that the supported_versions extension is where the real value is.
+	 *
+	 *	When the client sends supported_versions, the legacy version is not
+	 *	used to negotiate the version, so we don't record it.
 	 */
-	fr_pair_append_by_da(container, &vp, &container->vp_group, attr_tls_client_hello_tls_version);
-	vp->vp_uint16 = SSL_client_hello_get0_legacy_version(ssl);
+	if (!fr_pair_find_by_da(&container->vp_group, NULL, attr_tls_client_hello_tls_version)) {
+		fr_pair_append_by_da(container, &vp, &container->vp_group, attr_tls_client_hello_tls_version);
+		vp->vp_uint16 = SSL_client_hello_get0_legacy_version(ssl);
+	}
 
-	fr_pair_append(&parent->session_state_pairs, container);
+	fr_pair_append(&state->session_state_pairs, container);
 
 	return SSL_CLIENT_HELLO_SUCCESS;
 }
