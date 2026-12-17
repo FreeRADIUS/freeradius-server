@@ -642,6 +642,70 @@ static bool test_partial_reply(fr_bio_t *dedup, fr_bio_t *stub, uint8_t *buffer,
 	return (test_write_resume(dedup) == 0) && (stub_bytes == 1);
 }
 
+/** Flush a four byte write, when the stub transport has accepted one byte, and accepts one byte at a time.
+ */
+static void test_flush_one_byte(fr_bio_t *dedup)
+{
+	TEST_CASE("a flush which writes only part of the remaining data reports that writes are still blocked");
+	TEST_CHECK_RET((int) fr_bio_write(dedup, NULL, NULL, SIZE_MAX), (int) fr_bio_error(IO_WOULD_BLOCK));
+	TEST_CHECK_RET((int) stub_bytes, 2);
+	TEST_CHECK_RET((int) fr_bio_write(dedup, NULL, NULL, SIZE_MAX), (int) fr_bio_error(IO_WOULD_BLOCK));
+	TEST_CHECK_RET((int) stub_bytes, 3);
+
+	TEST_CASE("the flush which writes the last byte reports that nothing is left to write");
+	TEST_CHECK_RET((int) fr_bio_write(dedup, NULL, NULL, SIZE_MAX), 0);
+	TEST_CHECK_RET((int) stub_bytes, 4);
+}
+
+/** A flush returns 0 only after all of a partially written reply has been written.
+ */
+static void test_flush_partial(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = {};
+	fr_bio_t		*dedup, *stub;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+	stub = fr_bio_next(dedup);
+
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	if (!saved_item) goto done;
+
+	stub->write = stub_write_one;
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, saved_item), 1);
+	test_flush_one_byte(dedup);
+
+	TEST_CASE("the dedup entry then expires once the lifetime is over");
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(expired_count, 1);
+
+done:
+	talloc_free(ctx);
+}
+
+/** A flush returns 0 only after all of some partially written data, which has no dedup entry, has been written.
+ */
+static void test_flush_partial_untracked(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = {};
+	fr_bio_t		*dedup;
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	fr_bio_next(dedup)->write = stub_write_one;
+	TEST_CHECK(fr_bio_write(dedup, &packet_ctx, reply, sizeof(reply)) > 0);
+	test_flush_one_byte(dedup);
+
+done:
+	talloc_free(ctx);
+}
+
 /** fr_bio_dedup_respond() writes no reply for an entry marked with fr_bio_dedup_no_reply(), and the entry
  *  expires with reason FR_BIO_DEDUP_NO_REPLY.
  */
@@ -1961,6 +2025,8 @@ TEST_LIST = {
 	{ "resume_partial",		test_resume_partial },
 	{ "flush_sends_pending",	test_flush_sends_pending },
 	{ "flush_blocks_again",		test_flush_blocks_again },
+	{ "flush_partial",		test_flush_partial },
+	{ "flush_partial_untracked",	test_flush_partial_untracked },
 	{ "no_reply_expires",		test_no_reply_expires },
 	{ "no_reply_write",		test_no_reply_write },
 	{ "conflict_active",		test_conflict_active },

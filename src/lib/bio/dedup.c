@@ -773,6 +773,11 @@ static int fr_bio_dedup_buffer_save(fr_bio_dedup_t *my, uint8_t const *buffer, s
 
 /** Write data from our local buffer to the next bio.
  *
+ * @return
+ *	- >0 all of the buffered data has been written
+ *	- 0 the next bio returned 0, and wrote nothing
+ *	- IO_WOULD_BLOCK there is still data in the buffer
+ *	- <0 on any other error
  */
 static ssize_t fr_bio_dedup_buffer_write(fr_bio_dedup_t *my)
 {
@@ -798,11 +803,12 @@ static ssize_t fr_bio_dedup_buffer_write(fr_bio_dedup_t *my)
 
 	/*
 	 *	Still data in the buffer.  We can't send more packets until we finish writing this one.
+	 *	Return that we're blocked.
 	 */
-	if (fr_bio_buf_used(&my->buffer) > 0) return 0;
+	if (fr_bio_buf_used(&my->buffer) > 0) return fr_bio_error(IO_WOULD_BLOCK);
 
 	/*
-	 *	We're done.  Reset the buffer and clean up our cached partial packet.
+	 *	We've written all of the data.  Reset the buffer and clean up our cached partial packet.
 	 */
 	fr_bio_buf_reset(&my->buffer);
 
