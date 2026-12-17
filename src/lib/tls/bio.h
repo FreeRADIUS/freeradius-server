@@ -52,13 +52,15 @@ RCSIDH(bio_h, "$Id$")
  */
 typedef struct fr_tls_bio_dbuff_s fr_tls_bio_dbuff_t;
 
-/** Window of datagrams which can be in a TLS BIO, but not yet written.
+/** Window of datagrams which can wait in a TLS BIO, either to be
+ * sent, or to be read by OpenSSL.
  *
  * The cap serves the same purpose as FR_TLS_MAX_ROUNDS in session.h:
  * it stops the server from holding unbounded state.  A handshake
  * flight is a handful of datagrams even at the smallest possible MTU.
  * Any write which would exceed this limit fails, rather than growing
- * the queue.
+ * the queue.  The caller discards any received datagram which would
+ * exceed this limit.
  */
 #define FR_TLS_MAX_DATAGRAMS (256)
 
@@ -92,6 +94,10 @@ int		fr_tls_bio_dbuff_datagram_init(fr_tls_bio_dbuff_t *bd);
 size_t		fr_tls_bio_dbuff_datagram_len(fr_tls_bio_dbuff_t *bd);
 
 void		fr_tls_bio_dbuff_datagram_sent(fr_tls_bio_dbuff_t *bd);
+
+bool		fr_tls_bio_dbuff_datagram_full(fr_tls_bio_dbuff_t const *bd);
+
+int		fr_tls_bio_dbuff_datagram_received(fr_tls_bio_dbuff_t *bd, size_t len);
 
 int		fr_tls_bio_init(void);
 

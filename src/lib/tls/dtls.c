@@ -214,8 +214,13 @@ int fr_dtls_session_init(fr_tls_session_t *tls_session, fr_tls_conf_t const *con
 	 *	stream, so without this the boundaries between them are
 	 *	lost, and the application would send a whole flight as one
 	 *	oversized datagram.
+	 *
+	 *	OpenSSL also expects each BIO_read() to return one datagram.
+	 *	Several datagrams can be waiting, because datagrams can
+	 *	arrive while a policy section is paused.
 	 */
-	if (fr_tls_bio_dbuff_datagram_init(tls_session->from_ssl) < 0) {
+	if ((fr_tls_bio_dbuff_datagram_init(tls_session->from_ssl) < 0) ||
+	    (fr_tls_bio_dbuff_datagram_init(tls_session->into_ssl) < 0)) {
 		fr_strerror_const("Failed initialising the datagram queue");
 		return -1;
 	}

@@ -526,6 +526,22 @@ static inline CC_HINT(nonnull) void fr_tls_session_datagram_sent(fr_tls_session_
 	fr_tls_bio_dbuff_datagram_sent(tls_session->from_ssl);
 }
 
+/** Record the length of one datagram which the caller wrote into `dirty_in`
+ *
+ * For a datagram session, every write to `dirty_in` must be followed by a call to this function, so that
+ * OpenSSL reads one datagram at a time.  For a stream session, this function does nothing.
+ *
+ * @param[in] tls_session	which received the datagram.
+ * @param[in] len		of the datagram.  Must be greater than zero.
+ * @return
+ *	- 0 on success.
+ *	- -1 when too many datagrams are waiting.  fr_tls_connection_recv_room() checks for that case.
+ */
+static inline CC_HINT(nonnull) int fr_tls_session_datagram_received(fr_tls_session_t *tls_session, size_t len)
+{
+	return fr_tls_bio_dbuff_datagram_received(tls_session->into_ssl, len);
+}
+
 int 		fr_tls_session_password_cb(char *buf, int num, int rwflag, void *userdata);
 
 unsigned int	fr_tls_session_psk_client_cb(SSL *ssl, UNUSED char const *hint,

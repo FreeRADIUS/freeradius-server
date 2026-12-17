@@ -404,6 +404,159 @@ static void test_enable_is_idempotent(void)
 	talloc_free(bd);
 }
 
+/** Write one datagram into the dbuff, in the same way as a read from a socket
+ */
+static void datagram_receive(fr_tls_bio_dbuff_t *bd, uint8_t fill, size_t len)
+{
+	uint8_t buf[1024];
+
+	fr_assert(len <= sizeof(buf));
+	memset(buf, fill, len);
+
+	TEST_CHECK(fr_dbuff_in_memcpy(fr_tls_bio_dbuff_in(bd), buf, len) == (ssize_t) len);
+	TEST_CHECK(fr_tls_bio_dbuff_datagram_received(bd, len) == 0);
+}
+
+/** Read from the bio, and check that one read returns exactly `len` octets of `fill`
+ */
+static void datagram_read_check(BIO *bio, uint8_t fill, size_t len)
+{
+	uint8_t	buf[1024];
+	size_t	i;
+
+	memset(buf, 0, sizeof(buf));
+	TEST_CHECK_LEN((size_t) BIO_read(bio, buf, sizeof(buf)), len);
+
+	for (i = 0; i < len; i++) if (buf[i] != fill) break;
+	TEST_CHECK_LEN(i, len);
+}
+
+/** One read returns one datagram, even when several datagrams are waiting
+ */
+static void test_read_one_datagram(void)
+{
+	fr_tls_bio_dbuff_t	*bd = NULL;
+	BIO			*bio;
+	uint8_t			buf[16];
+
+	bio = datagram_bio_alloc(&bd);
+	if (!bio) return;
+
+	datagram_receive(bd, 'a', 10);
+	datagram_receive(bd, 'b', 300);
+	datagram_receive(bd, 'c', 1);
+
+	datagram_read_check(bio, 'a', 10);
+	datagram_read_check(bio, 'b', 300);
+	datagram_receive(bd, 'd', 20);
+	datagram_read_check(bio, 'c', 1);
+	datagram_read_check(bio, 'd', 20);
+
+	/*
+	 *	An empty buffer asks OpenSSL to try again later.
+	 */
+	TEST_CHECK(BIO_read(bio, buf, sizeof(buf)) == -1);
+	TEST_CHECK(BIO_should_retry(bio) != 0);
+
+	talloc_free(bd);
+}
+
+/** A short read discards the rest of that datagram, and keeps the next datagram
+ */
+static void test_short_read_discards_rest(void)
+{
+	fr_tls_bio_dbuff_t	*bd = NULL;
+	BIO			*bio;
+	uint8_t			buf[16];
+
+	bio = datagram_bio_alloc(&bd);
+	if (!bio) return;
+
+	datagram_receive(bd, 'a', 100);
+	datagram_receive(bd, 'b', 50);
+
+	TEST_CHECK(BIO_read(bio, buf, sizeof(buf)) == sizeof(buf));
+	datagram_read_check(bio, 'b', 50);
+
+	TEST_CHECK(fr_dbuff_remaining(fr_tls_bio_dbuff_out(bd)) == 0);
+
+	talloc_free(bd);
+}
+
+/** In a buffer of fixed size, a read frees the space for the next datagram
+ */
+static void test_read_frees_space(void)
+{
+	fr_tls_bio_dbuff_t	*bd = NULL;
+	BIO			*bio;
+	uint8_t			i;
+
+	tls_bio_test_init();
+
+	bio = fr_tls_bio_dbuff_alloc(&bd, NULL, NULL, 64, 64, true);
+	TEST_CHECK(bio != NULL);
+	if (!bio) return;
+	TEST_CHECK(fr_tls_bio_dbuff_datagram_init(bd) == 0);
+
+	datagram_receive(bd, 0, 30);
+	for (i = 1; i < 100; i++) {
+		datagram_receive(bd, i, 30);
+		datagram_read_check(bio, i - 1, 30);
+	}
+	datagram_read_check(bio, i - 1, 30);
+
+	TEST_CHECK_LEN(fr_dbuff_extend_lowat(NULL, fr_tls_bio_dbuff_in(bd), 64), 64);
+
+	talloc_free(bd);
+}
+
+/** The caller can see when the queue is full, and a read makes room in the queue
+ */
+static void test_receive_cap(void)
+{
+	fr_tls_bio_dbuff_t	*bd = NULL;
+	BIO			*bio;
+	size_t			i;
+
+	bio = datagram_bio_alloc(&bd);
+	if (!bio) return;
+
+	for (i = 0; i < FR_TLS_MAX_DATAGRAMS; i++) {
+		TEST_CHECK(!fr_tls_bio_dbuff_datagram_full(bd));
+		datagram_receive(bd, (uint8_t) i, 2);
+	}
+	TEST_CHECK(fr_tls_bio_dbuff_datagram_full(bd));
+	TEST_CHECK(fr_tls_bio_dbuff_datagram_received(bd, 2) == -1);
+
+	datagram_read_check(bio, 0, 2);
+	TEST_CHECK(!fr_tls_bio_dbuff_datagram_full(bd));
+	datagram_receive(bd, 'z', 3);
+
+	for (i = 1; i < FR_TLS_MAX_DATAGRAMS; i++) datagram_read_check(bio, (uint8_t) i, 2);
+	datagram_read_check(bio, 'z', 3);
+
+	talloc_free(bd);
+}
+
+/** Without datagram mode, one read returns everything, and recording a length does nothing
+ */
+static void test_stream_read_joins(void)
+{
+	fr_tls_bio_dbuff_t	*bd = NULL;
+	BIO			*bio;
+
+	bio = stream_bio_alloc(&bd);
+	TEST_CHECK(bio != NULL);
+	if (!bio) return;
+
+	datagram_receive(bd, 'a', 10);
+	datagram_receive(bd, 'a', 20);
+	TEST_CHECK(!fr_tls_bio_dbuff_datagram_full(bd));
+	datagram_read_check(bio, 'a', 30);
+
+	talloc_free(bd);
+}
+
 TEST_LIST = {
 	{ "stream_has_no_boundaries",		test_stream_has_no_boundaries },
 	{ "one_write_one_datagram",		test_one_write_one_datagram },
@@ -415,5 +568,10 @@ TEST_LIST = {
 	{ "partial_write_records_nothing",	test_partial_write_records_nothing },
 	{ "clear_discards_boundaries",		test_clear_discards_boundaries },
 	{ "enable_is_idempotent",		test_enable_is_idempotent },
+	{ "read_one_datagram",			test_read_one_datagram },
+	{ "short_read_discards_rest",		test_short_read_discards_rest },
+	{ "read_frees_space",			test_read_frees_space },
+	{ "receive_cap",			test_receive_cap },
+	{ "stream_read_joins",			test_stream_read_joins },
 	TEST_TERMINATOR
 };

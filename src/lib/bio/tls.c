@@ -501,7 +501,7 @@ static bool fr_bio_tls_pending(fr_bio_tls_t *my)
 	    (SSL_pending(tls_session->ssl) > 0)) return true;
 
 	/*
-	 *	For DTLS, one read by OpenSSL can take many records from `dirty_in`.  OpenSSL then decrypts
+	 *	For DTLS, OpenSSL reads one datagram, which can hold many records.  OpenSSL then decrypts
 	 *	one record at a time.  SSL_pending() doesn't cound the records which are still encrypted.
 	 *
 	 *	For TLS, SSL_has_pending() is also true for a partial record, which needs more data from the
@@ -684,6 +684,16 @@ static ssize_t fr_bio_tls_read(fr_bio_t *bio, void *packet_ctx, void *buffer, si
 		 *	`room` limits the read to the free space in `dirty_in`.
 		 */
 		fr_dbuff_advance(tls_session->dirty_in, (size_t) rcode);
+
+		/*
+		 *	OpenSSL has already read everything in `dirty_in`.  Because the queue was empty, this
+		 *	check is only for safety.
+		 */
+		if (fr_tls_session_datagram_received(tls_session, (size_t) rcode) < 0) {
+			fr_strerror_const("Too many datagrams are waiting for OpenSSL");
+			(void) fr_bio_shutdown(&my->bio);
+			return fr_bio_error(BUFFER_FULL);
+		}
 	}
 }
 
@@ -998,6 +1008,10 @@ static int fr_bio_tls_handshake_start(fr_bio_tls_t *my)
 	if (my->clienthello) {
 		if (fr_dbuff_in_memcpy_partial(conn->tls_session->dirty_in, my->clienthello, my->clienthello_len) != my->clienthello_len) {
 			fr_strerror_printf("The ClientHello packet (%zu octets) does not fit in the TLS buffer", my->clienthello_len);
+			return -1;
+		}
+		if (fr_tls_session_datagram_received(conn->tls_session, my->clienthello_len) < 0) {
+			fr_strerror_const("Failed recording the length of the ClientHello packet");
 			return -1;
 		}
 		TALLOC_FREE(my->clienthello);

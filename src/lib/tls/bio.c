@@ -41,9 +41,9 @@ struct fr_tls_bio_dbuff_s {
 	fr_dbuff_uctx_talloc_t	tctx;		//!< extra talloc information for the dbuff.
 	bool			free_buff;	//!< Free the talloced buffer when this structure is freed.
 
-	size_t			*datagram;	//!< array of lengths of the datagrams to be sent.
-	size_t			datagram_head;	//!< Index of the next datagram to send
-	size_t			datagram_used;	//!< How many datagrams need to be sent after "head".
+	size_t			*datagram;	//!< array of lengths of the datagrams in the buffer.
+	size_t			datagram_head;	//!< Index of the next datagram to send, or for OpenSSL to read.
+	size_t			datagram_used;	//!< How many datagrams are in the buffer, starting from "head".
 };
 
 /** Record where a write ended
@@ -132,6 +132,9 @@ static int _tls_bio_talloc_puts_cb(BIO *bio, char const *in)
 
 /** Serves BIO_read() from a talloced buffer
  *
+ * In datagram mode, each read returns one datagram.  If the datagram is larger than `size`, the rest of the
+ * datagram is discarded, in the same way as a read of a datagram socket.
+ *
  * @param[in] bio	performing the read operation.
  * @param[out] buf	to write data to.
  * @param[in] size	of data to write (maximum).
@@ -140,7 +143,7 @@ static int _tls_bio_talloc_puts_cb(BIO *bio, char const *in)
 static int _tls_bio_talloc_read_cb(BIO *bio, char *buf, int size)
 {
 	fr_tls_bio_dbuff_t	*bd = talloc_get_type_abort(BIO_get_data(bio), fr_tls_bio_dbuff_t);
-	size_t			to_copy;
+	size_t			to_copy, used;
 	ssize_t			slen;
 
 	fr_assert_msg(bd->dbuff_out.buff, "BIO not initialised");
@@ -154,7 +157,19 @@ static int _tls_bio_talloc_read_cb(BIO *bio, char *buf, int size)
 	}
 	BIO_clear_retry_flags(bio);
 
-	to_copy = fr_dbuff_remaining(&bd->dbuff_out);
+	/*
+	 *	OpenSSL expects one read to return one datagram.  If one read returned several datagrams, the
+	 *	read could end in the middle of a record, and OpenSSL would then discard that record.
+	 */
+	if (bd->datagram) {
+		used = fr_tls_bio_dbuff_datagram_len(bd);
+		fr_assert((used > 0) && (used <= fr_dbuff_remaining(&bd->dbuff_out)));
+	} else {
+		used = fr_dbuff_remaining(&bd->dbuff_out);
+		if (used > (size_t)size) used = (size_t)size;
+	}
+
+	to_copy = used;
 	if (to_copy > (size_t)size) to_copy = (size_t)size;
 
 	slen = fr_dbuff_out_memcpy((uint8_t *)buf, &bd->dbuff_out, to_copy);
@@ -163,7 +178,12 @@ static int _tls_bio_talloc_read_cb(BIO *bio, char *buf, int size)
 		return (int)slen;
 	}
 
-	fr_dbuff_shift(&bd->dbuff_in, (size_t)slen);	/* Shift contents */
+	if (bd->datagram) {
+		fr_dbuff_advance(&bd->dbuff_out, used - to_copy);
+		fr_tls_bio_dbuff_datagram_sent(bd);
+	}
+
+	fr_dbuff_shift(&bd->dbuff_in, used);	/* Shift contents */
 
 	return (int)slen;
 }
@@ -298,9 +318,14 @@ void fr_tls_bio_dbuff_reset(fr_tls_bio_dbuff_t *bd)
  * contrast, datagram transport has to send each "chunk" of text
  * separately.  Each chunk is limited by the configured MTU.
  *
- * Once this is enabled, every write records its length, and the caller walks
- * the lengths with fr_tls_bio_dbuff_datagram_len() and
+ * Once this is enabled, every BIO_write() records its length, and the caller
+ * walks the lengths with fr_tls_bio_dbuff_datagram_len() and
  * fr_tls_bio_dbuff_datagram_sent().
+ *
+ * In the other direction, the caller writes each datagram into
+ * fr_tls_bio_dbuff_in(), and then calls
+ * fr_tls_bio_dbuff_datagram_received().  Every BIO_read() then returns one
+ * datagram.
  *
  * Datagram mode cannot be turned off again.  Nothing needs to, and a buffer
  * which already holds boundaries has no sensible way to discard them while
@@ -342,7 +367,39 @@ size_t fr_tls_bio_dbuff_datagram_len(fr_tls_bio_dbuff_t *bd)
 	return bd->datagram[bd->datagram_head];
 }
 
-/** The datagram was sent, discard the data.
+/** Check if the datagram queue is full.
+ *
+ * The caller must check this before writing a datagram into fr_tls_bio_dbuff_in(), unless the queue is known
+ * to be empty.
+ *
+ * @param[in] bd	to check.
+ * @return
+ *	- true if FR_TLS_MAX_DATAGRAMS datagrams are waiting.
+ *	- false if there is room, or datagram mode is not enabled.
+ */
+bool fr_tls_bio_dbuff_datagram_full(fr_tls_bio_dbuff_t const *bd)
+{
+	return bd->datagram && (bd->datagram_used == FR_TLS_MAX_DATAGRAMS);
+}
+
+/** The caller wrote one datagram into fr_tls_bio_dbuff_in(), record it's length.
+ *
+ * BIO_write() already records the length.  This function is only for an application which writes to the dbuff.
+ *
+ * @param[in] bd	which holds the datagram.
+ * @param[in] len	of the datagram.  Must be greater than zero.
+ * @return
+ *	- 0 on success, or when datagram mode is not enabled.
+ *	- -1 when the queue is full.  See fr_tls_bio_dbuff_datagram_full().
+ */
+int fr_tls_bio_dbuff_datagram_received(fr_tls_bio_dbuff_t *bd, size_t len)
+{
+	fr_assert(len > 0);
+
+	return tls_bio_dbuff_datagram_push(bd, len);
+}
+
+/** The datagram was sent, or OpenSSL has read it, so discard the length.
  *
  * @param[in] bd	to advance.
  */
