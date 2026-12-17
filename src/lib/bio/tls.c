@@ -497,8 +497,17 @@ static bool fr_bio_tls_pending(fr_bio_tls_t *my)
 {
 	fr_tls_session_t *tls_session = my->conn->tls_session;
 
-	return (fr_dbuff_remaining(fr_tls_bio_dbuff_out(tls_session->into_ssl)) > 0) ||
-		(SSL_pending(tls_session->ssl) > 0);
+	if ((fr_dbuff_remaining(fr_tls_bio_dbuff_out(tls_session->into_ssl)) > 0) ||
+	    (SSL_pending(tls_session->ssl) > 0)) return true;
+
+	/*
+	 *	For DTLS, one read by OpenSSL can take many records from `dirty_in`.  OpenSSL then decrypts
+	 *	one record at a time.  SSL_pending() doesn't cound the records which are still encrypted.
+	 *
+	 *	For TLS, SSL_has_pending() is also true for a partial record, which needs more data from the
+	 *	peer.
+	 */
+	return (tls_session->socket_type == SOCK_DGRAM) && (SSL_has_pending(tls_session->ssl) == 1);
 }
 
 /** Decrypt one record which is waiting in OpenSSL
@@ -606,6 +615,12 @@ static ssize_t fr_bio_tls_read(fr_bio_t *bio, void *packet_ctx, void *buffer, si
 
 				if (fr_bio_tls_pending(my)) continue;
 			}
+
+			/*
+			 *	When `rcode` is 0, OpenSSL asked for more data.  Don't check fr_bio_tls_pending()
+			 *	again, because SSL_has_pending() can stay true when OpenSSL has nothing more to
+			 *	return.
+			 */
 		}
 
 		/*
@@ -621,7 +636,8 @@ static ssize_t fr_bio_tls_read(fr_bio_t *bio, void *packet_ctx, void *buffer, si
 
 		/*
 		 *	Because the socket truncates a datagram which does not fit in the free space, fail
-		 *	rather than read part of a datagram.  See `fr_tls_connection_recv_room()`.
+		 *	rather than read part of a datagram.  OpenSSL has already read everything in
+		 *	`dirty_in`, and the whole buffer is free.  This check is only for safety.
 		 */
 		if ((tls_session->socket_type == SOCK_DGRAM) && (room < tls_session->conf->max_datagram_len)) {
 			fr_strerror_printf("Only %zu bytes are free for the next datagram, and max_datagram_len is %u",
@@ -829,7 +845,7 @@ static void fr_bio_tls_conn_recv_resume(fr_tls_connection_t *conn)
  *
  *  `fr_tls_connection_recv_room()` limits each read to the free space in `dirty_in`.  When `dirty_in` has no
  *  free space, we pause reads, so that the event loop does not keep reporting that the fd is readable.  For
- *  DTLS, `fr_tls_connection_recv_room()` fails when the free space is less than `max_datagram_len`.
+ *  DTLS, we discard one datagram when the free space is less than `max_datagram_len`.
  */
 static void fr_bio_tls_el_read(UNUSED fr_event_list_t *el, UNUSED int fd, UNUSED int flags, void *uctx)
 {
@@ -838,10 +854,20 @@ static void fr_bio_tls_el_read(UNUSED fr_event_list_t *el, UNUSED int fd, UNUSED
 	fr_dbuff_t	*dirty_in;
 	size_t		room;
 	ssize_t		slen;
+	bool		discard = false;
+	uint8_t		unused[1];
 
 	room = fr_tls_connection_recv_room(my->conn);
 	dirty_in = my->conn->tls_session->dirty_in;
-	if (room == 0) {
+
+	/*
+	 *	Reading any part of a datagram removes the whole datagram from the socket.
+	 */
+	if ((room == 0) && (my->conn->tls_session->socket_type == SOCK_DGRAM)) {
+		discard = true;
+		room = sizeof(unused);
+
+	} else if (room == 0) {
 		if (fr_event_filter_update(my->el, my->fd, FR_EVENT_FILTER_IO, pause_read) < 0) {
 			fr_tls_connection_failed(my->conn, TLS_CONNECTION_FAIL_APPLICATION);
 			return;
@@ -852,8 +878,10 @@ static void fr_bio_tls_el_read(UNUSED fr_event_list_t *el, UNUSED int fd, UNUSED
 	}
 
 	while (true) {
-		slen = next->read(next, NULL, fr_dbuff_current(dirty_in), room);
+		slen = next->read(next, NULL, discard ? unused : fr_dbuff_current(dirty_in), room);
 		if (slen > 0) {
+			if (discard) return;
+
 			fr_dbuff_advance(dirty_in, (size_t) slen);
 			fr_tls_connection_received(my->conn, (size_t) slen);
 			return;

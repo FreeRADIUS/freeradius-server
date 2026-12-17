@@ -984,16 +984,20 @@ void fr_tls_connection_wake(fr_tls_connection_t *conn)
  * The `dirty_in` buffer is fixed size (once it's allocated).  There may be more data than that available via
  * the FD.  So we only read what's available.  We want to be able to hand an entire TLS record to OpenSSL.
  *
- * When this function returns 0, the caller must stop reading the FD.  Once the buffer has been emptied, the
- * FD is resumed, and the process can continue.
+ * For a stream connection, the caller must stop reading the FD when this function returns `0`.  Once the
+ * buffer has been emptied, the FD is resumed, and the process can continue.
  *
  * Because `read(fd, buffer, size)` truncates a datagram to `size`, a datagram connection needs to have at
- * least `max_datagram_len` of room available.  If there's less room, then the connection is shut down.
+ * least `max_datagram_len` of room available.  If there's less room, then we return 0, and the caller must
+ * read one datagram and discard that datagram.  Because the network can lose any datagram, a DTLS peer
+ * already has to handle a lost datagram.
  *
  * @param[in] conn	to check.
  * @return
- *	- 0 when `dirty_in` is full.  fr_tls_connection_process() calls `conn->recv_resume` once OpenSSL
- *	  has read from `dirty_in`.  For a datagram connection, 0 means that the connection has failed.
+ *	- 0 when there is not enough room for more data.  For a stream connection, `dirty_in` is full, and
+ *	  fr_tls_connection_process() calls `conn->recv_resume` once OpenSSL has read from `dirty_in`.
+ *	  For a datagram connection, less than `max_datagram_len` is free.  The caller discards the next
+ *	  datagram, and `conn->recv_resume` is not called.
  *	- the number of octets the caller can read.
  */
 size_t fr_tls_connection_recv_room(fr_tls_connection_t *conn)
@@ -1004,16 +1008,16 @@ size_t fr_tls_connection_recv_room(fr_tls_connection_t *conn)
 	room = fr_dbuff_extend_lowat(NULL, tls_session->dirty_in, tls_session->dirty_size);
 
 	/*
-	 *	If there isn't enough room for DTLS, then close the connection.
+	 *	If there isn't enough room for DTLS, then the caller discards the datagram.  The caller
+	 *	doesn't pause the FD, so we don't set `recv_blocked`.
 	 */
-	if ((tls_session->socket_type == SOCK_DGRAM) && (room < tls_session->conf->max_datagram_len)) {
+	if (tls_session->socket_type == SOCK_DGRAM) {
 		request_t *request = conn->request;
 
-		REDEBUG("(TLS) Failing the connection, only %zu bytes are free for the next datagram and max_datagram_len = %u",
+		if (room >= tls_session->conf->max_datagram_len) return room;
+
+		RDEBUG2("(TLS) Discarding the next datagram, only %zu bytes are free and max_datagram_len = %u",
 			room, tls_session->conf->max_datagram_len);
-		fr_tls_session_error_alert(request, tls_session,
-					   FR_ERROR_VALUE_RECORD_TOO_LARGE, SSL_AD_RECORD_OVERFLOW);
-		fr_tls_connection_failed(conn, TLS_CONNECTION_FAIL_TLS);
 		return 0;
 	}
 
@@ -1037,8 +1041,10 @@ size_t fr_tls_connection_recv_room(fr_tls_connection_t *conn)
  * read an incomplete TLS record from the wire.
  *
  * We therefore append the received data to the buffer.  The "dirty_in" buffer size is size limited.  If a
- * caller tries to overfill the buffer, this function marks the connection as failed.  A stream caller avoids
- * the failure by limiting its read to the value returned from fr_tls_connection_recv_room().
+ * stream caller tries to overfill the buffer, this function marks the connection as failed.  A stream caller
+ * avoids the failure by limiting its read to the value returned from fr_tls_connection_recv_room().
+ *
+ * For datagrams, if a datagram doesn't fit in the buffer, we discard the entire datagram.
  *
  * @param[in] conn	the octets arrived on.
  * @param[in] data	which arrived.
@@ -1048,6 +1054,12 @@ void fr_tls_connection_recv(fr_tls_connection_t *conn, uint8_t const *data, size
 {
 	fr_tls_session_t *tls_session = conn->tls_session;
 	request_t *request = conn->request;
+
+	if ((tls_session->socket_type == SOCK_DGRAM) &&
+	    (fr_dbuff_extend_lowat(NULL, tls_session->dirty_in, data_len) < data_len)) {
+		RDEBUG2("(TLS) Discarding a datagram of %zu bytes, not enough free space in the buffer", data_len);
+		return;
+	}
 
 	if (fr_dbuff_in_memcpy_partial(tls_session->dirty_in, data, data_len) != data_len) {
 		RDEBUG3("(TLS) Read %zu bytes from the connection", data_len);
