@@ -593,6 +593,8 @@ static fr_channel_callbacks_t const fr_network_channel_callbacks = {
 static int fr_network_send_request(fr_network_t *nr, fr_channel_data_t *cd)
 {
 	fr_network_worker_t *worker;
+	fr_listen_instance_t *li = cd->inst;
+	void *packet_ctx = cd->packet_ctx;
 
 	(void) talloc_get_type_abort(nr, fr_network_t);
 
@@ -742,6 +744,14 @@ retry:
 	}
 
 	worker->stats.in++;
+
+	/*
+	 *	Once fr_channel_send_request() succeeds, the worker owns `cd`.  We therefore tell the `app_io`
+	 *	which worker is processing the packet using the `li` and `packet_ctx` which we saved at the top
+	 *	of the function, not `cd->inst` and `cd->packet_ctx`.  We call `worker_set` only after the send
+	 *	succeeds, because a failed send goes back to `retry`, and picks another worker.
+	 */
+	if (li->listen->app_io->worker_set) li->listen->app_io->worker_set(li, packet_ctx, worker->worker);
 
 	/*
 	 *	We're projecting that the worker will use more CPU

@@ -63,6 +63,8 @@ typedef struct {
 
 	fr_io_track_create_t		track_create;  	//!< create a tracking structure
 	fr_io_track_cmp_t		track_compare;	//!< compare two tracking structures
+	fr_io_worker_set_t		worker_set;	//!< tell the `app_io` which worker is processing a packet.
+							//!< The callback is optional.
 
 	fr_io_connection_set_t		connection_set;	//!< set src/dst IP/port of a connection
 	fr_io_network_get_t		network_get;	//!< get dynamic network information

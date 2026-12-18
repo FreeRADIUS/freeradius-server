@@ -2887,6 +2887,15 @@ static ssize_t mod_write(fr_listen_instance_t *li, void *packet_ctx, fr_time_t r
 
 	get_inst(li, &inst, &thread, &connection, &child);
 
+	/*
+	 *	fr_io_track_add() gives a conflicting packet a new #fr_io_track_t, a tracking structure is
+	 *	only ever used for one request.  The reply for `track` is from the worker which
+	 *	`track->worker` points at, and that worker has finished processing the request.  We clear
+	 *	`track->worker`, so that the network thread does not send a control message for this request
+	 *	to a worker which has finished the request.
+	 */
+	track->worker = NULL;
+
 	client = track->client;
 	if (connection) {
 		el = connection->el;
@@ -3766,6 +3775,16 @@ fr_io_track_t *fr_master_io_track_alloc(fr_listen_instance_t *li, fr_client_t *r
 }
 
 
+/** Save the worker which is processing the packet
+ *
+ */
+static void mod_worker_set(UNUSED fr_listen_instance_t *li, void *packet_ctx, fr_worker_t *worker)
+{
+	fr_io_track_t *track = talloc_get_type_abort(packet_ctx, fr_io_track_t);
+
+	track->worker = worker;
+}
+
 fr_app_io_t fr_master_app_io = {
 	.common = {
 		.magic			= MODULE_MAGIC_INIT,
@@ -3779,6 +3798,7 @@ fr_app_io_t fr_master_app_io = {
 	.read			= mod_read,
 	.write			= mod_write,
 	.inject			= mod_inject,
+	.worker_set		= mod_worker_set,
 
 	.open			= mod_open,
 	.close			= mod_close,

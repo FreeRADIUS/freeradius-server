@@ -351,6 +351,24 @@ typedef fr_client_t *(*fr_io_client_find_t)(fr_listen_instance_t *li, fr_ipaddr_
 
 typedef void (*fr_io_hexdump_set_t)(fr_listen_instance_t *li, void *inst);
 
+typedef struct fr_worker_s fr_worker_t; /* defined in `worker.h` */
+
+/** Tell the `app_io` which worker is processing a packet
+ *
+ *  The network thread calls the `worker_set` callback each time `fr_channel_send_request()` successfully
+ *  sends a packet to a worker.  The network thread owns `packet_ctx` for it's lifetime, which means that we
+ *  don't need locks.
+ *
+ *  The `worker` is an opaque pointer, which is owned by the worker thread. The network thread can then pass
+ *  `worker` to a function which sends a control message to the worker, as fr_worker_listen_cancel() does.
+ *  The `app_io` forgets `worker` when the reply for the packet reaches the `write` callback.
+ *
+ * @param[in] li		the listener of the packet, i.e. `cd->inst` in fr_network_send_request()
+ * @param[in] packet_ctx	the `packet_ctx` of the packet, i.e. `cd->packet_ctx` in fr_network_send_request()
+ * @param[in] worker		the worker which is processing the packet
+ */
+typedef void (*fr_io_worker_set_t)(fr_listen_instance_t *li, void *packet_ctx, fr_worker_t *worker);
+
 /** Callback to return network properties
  *
  * @param[out] ipproto		IP protocol (AF_INET or AF_INET6).

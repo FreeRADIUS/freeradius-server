@@ -55,6 +55,8 @@ typedef struct fr_io_track_s {
 	fr_io_address_t const  		*address;	//!< of this packet.. shared between multiple packets
 	fr_io_client_t			*client;	//!< client handling this packet.
 	uint8_t				*packet;	//!< really a tracking structure, not a packet
+
+	fr_worker_t			*worker;	//!< the worker which is processing the packet.
 } fr_io_track_t;
 
 /** The master IO instance
