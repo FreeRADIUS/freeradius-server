@@ -195,8 +195,9 @@ static fr_bio_t *stub_alloc(TALLOC_CTX *ctx)
 	return &my->bio;
 }
 
-/** Allocate a dedup bio with at most max_active entries in use, and a one-second lifetime, in front of the
- *  stub transport.
+/** Allocate a dedup bio with at most max_active entries in use in front of the stub transport.
+ *
+ *  The lifetime is one second, unless the test has already set `cfg->lifetime`.
  *
  *  When `offset` is zero, the dedup bio is for a connected socket.  Otherwise, the dedup bio is for an
  *  unconnected socket, and finds the #fr_bio_fd_packet_ctx_t at `offset` in the `packet_ctx` of each read.
@@ -216,7 +217,7 @@ static fr_bio_t *test_dedup_alloc_offset(TALLOC_CTX *ctx, fr_bio_dedup_config_t 
 	cfg->el = fr_event_list_alloc(ctx, NULL, NULL);
 	if (!cfg->el) return NULL;
 
-	cfg->lifetime = fr_time_delta_from_sec(1);
+	if (!fr_time_delta_ispos(cfg->lifetime)) cfg->lifetime = fr_time_delta_from_sec(1);
 
 	next_key = 1;
 	same_key = false;
@@ -1707,8 +1708,8 @@ done:
 	talloc_free(ctx);
 }
 
-/** The dedup bio discards a duplicate of an entry in #FR_BIO_DEDUP_STATE_NO_REPLY, and the entry stays in
- *  the active list.
+/** The dedup bio discards a duplicate of an entry in #FR_BIO_DEDUP_STATE_ACTIVE_NO_REPLY, and the entry
+ *  stays in the active list.
  */
 static void test_duplicate_no_reply(void)
 {
@@ -1774,6 +1775,430 @@ static void test_duplicate_replied(void)
 	TEST_CHECK_RET(receive_count, 1);
 
 	TEST_CASE("the entry expires once");
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(expired_count, 1);
+
+done:
+	talloc_free(ctx);
+}
+
+/** Run every timer which is due within `msec` milliseconds from now.
+ */
+static void test_run_timers_msec(fr_bio_dedup_config_t *cfg, int64_t msec)
+{
+	fr_time_t when = fr_time_add(fr_time(), fr_time_delta_from_msec(msec));
+
+	(void) fr_timer_list_run(cfg->el->tl, &when);
+}
+
+/** fr_bio_dedup_entry_extend() resets the timer when the entry becomes the first entry to expire.
+ */
+static void test_extend_before_first(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = {};
+	fr_bio_t		*dedup;
+	fr_bio_dedup_entry_t	*second;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	if (!saved_item) goto done;
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, saved_item), (int) sizeof(reply));
+
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	second = saved_item;
+	if (!second) goto done;
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, second), (int) sizeof(reply));
+
+	TEST_CASE("fr_bio_dedup_entry_extend() moves the second entry before the first entry");
+	TEST_CHECK_RET(fr_bio_dedup_entry_extend(dedup, second,
+						 fr_time_add(fr_time(), fr_time_delta_from_msec(100))), 0);
+
+	TEST_CASE("the second entry expires at its new expiry time, before the first entry");
+	test_run_timers_msec(&cfg, 500);
+	TEST_CHECK_RET(expired_count, 1);
+
+	TEST_CASE("the first entry expires at its own expiry time");
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(expired_count, 2);
+
+done:
+	talloc_free(ctx);
+}
+
+/** A duplicate of a "no reply" entry which is waiting to expire keeps the entry for at least another second.
+ */
+static void test_duplicate_extends_no_reply(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = { .lifetime = fr_time_delta_from_msec(100) };
+	fr_bio_t		*dedup;
+	fr_bio_dedup_entry_t	*item;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	same_key = true;
+	same_contents = true;
+
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	item = saved_item;
+	if (!item) goto done;
+	TEST_CHECK_RET(fr_bio_dedup_no_reply(dedup, item), 0);
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, item), 0);
+
+	TEST_CASE("the duplicate is discarded, and nothing is written");
+	TEST_CHECK(test_read_discarded(dedup, buffer, sizeof(buffer)));
+	TEST_CHECK_RET((int) stub_bytes, 0);
+
+	TEST_CASE("the entry does not expire at the 100ms lifetime");
+	test_run_timers_msec(&cfg, 500);
+	TEST_CHECK_RET(no_reply_count, 0);
+
+	TEST_CASE("the entry expires one second after the duplicate");
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(no_reply_count, 1);
+
+done:
+	talloc_free(ctx);
+}
+
+/** A duplicate of a replied entry keeps the entry for at least another second, even when the lifetime is
+ *  shorter.
+ */
+static void test_duplicate_extends_replied(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = { .lifetime = fr_time_delta_from_msec(100) };
+	fr_bio_t		*dedup;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	same_key = true;
+	same_contents = true;
+
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	if (!saved_item) goto done;
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, saved_item), (int) sizeof(reply));
+
+	TEST_CASE("the duplicate is discarded, and the reply is written again");
+	TEST_CHECK(test_read_discarded(dedup, buffer, sizeof(buffer)));
+	TEST_CHECK_RET((int) stub_bytes, (int) (2 * sizeof(reply)));
+
+	TEST_CASE("the entry does not expire at the 100ms lifetime");
+	test_run_timers_msec(&cfg, 500);
+	TEST_CHECK_RET(expired_count, 0);
+
+	TEST_CASE("the entry expires one second after the duplicate");
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(expired_count, 1);
+
+done:
+	talloc_free(ctx);
+}
+
+/** A duplicate which arrives while writes are blocked keeps the entry for at least another second, so the
+ *  duplicate reply is written when writes resume.
+ */
+static void test_duplicate_extends_pending(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = { .lifetime = fr_time_delta_from_msec(100) };
+	fr_bio_t		*dedup, *stub;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+	stub = fr_bio_next(dedup);
+
+	same_key = true;
+	same_contents = true;
+
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	if (!saved_item) goto done;
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, saved_item), (int) sizeof(reply));
+
+	TEST_CASE("a duplicate which arrives while the stub transport is blocked puts the reply on the pending list");
+	stub->write = stub_write_block;
+	TEST_CHECK(test_read_discarded(dedup, buffer, sizeof(buffer)));
+	TEST_CHECK_RET((int) stub_bytes, (int) sizeof(reply));
+
+	TEST_CASE("the pending entry does not expire at the 100ms lifetime");
+	test_run_timers_msec(&cfg, 500);
+	TEST_CHECK_RET(expired_count, 0);
+
+	TEST_CASE("write_resume writes the duplicate reply");
+	stub->write = stub_write_all;
+	TEST_CHECK_RET(test_write_resume(dedup), 1);
+	TEST_CHECK_RET((int) stub_bytes, (int) (2 * sizeof(reply)));
+
+done:
+	talloc_free(ctx);
+}
+
+/** A duplicate of an active entry keeps the entry for at least one second after the duplicate, even when
+ *  the reply arrives later and the lifetime is shorter.
+ */
+static void test_duplicate_extends_active(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = { .lifetime = fr_time_delta_from_msec(100) };
+	fr_bio_t		*dedup;
+	fr_bio_dedup_entry_t	*item;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	same_key = true;
+	same_contents = true;
+
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	item = saved_item;
+	if (!item) goto done;
+
+	TEST_CASE("the duplicate of the active entry is discarded");
+	TEST_CHECK(test_read_discarded(dedup, buffer, sizeof(buffer)));
+
+	TEST_CASE("the entry does not expire at the 100ms lifetime after the reply");
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, item), (int) sizeof(reply));
+	test_run_timers_msec(&cfg, 500);
+	TEST_CHECK_RET(expired_count, 0);
+
+	TEST_CASE("the entry expires one second after the duplicate");
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(expired_count, 1);
+
+done:
+	talloc_free(ctx);
+}
+
+/** A duplicate of an active entry keeps the entry for at least one second after the duplicate, when the
+ *  reply goes on the pending list because writes are blocked.
+ */
+static void test_duplicate_extends_active_pending(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = { .lifetime = fr_time_delta_from_msec(100) };
+	fr_bio_t		*dedup, *stub;
+	fr_bio_dedup_entry_t	*item;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+	stub = fr_bio_next(dedup);
+
+	same_key = true;
+	same_contents = true;
+
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	item = saved_item;
+	if (!item) goto done;
+
+	TEST_CASE("the duplicate of the active entry is discarded");
+	TEST_CHECK(test_read_discarded(dedup, buffer, sizeof(buffer)));
+
+	TEST_CASE("the reply goes on the pending list, and does not expire at the 100ms lifetime");
+	stub->write = stub_write_block;
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, item), (int) sizeof(reply));
+	test_run_timers_msec(&cfg, 500);
+	TEST_CHECK_RET(expired_count, 0);
+
+	TEST_CASE("write_resume writes the reply");
+	stub->write = stub_write_all;
+	TEST_CHECK_RET(test_write_resume(dedup), 1);
+	TEST_CHECK_RET((int) stub_bytes, (int) sizeof(reply));
+
+done:
+	talloc_free(ctx);
+}
+
+/** An active entry which received a duplicate can still be marked as "no reply".  The entry keeps the time
+ *  which the duplicate saved, and expires one second after the duplicate, even though the lifetime is
+ *  shorter.
+ */
+static void test_duplicate_active_then_no_reply(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = { .lifetime = fr_time_delta_from_msec(100) };
+	fr_bio_t		*dedup;
+	fr_bio_dedup_entry_t	*item;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	same_key = true;
+	same_contents = true;
+
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	item = saved_item;
+	if (!item) goto done;
+
+	TEST_CASE("the duplicate of the active entry is discarded");
+	TEST_CHECK(test_read_discarded(dedup, buffer, sizeof(buffer)));
+
+	TEST_CASE("the application marks the entry as 'no reply', and the entry does not expire yet");
+	TEST_CHECK_RET(fr_bio_dedup_no_reply(dedup, item), 0);
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(no_reply_count, 0);
+
+	TEST_CASE("the entry does not expire at the 100ms lifetime after the application finishes");
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, item), 0);
+	test_run_timers_msec(&cfg, 500);
+	TEST_CHECK_RET(no_reply_count, 0);
+
+	TEST_CASE("the entry expires one second after the duplicate, and nothing is written");
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(no_reply_count, 1);
+	TEST_CHECK_RET((int) stub_bytes, 0);
+
+done:
+	talloc_free(ctx);
+}
+
+/** A duplicate of an entry in #FR_BIO_DEDUP_STATE_ACTIVE_NO_REPLY keeps the entry for at least one second
+ *  after the duplicate, once the application finishes.
+ */
+static void test_duplicate_extends_active_no_reply(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = { .lifetime = fr_time_delta_from_msec(100) };
+	fr_bio_t		*dedup;
+	fr_bio_dedup_entry_t	*item;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	same_key = true;
+	same_contents = true;
+
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	item = saved_item;
+	if (!item) goto done;
+	TEST_CHECK_RET(fr_bio_dedup_no_reply(dedup, item), 0);
+
+	TEST_CASE("the duplicate of the 'no reply' entry is discarded");
+	TEST_CHECK(test_read_discarded(dedup, buffer, sizeof(buffer)));
+
+	TEST_CASE("the entry does not expire at the 100ms lifetime after the application finishes");
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, item), 0);
+	test_run_timers_msec(&cfg, 500);
+	TEST_CHECK_RET(no_reply_count, 0);
+
+	TEST_CASE("the entry expires one second after the duplicate, and nothing is written");
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(no_reply_count, 1);
+	TEST_CHECK_RET((int) stub_bytes, 0);
+
+done:
+	talloc_free(ctx);
+}
+
+/** A duplicate which arrives after a conflict is a duplicate of the newer entry.  The older entry is in
+ *  #FR_BIO_DEDUP_STATE_CLEANUP, and is not in the dedup tree, so the duplicate does not change the older entry.
+ */
+static void test_duplicate_skips_cleanup(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = {};
+	fr_bio_t		*dedup;
+	fr_bio_dedup_entry_t	*older, *newer;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc_max(ctx, &cfg, 4);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	same_key = true;
+
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	older = saved_item;
+	if (!older) goto done;
+
+	TEST_CASE("a newer request with the same key and different contents conflicts with the older request");
+	same_contents = true;
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	newer = saved_item;
+	if (!newer || (newer == older)) goto done;
+	TEST_CHECK(!fr_rb_node_inline_in_tree(&older->dedup));
+
+	TEST_CASE("a duplicate of the newer request is discarded, and nothing is written");
+	TEST_CHECK(test_read_discarded(dedup, buffer, sizeof(buffer)));
+	TEST_CHECK_RET(receive_count, 2);
+	TEST_CHECK_RET((int) stub_bytes, 0);
+
+	TEST_CASE("the older request finishes, and the dedup bio releases the older entry without writing");
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, older), 0);
+	TEST_CHECK_RET(cancelled_count, 1);
+	TEST_CHECK_RET((int) stub_bytes, 0);
+
+	TEST_CASE("only the newer entry expires");
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, newer), (int) sizeof(reply));
+	test_run_timers(&cfg);
+	TEST_CHECK_RET(expired_count, 1);
+
+done:
+	talloc_free(ctx);
+}
+
+/** A duplicate which arrives after a conflict with a partially written entry is a duplicate of the newer
+ *  entry.  The older entry is in #FR_BIO_DEDUP_STATE_CANCELLED, and is not in the dedup tree, so the
+ *  duplicate does not change the older entry.
+ */
+static void test_duplicate_skips_cancelled(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = {};
+	fr_bio_t		*dedup, *stub;
+	fr_bio_dedup_entry_t	*older, *newer;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc_max(ctx, &cfg, 4);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+	stub = fr_bio_next(dedup);
+
+	same_key = true;
+
+	TEST_CHECK(test_partial_reply(dedup, stub, buffer, sizeof(buffer)));
+	older = saved_item;
+	if (!older) goto done;
+
+	TEST_CASE("a newer request with the same key and different contents cancels the partially written entry");
+	same_contents = true;
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	newer = saved_item;
+	if (!newer || (newer == older)) goto done;
+	TEST_CHECK_RET(cancelled_count, 1);
+
+	TEST_CASE("a duplicate of the newer request is discarded, and nothing more is written");
+	TEST_CHECK(test_read_discarded(dedup, buffer, sizeof(buffer)));
+	TEST_CHECK_RET(receive_count, 2);
+	TEST_CHECK_RET((int) stub_bytes, 1);
+
+	TEST_CASE("write_resume writes the rest of the older reply exactly once");
+	stub->write = stub_write_all;
+	TEST_CHECK_RET(test_write_resume(dedup), 1);
+	TEST_CHECK_RET((int) stub_bytes, (int) sizeof(reply));
+
+	TEST_CASE("only the newer entry expires");
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, newer), (int) sizeof(reply));
 	test_run_timers(&cfg);
 	TEST_CHECK_RET(expired_count, 1);
 
@@ -2057,6 +2482,16 @@ TEST_LIST = {
 	{ "duplicate_active",		test_duplicate_active },
 	{ "duplicate_no_reply",		test_duplicate_no_reply },
 	{ "duplicate_replied",		test_duplicate_replied },
+	{ "extend_before_first",	test_extend_before_first },
+	{ "duplicate_extends_no_reply",	test_duplicate_extends_no_reply },
+	{ "duplicate_extends_replied",	test_duplicate_extends_replied },
+	{ "duplicate_extends_pending",	test_duplicate_extends_pending },
+	{ "duplicate_extends_active",	test_duplicate_extends_active },
+	{ "duplicate_extends_active_pending", test_duplicate_extends_active_pending },
+	{ "duplicate_active_then_no_reply", test_duplicate_active_then_no_reply },
+	{ "duplicate_extends_active_no_reply", test_duplicate_extends_active_no_reply },
+	{ "duplicate_skips_cleanup",	test_duplicate_skips_cleanup },
+	{ "duplicate_skips_cancelled",	test_duplicate_skips_cancelled },
 	{ "conflict_replied",		test_conflict_replied },
 	{ "unconnected_different_addr",	test_unconnected_different_addr },
 	{ "unconnected_same_addr",	test_unconnected_same_addr },
