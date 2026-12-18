@@ -33,7 +33,9 @@ extern "C" {
 /** Events for a worker's own control messages, in the FR_CONTROL_EVENTSET_WORKER event set
  */
 typedef enum fr_worker_control_event_t : uint16_t {
-	FR_WORKER_CONTROL_LISTEN_DEAD = 0	//!< A listener has been closed.
+	FR_WORKER_CONTROL_LISTEN_DEAD = 0,	//!< A listener has been closed.
+	FR_WORKER_CONTROL_DUP			//!< The network thread received a duplicate of a request
+						///< which the worker is processing.
 } fr_worker_control_event_t;
 
 /**
@@ -100,6 +102,9 @@ fr_channel_t	*fr_worker_channel_create(fr_worker_t *worker, TALLOC_CTX *ctx, fr_
 int		fr_worker_stats(fr_worker_t const *worker, int num, uint64_t *stats) CC_HINT(nonnull);
 
 int		fr_worker_listen_cancel(fr_worker_t *worker, fr_listen_instance_t const *li);
+
+int		fr_worker_request_dup(fr_worker_t *worker, fr_listen_instance_t const *li, void const *packet_ctx,
+				      fr_time_t recv_time) CC_HINT(nonnull);
 
 fr_worker_config_t const *fr_worker_config(fr_worker_t *worker) CC_HINT(nonnull);
 

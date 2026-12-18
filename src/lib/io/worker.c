@@ -347,6 +347,59 @@ static void worker_listen_cancel_callback(void const *data, NDEBUG_UNUSED size_t
 	(void) fr_worker_listen_cancel_self(worker, li);
 }
 
+/** The message which tells a worker that we've received a duplicate request.
+ *
+ *  The worker finds the request in its dedup tree by `li` and `packet_ctx`, as with
+ *  worker_request_bootstrap().  The network thread can free a `packet_ctx`, and then reuse the memory for a
+ *  new packet.  The worker also checks `recv_time`, so that the worker does not signal the wrong request.
+ */
+typedef struct {
+	fr_listen_instance_t const	*li;		//!< the listener of the request, i.e. `request->async->inst`
+	void const			*packet_ctx;	//!< the `packet_ctx` of the request
+	fr_time_t			recv_time;	//!< when the network thread received the original packet
+} worker_dup_t;
+
+/** Signal a worker that the network thread received a duplicate request
+ *
+ *  The request may have finished before the message arrived.  If the worker does not find the request,
+ *  it ignores the message.
+ */
+static void fr_worker_request_dup_self(fr_worker_t *worker, worker_dup_t const *dup)
+{
+	request_t	*request;
+	fr_async_t	async = {
+				.inst = UNCONST(fr_listen_instance_t *, dup->li),
+				.packet_ctx = UNCONST(void *, dup->packet_ctx),
+			};
+	request_t	find = { .async = &async };
+
+	if (fr_rb_find((void **)&request, worker->dedup, &find) < 0) return;
+	if (!request || fr_time_neq(request->async->recv_time, dup->recv_time)) return;
+
+	RWARN("Received a duplicate of request (%"PRIu64")", request->number);
+
+	unlang_interpret_signal(request, FR_SIGNAL_DUP);
+	worker->stats.dup++;
+}
+
+/** The network thread received a duplicate of a request which this worker is processing
+ *
+ * @param[in] data	the message, a #worker_dup_t
+ * @param[in] data_size	size of the data
+ * @param[in] now	the current time
+ * @param[in] uctx	the worker
+ */
+static void worker_request_dup_callback(void const *data, NDEBUG_UNUSED size_t data_size, UNUSED fr_time_t now, void *uctx)
+{
+	worker_dup_t	dup;
+
+	fr_assert(data_size == sizeof(dup));
+
+	memcpy(&dup, data, sizeof(dup));
+
+	fr_worker_request_dup_self(uctx, &dup);
+}
+
 /** Send a NAK to the network thread
  *
  * The network thread believes that a worker is running a request until that request has been NAK'd.
@@ -1328,6 +1381,12 @@ nomem:
 		goto fail;
 	}
 
+	if (fr_control_callback_add(worker->control, FR_CONTROL_EVENTSET_WORKER, FR_WORKER_CONTROL_DUP,
+				    worker_request_dup_callback, worker) < 0) {
+		fr_strerror_const_push("Failed adding callback for duplicates");
+		goto fail;
+	}
+
 	if (fr_control_open(worker->control) < 0) {
 		fr_strerror_const_push("Failed opening control plane");
 		goto fail;
@@ -1689,6 +1748,41 @@ int fr_worker_listen_cancel(fr_worker_t *worker, fr_listen_instance_t const *li)
 
 	return fr_control_message_send(worker->control, FR_CONTROL_EVENTSET_WORKER, FR_WORKER_CONTROL_LISTEN_DEAD,
 				       &li, sizeof(li));
+}
+
+/** Tell a worker that the network thread received a duplicate request
+ *
+ *  The network thread calls this function when it sees a duplicate request that a worker is processing.
+ *  The worker signals the request with #FR_SIGNAL_DUP.  If the request has already finished, the worker
+ *  ignores the message.
+ *
+ * @param[in] worker		the worker which is processing the request
+ * @param[in] li		the listener of the request, i.e. `request->async->inst`
+ * @param[in] packet_ctx	the `packet_ctx` of the request
+ * @param[in] recv_time		when the network thread received the original packet
+ * @return
+ *	- <0 on error, e.g. the control queue is full.
+ *	- 0 on success
+ */
+int fr_worker_request_dup(fr_worker_t *worker, fr_listen_instance_t const *li, void const *packet_ctx,
+			  fr_time_t recv_time)
+{
+	worker_dup_t dup = {
+		.li = li,
+		.packet_ctx = packet_ctx,
+		.recv_time = recv_time,
+	};
+
+	/*
+	 *	Skip a bunch of work if we're already in the worker thread.
+	 */
+	if (is_worker_thread(worker)) {
+		fr_worker_request_dup_self(worker, &dup);
+		return 0;
+	}
+
+	return fr_control_message_send(worker->control, FR_CONTROL_EVENTSET_WORKER, FR_WORKER_CONTROL_DUP,
+				       &dup, sizeof(dup));
 }
 
 #ifdef WITH_VERIFY_PTR
