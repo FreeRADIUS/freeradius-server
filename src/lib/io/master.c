@@ -2036,6 +2036,13 @@ have_client:
 				if (!track->reply) {
 					fr_assert(!track->finished);
 					DEBUG("Ignoring retransmit from client %s - we are still processing the request", client->radclient->shortname);
+
+					/*
+					 *	If we've previously sent a packet to the worker, tell the
+					 *	worker that we have a duplicate request.
+					 */
+					if (track->worker) (void) fr_worker_request_dup(track->worker, li, track,
+											 track->timestamp);
 					return 0;
 				}
 

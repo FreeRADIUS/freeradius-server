@@ -100,6 +100,7 @@ REPLY_CODE = {
     STATUS_SERVER: ACCESS_ACCEPT,
 }
 MSG_DUP_IGNORED = "Ignoring retransmit from client"
+MSG_DUP_SIGNALLED = "Received a duplicate of request"
 
 failed = []
 
@@ -493,10 +494,13 @@ def tcp_client_once():
 def udp_proxy_dup():
     """
     mode = proxy over UDP.  The NAS sends the same packet three times from the
-    same source port.  The UDP listener tracks duplicates, and ignores a
-    retransmit while the request is still being processed (src/lib/io/master.c).
-    The module therefore does not see the duplicates, sends the packet once, and
-    the final timeout does not move.
+    same source port, 1.5 seconds apart.  The UDP listener tracks duplicates,
+    and does not send a retransmit to a worker while the request is still being
+    processed (src/lib/io/master.c).  The listener instead tells the worker
+    which is processing the request, and the worker signals the request with
+    FR_SIGNAL_DUP (src/lib/io/worker.c).  In proxy mode, the module sends each
+    duplicate to the home server, so the home server receives three packets.
+    The final timeout does not move.
     """
     home = Home("udp")
     radiusd = start()
@@ -514,7 +518,9 @@ def udp_proxy_dup():
 
     ignored = sum(1 for line in radiusd.lines if MSG_DUP_IGNORED in line)
     check(ignored == 2, f"listener ignored both duplicates ({ignored})")
-    check(home.count == 1, f"home server received one packet ({home.count})")
+    signalled = sum(1 for line in radiusd.lines if MSG_DUP_SIGNALLED in line)
+    check(signalled == 2, f"worker signalled both duplicates ({signalled})")
+    check(home.count == 3, f"home server received three packets ({home.count})")
 
     radiusd.stop()
     home.close()
