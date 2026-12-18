@@ -24,6 +24,7 @@
  */
 
 DIAG_OFF_OPTIONAL(documentation)
+DIAG_OFF(declaration-after-statement)
 #include <mruby.h>
 #include <mruby/compile.h>
 #include <mruby/array.h>
@@ -33,6 +34,7 @@ DIAG_OFF_OPTIONAL(documentation)
 #include <mruby/variable.h>
 #include <mruby/class.h>
 #include <mruby/data.h>
+DIAG_ON(declaration-after-statement)
 DIAG_ON_OPTIONAL(documentation)
 #include <freeradius-devel/server/base.h>
 
