@@ -1777,14 +1777,16 @@ void unlang_stack_signal(request_t *request, fr_signal_t action, int limit)
 			/*
 			 *	Once the cancellation function has been
 			 *	called, the frame is no longer in a state
-			 *	where it can accept further signals.
+			 *	where it can accept further signals.  A
+			 *	cancelled frame also doesn't do any retries.
+			 *
+			 *	Other signals, such as FR_SIGNAL_DUP, leave
+			 *	the retry timer running.
 			 */
-			if (action == FR_SIGNAL_CANCEL) frame->signal = NULL;
-
-			/*
-			 *	If the frame is cancelled, we don't do any retries.
-			 */
-			TALLOC_FREE(frame->retry);
+			if (action == FR_SIGNAL_CANCEL) {
+				frame->signal = NULL;
+				TALLOC_FREE(frame->retry);
+			}
 		}
 	}
 }
