@@ -136,6 +136,32 @@ static void dedup_release(UNUSED fr_bio_t *bio, fr_bio_dedup_entry_t *dedup_ctx,
 	}
 }
 
+static int			dup_signal_count;	//!< number of FR_SIGNAL_DUP signals
+static int			cancel_signal_count;	//!< number of FR_SIGNAL_CANCEL signals
+static fr_bio_dedup_entry_t	*signal_item;		//!< the entry of the last signal
+
+/** Count the signals for an entry which the application is still processing
+ */
+static void dedup_signal(UNUSED fr_bio_t *bio, fr_bio_dedup_entry_t *item, fr_signal_t sig)
+{
+	signal_item = item;
+
+	switch (sig) {
+	case FR_SIGNAL_DUP:
+		dup_signal_count++;
+		break;
+
+	case FR_SIGNAL_CANCEL:
+		cancel_signal_count++;
+		break;
+
+	default:
+		TEST_MSG("unexpected signal %d", (int) sig);
+		TEST_CHECK(0);
+		break;
+	}
+}
+
 static fr_bio_dedup_entry_t *dedup_get_item(UNUSED fr_bio_t *bio, UNUSED void *pctx)
 {
 	return saved_item;
@@ -226,6 +252,9 @@ static fr_bio_t *test_dedup_alloc_offset(TALLOC_CTX *ctx, fr_bio_dedup_config_t 
 	discard_packet = false;
 	dedup_ctx_parent = NULL;
 	receive_count = 0;
+	dup_signal_count = 0;
+	cancel_signal_count = 0;
+	signal_item = NULL;
 
 	/*
 	 *	The stub transport does not put an #fr_bio_fd_packet_ctx_t into the `packet_ctx` of the read.
@@ -243,6 +272,7 @@ static fr_bio_t *test_dedup_alloc_offset(TALLOC_CTX *ctx, fr_bio_dedup_config_t 
 	cfg->duplicate_cmp = dedup_duplicate_cmp;
 	cfg->receive = dedup_receive;
 	cfg->release = dedup_release;
+	cfg->signal = dedup_signal;
 	cfg->get_item = dedup_get_item;
 
 	return fr_bio_dedup_alloc(ctx, cfg, stub);
@@ -2206,6 +2236,170 @@ done:
 	talloc_free(ctx);
 }
 
+/** A duplicate of a request which the application is still processing signals FR_SIGNAL_DUP, for the
+ *  entry of the original request.  This is true whether or not the application has marked the entry as
+ *  "no reply".
+ */
+static void test_signal_duplicate_active(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = {};
+	fr_bio_t		*dedup;
+	fr_bio_dedup_entry_t	*item;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	same_key = true;
+	same_contents = true;
+
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	item = saved_item;
+	if (!item) goto done;
+
+	TEST_CASE("a duplicate of the active entry signals FR_SIGNAL_DUP for the active entry");
+	TEST_CHECK(test_read_discarded(dedup, buffer, sizeof(buffer)));
+	TEST_CHECK_RET(dup_signal_count, 1);
+	TEST_CHECK_RET(cancel_signal_count, 0);
+	TEST_CHECK(signal_item == item);
+
+	TEST_CASE("a duplicate of the entry after fr_bio_dedup_no_reply() also signals FR_SIGNAL_DUP");
+	TEST_CHECK_RET(fr_bio_dedup_no_reply(dedup, item), 0);
+	TEST_CHECK(test_read_discarded(dedup, buffer, sizeof(buffer)));
+	TEST_CHECK_RET(dup_signal_count, 2);
+	TEST_CHECK(signal_item == item);
+
+	TEST_CASE("a duplicate after the application finishes does not signal");
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, item), 0);
+	TEST_CHECK(test_read_discarded(dedup, buffer, sizeof(buffer)));
+	TEST_CHECK_RET(dup_signal_count, 2);
+
+done:
+	talloc_free(ctx);
+}
+
+/** A duplicate of a request which has a reply does not signal, because the application has finished the
+ *  request.  The dedup bio writes the reply again instead.
+ */
+static void test_signal_duplicate_replied(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = {};
+	fr_bio_t		*dedup, *stub;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+	stub = fr_bio_next(dedup);
+
+	same_key = true;
+	same_contents = true;
+
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	if (!saved_item) goto done;
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, saved_item), (int) sizeof(reply));
+
+	TEST_CASE("a duplicate of the replied entry writes the reply again, and does not signal");
+	TEST_CHECK(test_read_discarded(dedup, buffer, sizeof(buffer)));
+	TEST_CHECK_RET((int) stub_bytes, (int) (2 * sizeof(reply)));
+	TEST_CHECK_RET(dup_signal_count + cancel_signal_count, 0);
+
+	TEST_CASE("a duplicate of the pending entry does not signal");
+	stub->write = stub_write_block;
+	TEST_CHECK(test_read_discarded(dedup, buffer, sizeof(buffer)));
+	TEST_CHECK_RET(dup_signal_count + cancel_signal_count, 0);
+
+done:
+	talloc_free(ctx);
+}
+
+/** A newer request which conflicts with a request that the application is still processing signals
+ *  FR_SIGNAL_CANCEL, for the entry of the older request.  The older entry is still valid after the signal,
+ *  and the application then calls fr_bio_dedup_respond(), which releases the older entry.
+ */
+static void test_signal_conflict_active(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = {};
+	fr_bio_t		*dedup;
+	fr_bio_dedup_entry_t	*older, *newer;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc(ctx, &cfg);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	same_key = true;
+
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	older = saved_item;
+	if (!older) goto done;
+
+	TEST_CASE("a conflicting request signals FR_SIGNAL_CANCEL for the older entry");
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	newer = saved_item;
+	if (!newer || (newer == older)) goto done;
+	TEST_CHECK_RET(cancel_signal_count, 1);
+	TEST_CHECK_RET(dup_signal_count, 0);
+	TEST_CHECK(signal_item == older);
+
+	TEST_CASE("the older request finishes, and the dedup bio releases the older entry without writing");
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, older), 0);
+	TEST_CHECK_RET(cancelled_count, 1);
+	TEST_CHECK_RET((int) stub_bytes, 0);
+
+done:
+	talloc_free(ctx);
+}
+
+/** A newer request which conflicts with an older request does not signal when the application has finished
+ *  the older request, or when the application calls fr_bio_dedup_conflict() itself.
+ */
+static void test_signal_conflict_finished(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_bio_dedup_config_t	cfg = {};
+	fr_bio_t		*dedup;
+	fr_bio_dedup_entry_t	*item;
+	uint8_t			buffer[64];
+
+	dedup = test_dedup_alloc_max(ctx, &cfg, 4);
+	TEST_CHECK(dedup != NULL);
+	if (!dedup) goto done;
+
+	same_key = true;
+
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	if (!saved_item) goto done;
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, saved_item), (int) sizeof(reply));
+
+	TEST_CASE("a request which conflicts with a replied entry releases the entry, and does not signal");
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	item = saved_item;
+	if (!item) goto done;
+	TEST_CHECK_RET(cancelled_count, 1);
+	TEST_CHECK_RET(dup_signal_count + cancel_signal_count, 0);
+
+	TEST_CASE("a request which conflicts with a finished 'no reply' entry does not signal");
+	TEST_CHECK_RET(fr_bio_dedup_no_reply(dedup, item), 0);
+	TEST_CHECK_RET((int) fr_bio_dedup_respond(dedup, item), 0);
+	TEST_CHECK(test_read_request(dedup, buffer, sizeof(buffer)));
+	item = saved_item;
+	if (!item) goto done;
+	TEST_CHECK_RET(cancelled_count, 2);
+	TEST_CHECK_RET(dup_signal_count + cancel_signal_count, 0);
+
+	TEST_CASE("fr_bio_dedup_conflict() called by the application does not signal");
+	TEST_CHECK_RET(fr_bio_dedup_conflict(dedup, item), 0);
+	TEST_CHECK_RET(dup_signal_count + cancel_signal_count, 0);
+
+done:
+	talloc_free(ctx);
+}
+
 /** A newer request with the same key, for which the `duplicate_cmp` callback returns non-zero, conflicts
  *  with the older request.  The dedup bio releases an older entry which has a reply immediately.
  */
@@ -2493,6 +2687,10 @@ TEST_LIST = {
 	{ "duplicate_skips_cleanup",	test_duplicate_skips_cleanup },
 	{ "duplicate_skips_cancelled",	test_duplicate_skips_cancelled },
 	{ "conflict_replied",		test_conflict_replied },
+	{ "signal_duplicate_active",	test_signal_duplicate_active },
+	{ "signal_duplicate_replied",	test_signal_duplicate_replied },
+	{ "signal_conflict_active",	test_signal_conflict_active },
+	{ "signal_conflict_finished",	test_signal_conflict_finished },
 	{ "unconnected_different_addr",	test_unconnected_different_addr },
 	{ "unconnected_same_addr",	test_unconnected_same_addr },
 	{ "discard_partial",		test_discard_partial },

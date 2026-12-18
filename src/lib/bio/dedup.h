@@ -46,6 +46,7 @@ RCSIDH(lib_bio_dedup_h, "$Id$")
 #include <freeradius-devel/util/event.h>
 #include <freeradius-devel/util/rb.h>
 #include <freeradius-devel/bio/protocol.h>
+#include <freeradius-devel/server/signal.h>
 
 typedef struct fr_bio_dedup_entry_s fr_bio_dedup_entry_t;
 
@@ -99,6 +100,26 @@ typedef void (*fr_bio_dedup_receive_t)(fr_bio_t *bio, fr_bio_dedup_entry_t *item
  */
 typedef void	(*fr_bio_dedup_release_t)(fr_bio_t *bio, fr_bio_dedup_entry_t *item, fr_bio_dedup_release_reason_t reason);
 
+/** Signal the application about an active request.
+ *
+ *  The dedup bio calls `signal` from fr_bio_read(), while the application is processing the old request
+ *  (associated with `item`) i.e. before the application calls fr_bio_dedup_respond() for `item`.
+ *
+ *  - #FR_SIGNAL_DUP: the dedup bio read a duplicate of the old request, and discards the duplicate.
+ *  - #FR_SIGNAL_CANCEL: the dedup bio read a newer request which conflicts with the old request.  The
+ *    application should stop processing the old request.  `item` stays valid, and the application still
+ *    should call fr_bio_dedup_respond() for `item` when it stops.  fr_bio_dedup_respond() then releases
+ *    `item` without writing a reply.
+ *
+ *  The dedup bio does not signal when the application calls fr_bio_dedup_conflict() itself.  The callback
+ *  MUST NOT call any fr_bio_dedup_*() function.
+ *
+ *  @param bio		the binary IO handler
+ *  @param item		the entry of the old request which the application is still processing
+ *  @param sig		#FR_SIGNAL_DUP or #FR_SIGNAL_CANCEL
+ */
+typedef void (*fr_bio_dedup_signal_cb_t)(fr_bio_t *bio, fr_bio_dedup_entry_t *item, fr_signal_t sig);
+
 typedef fr_bio_dedup_entry_t *(*fr_bio_dedup_get_item_t)(fr_bio_t *bio, void *packet_ctx);
 
 typedef struct {
@@ -119,6 +140,9 @@ typedef struct {
 	fr_bio_dedup_receive_t	receive;	//!< tell the application which entry the dedup bio created
 						///< for a new packet.  It MUST be set.
 	fr_bio_dedup_release_t	release;	//!< called to release a packet.  It MUST be set.
+	fr_bio_dedup_signal_cb_t signal;	//!< tell the application about a duplicate of an old request, or
+						///< a conflicting newer request.
+						///< May be NULL.
 	fr_bio_dedup_get_item_t	get_item;	//!< turn a packet_ctx into a #fr_bio_dedup_entry_t.
 						///< May be NULL.
 

@@ -33,16 +33,18 @@
  * this packet.  If the callback fails, the packet is discarded.  The dedup bio then looks the dedup_ctx up on
  * the dedup tree.  If it finds an existing request, it checks what to do:
  *
- * - the packet is an exact duplicate (duplicate_cmp() == 0), then check for a reply.
- *   - If there's no reply, we just discard the packet.  @todo - inform the application that there's a duplicate
- *     retransmission
+ * - if the packet is an exact duplicate (duplicate_cmp() == 0), then check for a reply.
+ *   - If there is no reply, the dedup bio discards the packet.  If the application is still processing the
+ *     request, the dedup bio calls the `signal` callback with #FR_SIGNAL_DUP.
  *   - If there is a cached reply, we try to resend that reply.  If the socket is blocked, the reply goes on the
  *     pending list.
  *   - The client is still retransmitting, so the entry expires no earlier than one second after the duplicate.
-
- * - if the new packet is different (duplicate_cmp() != 0), then the new packet conflicts with the old one.
- *   cancel the only one (if it's running), or free if (if it's replied).  Replace the old item with the new
- *   one via fr_bio_dedup_conflict(), and receive the new packet.
+ * - If the new packet is different (duplicate_cmp() != 0), then the new packet conflicts with the old packet.
+ *   The dedup bio calls fr_bio_dedup_conflict() on the old entry.  fr_bio_dedup_conflict() marks an old
+ *   entry which the application is still processing for cleanup, and releases an old entry which the
+ *   application has finished.  If the application is still processing the old request, the dedup bio then
+ *   calls the `signal` callback with #FR_SIGNAL_CANCEL.  Finally, the dedup bio inserts the new entry into
+ *   the dedup tree, and receives the new packet.
  *
  * For a new request, the dedup bio inserts the entry into the dedup tree and the active list, and then calls
  * the #fr_bio_dedup_receive_t callback.  The application's receive callback should store the
@@ -1194,6 +1196,7 @@ static fr_cmp_ret_t fr_bio_dedup_addr_cmp(void const *one, void const *two)
 static bool fr_bio_dedup_check(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *item, void *packet_ctx)
 {
 	fr_bio_dedup_entry_t *old;
+	bool processing;
 
 	item->dedup_ctx = my->config.dedup_ctx(item, item->packet, item->packet_size, packet_ctx);
 	if (!item->dedup_ctx) return false;
@@ -1212,6 +1215,13 @@ static bool fr_bio_dedup_check(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *item, v
 	 *	Otherwise, mark the old packet as conflicting, and accept the new packet.
 	 */
 	if (old) {
+		/*
+		 *	The dedup bio calls the `signal` callback only while the application is still processing
+		 *	the old request, i.e. before the application calls fr_bio_dedup_respond() for `old`.
+		 */
+		processing = (old->state == FR_BIO_DEDUP_STATE_ACTIVE) ||
+			     (old->state == FR_BIO_DEDUP_STATE_ACTIVE_NO_REPLY);
+
 		if (my->config.duplicate_cmp(old, item) == 0) {
 			fr_time_t expires;
 
@@ -1242,13 +1252,20 @@ static bool fr_bio_dedup_check(fr_bio_dedup_t *my, fr_bio_dedup_entry_t *item, v
 				break;
 			}
 
-			/*
-			 *	@todo - ping the application that there's a duplicate packet.
-			 */
+			if (processing && my->config.signal) my->config.signal(&my->bio, old, FR_SIGNAL_DUP);
 			return false;
 		}
 
+		/*
+		 *	fr_bio_dedup_conflict() releases an old entry which the application has finished processing,
+		 *	and the release can free the entry.  Because `old` can then point to freed memory, we check
+		 *	`processing`, and not `old->state`.  fr_bio_dedup_conflict() marks an old entry which the
+		 *	application is still processing as #FR_BIO_DEDUP_STATE_CLEANUP, and that entry stays valid for
+		 *	the `signal` callback.
+		 */
 		if (fr_bio_dedup_conflict(&my->bio, old) < 0) return false;
+
+		if (processing && my->config.signal) my->config.signal(&my->bio, old, FR_SIGNAL_CANCEL);
 	}
 
 	return (fr_rb_insert(&my->dedup, item) == 0);
