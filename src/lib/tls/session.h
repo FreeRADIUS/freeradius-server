@@ -568,6 +568,10 @@ int		fr_tls_session_pairs_from_x509_cert(fr_pair_list_t *pair_list, TALLOC_CTX *
 
 int		fr_tls_session_client_hello_pairs(SSL *ssl, request_t *request);
 
+bool		fr_tls_session_client_hello_is_tls13(SSL *ssl);
+
+bool		fr_tls_session_client_hello_is_dtls12(SSL *ssl);
+
 bool		fr_tls_session_is_init_finished(fr_tls_session_t *tls_session);
 
 int		fr_tls_session_recv(request_t *request, fr_tls_session_t *tls_session);

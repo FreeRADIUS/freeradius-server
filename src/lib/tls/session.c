@@ -2488,7 +2488,7 @@ unlang_action_t fr_tls_session_async_handshake_push(request_t *request, fr_tls_s
 
 /** Will this handshake negotiate TLS 1.3?
  *
- * OpenSSL decides whether to send a TLS 1.2 ticket while it parses the ClientHello extensions, so which means that
+ * OpenSSL decides whether to send a TLS 1.2 ticket while it parses the ClientHello extensions, which means that
  * we need to check TLS versions in the ClientHello callback.
  *
  * TLS 1.3 is negotiated when the server allows it, and the client lists it in `supported_versions`.
@@ -2499,7 +2499,7 @@ unlang_action_t fr_tls_session_async_handshake_push(request_t *request, fr_tls_s
  *	- true if TLS 1.3 will be negotiated.
  *	- false if TLS 1.2 or earlier will be negotiated.
  */
-static bool tls_client_hello_is_tls13(SSL *ssl)
+bool fr_tls_session_client_hello_is_tls13(SSL *ssl)
 {
 	uint8_t const	*p;
 	size_t		len, i;
@@ -2521,6 +2521,32 @@ static bool tls_client_hello_is_tls13(SSL *ssl)
 	return false;
 }
 
+/** Will this handshake negotiate DTLS 1.2?
+ *
+ * DTLS has no `supported_versions` extension, this function reads the `client_version` field of the
+ * ClientHello.  `client_version` holds the highest version that the client supports.  The server negotiates
+ * DTLS 1.2 when the client supports DTLS 1.2 and the server allows DTLS 1.2.
+ *
+ * DTLS version numbers count down, so a client which supports DTLS 1.2 or later sends a value which is less
+ * than or equal to `DTLS1_2_VERSION`.
+ *
+ * @param[in] ssl	to check.  Must be a DTLS session, inside the ClientHello callback.
+ * @return
+ *	- true if DTLS 1.2 will be negotiated.
+ *	- false if DTLS 1.0 will be negotiated.
+ */
+bool fr_tls_session_client_hello_is_dtls12(SSL *ssl)
+{
+	int max = SSL_get_max_proto_version(ssl);
+
+	/*
+	 *	The server allows only DTLS 1.0.
+	 */
+	if (max == DTLS1_VERSION) return false;
+
+	return SSL_client_hello_get0_legacy_version(ssl) <= DTLS1_2_VERSION;
+}
+
 /** Callback run during ClientHello phase of handshake
  *
  * The SSL_client_hello* functions can only be called inside a callback like this.
@@ -2534,7 +2560,7 @@ static int fr_tls_session_client_hello_cb(SSL *ssl, int *al, UNUSED void *arg)
 	 *	If there's an ALPN table set, fail now if we can't agree on an ALPN string.
 	 */
 	if (conf->alpn_table) {
-		int ret = fr_tls_session_alpn_client_hello(ssl, request, al, tls_client_hello_is_tls13(ssl));
+		int ret = fr_tls_session_alpn_client_hello(ssl, request, al);
 
 		if (ret != SSL_CLIENT_HELLO_SUCCESS) return ret;
 	}
@@ -2578,7 +2604,7 @@ static int fr_tls_session_client_hello_cb(SSL *ssl, int *al, UNUSED void *arg)
 		 *	been negotiated.  In `auto` mode with TLS 1.2, we forced the use of stateful session
 		 *	IDs.
 		 */
-		if ((conf->cache.mode & FR_TLS_TICKET_STATELESS) && !tls_client_hello_is_tls13(ssl)) {
+		if ((conf->cache.mode & FR_TLS_TICKET_STATELESS) && !fr_tls_session_client_hello_is_tls13(ssl)) {
 			fr_tls_session_t *tls_session = fr_tls_session(ssl);
 
 			RDEBUG2("(TLS) Stateless session tickets are not used below TLS 1.3");
