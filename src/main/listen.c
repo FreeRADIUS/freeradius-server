@@ -1149,7 +1149,7 @@ int fr_radiusv11_server_get_alpn(rad_listen_t *listener)
 
 	/*
 	 *	radiusv11_server_alpn_cb() does not send ALPN over TLS versions before 1.3.  The check below
-	 *	repeats that restriction, just do double-check.
+	 *	repeats that restriction, just double-check.
 	 */
 	if ((data[9] == '1') && !radiusv11_tls_version_ok(sock->ssn->ssl)) {
 		DEBUG("(TLS) Closing socket from client port %u, client negotiated RADIUS/1.1 over %s, which is earlier than TLS 1.3",
@@ -1197,7 +1197,7 @@ int fr_radiusv11_client_get_alpn(rad_listen_t *listener)
 	if (!data) {
 		DEBUG("(TLS) ALPN server did not send any application protocol");
 		if (listener->radiusv11 == FR_RADIUSV11_REQUIRE) {
-			DEBUG("(TLS) We have 'radiusv11 = require', but the home server has not negotiated it - closing socket");
+			DEBUG("(TLS) We have 'radiusv1_1 = require', but the home server has not negotiated it - closing socket");
 			return -1;
 		}
 

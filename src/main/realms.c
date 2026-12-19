@@ -1374,11 +1374,23 @@ home_server_t *home_server_afrom_cs(TALLOC_CTX *ctx, realm_config_t *rc, CONF_SE
 			if (home->tls->radiusv11_name) {
 				rcode = fr_str2int(radiusv11_types, home->tls->radiusv11_name, -1);
 				if (rcode < 0) {
-					cf_log_err_cs(cs, "Invalid value for 'radiusv11'");
+					cf_log_err_cs(cs, "Invalid value for 'radiusv1_1'");
 					goto error;
 				}
 
 				home->tls->radiusv11 = rcode;
+
+				/*
+				 *	The proxy code encodes the first request on a connection before the
+				 *	TLS handshake has finished.  Except that ALPN is negotiated during the
+				 *	handshake.  The correct fix is to add a queue of packets to encode.
+				 *	For now, just force RADIUS/1.0.
+				 */
+				if (home->tls->radiusv11 == FR_RADIUSV11_ALLOW) {
+					DEBUG("home_server %s - Using RADIUS/1.0, 'radiusv1_1 = allow' is not supported for outgoing connections.  Set 'radiusv1_1 = require' to use RADIUS/1.1",
+					      home->name);
+					home->tls->radiusv11 = FR_RADIUSV11_FORBID;
+				}
 
 				if (fr_radiusv11_client_init(home->tls) < 0) {
 					cf_log_err_cs(cs, "Failed setting OpenSSL callbacks for radiusv11");
