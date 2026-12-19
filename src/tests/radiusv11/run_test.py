@@ -21,6 +21,7 @@ The script waits for a line in the output of radiusd, or for a socket
 timeout.  The script does not call `time.sleep()`.
 """
 import argparse
+import hashlib
 import os
 import re
 import shlex
@@ -33,6 +34,7 @@ import sys
 import threading
 
 READY = "Ready to process requests"
+SECRET = b'radsec'
 ALPN = "radius/1.1"
 TIMEOUT = 5
 
@@ -149,8 +151,15 @@ def require(condition: bool, message: str) -> None:
 
 
 def free_tcp_port() -> int:
-    """Return a TCP port on 127.0.0.1 which no process used when checked."""
+    """Return a TCP port on 127.0.0.1 which no process was using when the function checked the port."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(('127.0.0.1', 0))
+        return sock.getsockname()[1]
+
+
+def free_udp_port() -> int:
+    """Return a UDP port on 127.0.0.1 which no process was using when the function checked the port."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.bind(('127.0.0.1', 0))
         return sock.getsockname()[1]
 
@@ -168,8 +177,10 @@ def make_certificate(out_dir: str) -> None:
                           + result.stderr)
 
 
-def tls_context(alpn: bool) -> ssl.SSLContext:
-    """Return a TLS 1.3 client context.
+def tls_context(alpn: bool,
+                version: ssl.TLSVersion = ssl.TLSVersion.TLSv1_3
+                ) -> ssl.SSLContext:
+    """Return a client context which uses only TLS `version`.
 
     When `alpn` is True, the context offers `radius/1.1` in ALPN.  When
     `alpn` is False, the context does not send ALPN.
@@ -177,8 +188,8 @@ def tls_context(alpn: bool) -> ssl.SSLContext:
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
-    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
-    ctx.maximum_version = ssl.TLSVersion.TLSv1_3
+    ctx.minimum_version = version
+    ctx.maximum_version = version
     if alpn:
         ctx.set_alpn_protocols([ALPN])
     return ctx
@@ -191,9 +202,11 @@ def connect(port: int) -> socket.socket:
     return sock
 
 
-def handshake(sock: socket.socket, alpn: bool) -> ssl.SSLSocket:
+def handshake(sock: socket.socket, alpn: bool,
+              version: ssl.TLSVersion = ssl.TLSVersion.TLSv1_3
+              ) -> ssl.SSLSocket:
     """Run the TLS handshake on a connection from connect()."""
-    return tls_context(alpn).wrap_socket(sock)
+    return tls_context(alpn, version).wrap_socket(sock)
 
 
 def access_request(token: int) -> bytes:
@@ -210,6 +223,13 @@ def access_request(token: int) -> bytes:
     header = struct.pack('!BBHI12x', PW_ACCESS_REQUEST, 0, 20 + len(attrs),
                          token)
     return header + attrs
+
+
+def access_request_v10(identifier: int, vector: bytes) -> bytes:
+    """Return a RADIUS/1.0 Access-Request with only User-Name."""
+    attrs = struct.pack('!BB', PW_USER_NAME, 5) + b'bob'
+    return struct.pack('!BBH', PW_ACCESS_REQUEST, identifier,
+                       20 + len(attrs)) + vector + attrs
 
 
 def read_packet(sock: ssl.SSLSocket) -> bytes:
@@ -280,6 +300,186 @@ def scenario_require_no_alpn(radiusd: Radiusd, ports: dict[str, int]) -> None:
     require(radiusd.alive(), "radiusd exited")
 
 
+def check_radiusv10_reply(sock: ssl.SSLSocket) -> None:
+    """Send a RADIUS/1.0 request, and check that the reply is RADIUS/1.0."""
+    vector = os.urandom(16)
+    sock.sendall(access_request_v10(7, vector))
+    reply = read_packet(sock)
+
+    require(len(reply) >= 20, "No reply to the RADIUS/1.0 request")
+    require(reply[0] == PW_ACCESS_ACCEPT and reply[1] == 7,
+            f"Reply code {reply[0]} id {reply[1]}, expected Access-Accept"
+            " id 7")
+    expected = hashlib.md5(reply[:4] + vector + reply[20:] + SECRET).digest()
+    require(reply[4:20] == expected,
+            "Reply is not RADIUS/1.0, the Response Authenticator is wrong")
+
+
+def scenario_require_tls12(radiusd: Radiusd, ports: dict[str, int]) -> None:
+    """A client offers RADIUS/1.1 over TLS 1.2 to a listener which requires RADIUS/1.1.
+
+    Because RADIUS/1.1 requires TLS 1.3, the server must not select an ALPN
+    protocol.  The scenario passes in either of two cases:
+
+      1. The handshake fails.
+      2. The server does not select an ALPN protocol, and does not reply to
+         the request which the scenario sends.
+    """
+    try:
+        tls = handshake(connect(ports['require']), alpn=True,
+                        version=ssl.TLSVersion.TLSv1_2)
+    except (ssl.SSLError, ConnectionError):
+        return
+
+    with tls:
+        require(tls.selected_alpn_protocol() is None,
+                f"Server selected ALPN {tls.selected_alpn_protocol()!r}"
+                " over TLS 1.2")
+        tls.sendall(access_request(0x11223344))
+        require(read_packet(tls) == b'',
+                "Got a reply on a TLS 1.2 connection to a listener which"
+                " requires RADIUS/1.1")
+
+    require(radiusd.alive(), "radiusd exited")
+
+
+def scenario_allow_tls12_alpn(radiusd: Radiusd, ports: dict[str, int]) -> None:
+    """A client offers RADIUS/1.1 over TLS 1.2 to a listener which allows RADIUS/1.1.
+
+    Because RADIUS/1.1 requires TLS 1.3, the server must not select an ALPN
+    protocol.  After the handshake, the server must use RADIUS/1.0.
+    """
+    with handshake(connect(ports['tls12']), alpn=True,
+                   version=ssl.TLSVersion.TLSv1_2) as tls:
+        require(tls.selected_alpn_protocol() is None,
+                f"Server selected ALPN {tls.selected_alpn_protocol()!r}"
+                " over TLS 1.2")
+        check_radiusv10_reply(tls)
+
+
+def scenario_allow_tls12_radius10(radiusd: Radiusd,
+                                  ports: dict[str, int]) -> None:
+    """A client which does not send ALPN uses RADIUS/1.0 over TLS 1.2."""
+    with handshake(connect(ports['tls12']), alpn=False,
+                   version=ssl.TLSVersion.TLSv1_2) as tls:
+        require(tls.selected_alpn_protocol() is None,
+                f"Negotiated ALPN {tls.selected_alpn_protocol()!r}")
+        check_radiusv10_reply(tls)
+
+
+class TlsHomeServer:
+    """A TLS home server which accepts one connection from radiusd.
+
+    The home server accepts only the TLS version in `version`.  When `alpn` is
+    True, the home server selects `radius/1.1` if radiusd offers `radius/1.1`.
+    The home server reads the first RADIUS packet which radiusd sends, and does
+    not reply.
+    """
+
+    def __init__(self, out_dir: str, version: ssl.TLSVersion, alpn: bool):
+        self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.ctx.load_cert_chain(os.path.join(out_dir, 'server.pem'),
+                                 os.path.join(out_dir, 'server.key'))
+        self.ctx.minimum_version = version
+        self.ctx.maximum_version = version
+        if alpn:
+            self.ctx.set_alpn_protocols([ALPN])
+
+        self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.listener.bind(('127.0.0.1', 0))
+        self.listener.listen(1)
+        self.listener.settimeout(TIMEOUT)
+        self.port = self.listener.getsockname()[1]
+
+        self.done = threading.Event()
+        self.selected: str = None
+        self.packet: bytes = b''
+        self.error: str = None
+
+    def start(self) -> None:
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self) -> None:
+        try:
+            conn, _ = self.listener.accept()
+            conn.settimeout(TIMEOUT)
+            with self.ctx.wrap_socket(conn, server_side=True) as tls:
+                self.selected = tls.selected_alpn_protocol()
+                self.packet = read_packet(tls)
+        except (OSError, ssl.SSLError) as error:
+            self.error = str(error)
+        finally:
+            self.listener.close()
+            self.done.set()
+
+
+def proxy_request(port: int) -> None:
+    """Send one RADIUS/1.0 Access-Request to the UDP listener of radiusd."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.sendto(access_request_v10(1, os.urandom(16)), ('127.0.0.1', port))
+
+
+def run_proxy(home: TlsHomeServer, ports: dict[str, int]) -> None:
+    """Start `home`, then send a request to the UDP listener of radiusd.
+
+    radiusd proxies the request to `home`.  The function then waits until
+    `home` sets `home.done`.
+    """
+    home.start()
+    proxy_request(ports['proxy'])
+    require(home.done.wait(TIMEOUT * 2), "The home server did not finish")
+
+
+def is_radiusv11(packet: bytes) -> bool:
+    """Return True when octet 1 and octets 8-19 (counting from 0) of `packet` are zero.
+
+    A RADIUS/1.1 packet has zeros in those octets.
+    """
+    return packet[1] == 0 and packet[8:20] == bytes(12)
+
+
+def scenario_proxy_tls13(radiusd: Radiusd, ports: dict[str, int],
+                         home: TlsHomeServer) -> None:
+    """A home server selects RADIUS/1.1 over TLS 1.3.
+
+    radiusd must send RADIUS/1.1 to the home server.
+    """
+    run_proxy(home, ports)
+    require(home.selected == ALPN, f"Home server selected {home.selected!r}")
+    require(len(home.packet) >= 20,
+            f"radiusd did not send a request to the home server: {home.error}")
+    require(is_radiusv11(home.packet), "radiusd did not send RADIUS/1.1")
+
+
+def scenario_proxy_tls12_alpn(radiusd: Radiusd, ports: dict[str, int],
+                              home: TlsHomeServer) -> None:
+    """A home server selects RADIUS/1.1 over TLS 1.2.
+
+    Because RADIUS/1.1 requires TLS 1.3, radiusd must close the connection
+    to the home server without sending a request.
+    """
+    run_proxy(home, ports)
+    require(home.selected == ALPN, f"Home server selected {home.selected!r}")
+    require(home.packet == b'',
+            "radiusd sent a request to a home server which selected"
+            " RADIUS/1.1 over TLS 1.2")
+    require(radiusd.alive(), "radiusd exited")
+
+
+def scenario_proxy_tls12(radiusd: Radiusd, ports: dict[str, int],
+                         home: TlsHomeServer) -> None:
+    """A home server uses TLS 1.2, and does not select an ALPN protocol.
+
+    radiusd must send RADIUS/1.0 to the home server.
+    """
+    run_proxy(home, ports)
+    require(home.selected is None, f"Home server selected {home.selected!r}")
+    require(len(home.packet) >= 20,
+            f"radiusd did not send a request to the home server: {home.error}")
+    require(not is_radiusv11(home.packet), "radiusd did not send RADIUS/1.0")
+
+
 def scenario_allow_interleave(radiusd: Radiusd, ports: dict[str, int]) -> None:
     """The first connection negotiates ALPN after the server accepts the second.
 
@@ -337,6 +537,19 @@ SCENARIOS = {
     'require-no-alpn': scenario_require_no_alpn,
     'allow-interleave': scenario_allow_interleave,
     'allow-freed': scenario_allow_freed,
+    'require-tls12': scenario_require_tls12,
+    'allow-tls12-alpn': scenario_allow_tls12_alpn,
+    'allow-tls12-radius10': scenario_allow_tls12_radius10,
+}
+
+# Each scenario in PROXY_SCENARIOS needs a TLS home server.  Each value is
+# a tuple of the scenario function, the TLS version of the home server, and
+# whether the home server selects RADIUS/1.1.
+PROXY_SCENARIOS = {
+    'proxy-tls13': (scenario_proxy_tls13, ssl.TLSVersion.TLSv1_3, True),
+    'proxy-tls12-alpn': (scenario_proxy_tls12_alpn, ssl.TLSVersion.TLSv1_2,
+                         True),
+    'proxy-tls12': (scenario_proxy_tls12, ssl.TLSVersion.TLSv1_2, False),
 }
 
 
@@ -347,14 +560,24 @@ def main() -> int:
     parser.add_argument('--dictdir', required=True)
     parser.add_argument('--conf-dir', required=True)
     parser.add_argument('--out-dir', required=True)
-    parser.add_argument('scenario', choices=sorted(SCENARIOS))
+    parser.add_argument('scenario',
+                        choices=sorted(list(SCENARIOS) + list(PROXY_SCENARIOS)))
     args = parser.parse_args()
 
     out_dir = os.path.abspath(args.out_dir)
     os.makedirs(out_dir, exist_ok=True)
     make_certificate(out_dir)
 
-    ports = {'require': free_tcp_port(), 'allow': free_tcp_port()}
+    ports = {'require': free_tcp_port(), 'allow': free_tcp_port(),
+             'tls12': free_tcp_port(), 'proxy': free_udp_port()}
+
+    home = None
+    if args.scenario in PROXY_SCENARIOS:
+        _, version, alpn = PROXY_SCENARIOS[args.scenario]
+        home = TlsHomeServer(out_dir, version, alpn)
+        ports['home'] = home.port
+    else:
+        ports['home'] = free_tcp_port()
 
     # Make the allocator overwrite freed memory, so that a read of a freed
     # listener returns the fill byte instead of the old contents.
@@ -363,6 +586,9 @@ def main() -> int:
         'TEST_DIR': out_dir,
         'TEST_REQUIRE_PORT': str(ports['require']),
         'TEST_ALLOW_PORT': str(ports['allow']),
+        'TEST_TLS12_PORT': str(ports['tls12']),
+        'TEST_PROXY_PORT': str(ports['proxy']),
+        'TEST_HOME_PORT': str(ports['home']),
         'MallocScribble': '1',
         'MALLOC_PERTURB_': '85',
     }
@@ -371,7 +597,10 @@ def main() -> int:
                       os.path.join(out_dir, 'radiusd.log'))
     try:
         radiusd.start(10)
-        SCENARIOS[args.scenario](radiusd, ports)
+        if home:
+            PROXY_SCENARIOS[args.scenario][0](radiusd, ports, home)
+        else:
+            SCENARIOS[args.scenario](radiusd, ports)
     except TestFailure as error:
         print(f"FAILED {args.scenario}: {error}")
         print(radiusd.tail())

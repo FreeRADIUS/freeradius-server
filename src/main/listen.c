@@ -993,6 +993,19 @@ static const unsigned char radiusv11_require_protos[] = {
 };
 
 /*
+ *	RADIUS/1.1 requires TLS 1.3 or later.  The configuration can allow an earlier version of TLS for
+ *	RADIUS/1.0, we double-check the version which was selected during handshakes.
+ */
+static inline bool radiusv11_tls_version_ok(SSL const *ssl)
+{
+#ifdef TLS1_3_VERSION
+	return (SSL_version(ssl) >= TLS1_3_VERSION);
+#else
+	return false;
+#endif
+}
+
+/*
  *	On the server, select a protocol from the Application-Layer Protocol Negotiation (ALPN) list which was
  *	sent by the client.
  *
@@ -1027,6 +1040,16 @@ static int radiusv11_server_alpn_cb(SSL *ssl,
 	if (!this) {
 		RDEBUG("(TLS) Failing ALPN, SSL ex_data has no listener for this connection");
 		return SSL_TLSEXT_ERR_ALERT_FATAL;
+	}
+
+	/*
+	 *	RADIUS/1.1 requires TLS 1.3, so the server does not send ALPN when the handhsake negotiates an
+	 *	earlier version of TLS.  After the handshake has finished, fr_radiusv11_server_get_alpn()
+	 *	checks the negotiated ALPN, and sets it or closes the connection.
+	 */
+	if (!radiusv11_tls_version_ok(ssl)) {
+		RDEBUG("(TLS) Not sending ALPN, %s is earlier than TLS 1.3", SSL_get_version(ssl));
+		return SSL_TLSEXT_ERR_NOACK;
 	}
 
 	fr_assert(inlen > 0);
@@ -1090,6 +1113,7 @@ int fr_radiusv11_server_get_alpn(rad_listen_t *listener);
  *
  *	1. The client did not negotiate RADIUS/1.1, and the connection has `radiusv1_1 = require`.
  *	2. The negotiated protocol is not one which the connection allows.
+ *	3. The client negotiated RADIUS/1.1 over a version of TLS earlier than 1.3.
  */
 int fr_radiusv11_server_get_alpn(rad_listen_t *listener)
 {
@@ -1120,6 +1144,16 @@ int fr_radiusv11_server_get_alpn(rad_listen_t *listener)
 	    ((listener->radiusv11 == FR_RADIUSV11_REQUIRE) && (data[9] != '1'))) {
 		DEBUG("(TLS) Closing socket from client port %u, ALPN negotiated unexpected application protocol \"%.*s\"",
 		      sock->other_port, (int) len, data);
+		return -1;
+	}
+
+	/*
+	 *	radiusv11_server_alpn_cb() does not send ALPN over TLS versions before 1.3.  The check below
+	 *	repeats that restriction, just do double-check.
+	 */
+	if ((data[9] == '1') && !radiusv11_tls_version_ok(sock->ssn->ssl)) {
+		DEBUG("(TLS) Closing socket from client port %u, client negotiated RADIUS/1.1 over %s, which is earlier than TLS 1.3",
+		      sock->other_port, SSL_get_version(sock->ssn->ssl));
 		return -1;
 	}
 
@@ -1186,6 +1220,17 @@ int fr_radiusv11_client_get_alpn(rad_listen_t *listener)
 	if (memcmp(data, "radius/1.", 9) != 0) goto radiusv11_unknown;
 
 	if ((data[9] != '0') && (data[9] != '1')) goto radiusv11_unknown;
+
+	/*
+	 *	The client sends the ALPN list in the ClientHello, before we've agreed on the TLS version.
+	 *	The client therefore re-checks the version after the handshake has finished.  A server which
+	 *	follows RFC 9765 does not select RADIUS/1.1 over a version of TLS earlier than 1.3.
+	 */
+	if ((data[9] == '1') && !radiusv11_tls_version_ok(sock->ssn->ssl)) {
+		DEBUG("(TLS) Closing connection to home server, server selected \"radius/1.1\" over %s, which is earlier than TLS 1.3",
+		      SSL_get_version(sock->ssn->ssl));
+		return -1;
+	}
 
 	/*
 	 *	Double-check what the server sent us.  It SHOULD be sane, but it never hurts to check.
