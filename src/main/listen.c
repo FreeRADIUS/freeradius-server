@@ -993,17 +993,27 @@ static const unsigned char radiusv11_require_protos[] = {
 };
 
 /*
- *	On the server, get the ALPN list requested by the client.
+ *	On the server, select a protocol from the Application-Layer Protocol Negotiation (ALPN) list which was
+ *	sent by the client.
+ *
+ *	OpenSSL allows only one ALPN select callback, and one argument for that callback, per SSL_CTX.  The
+ *	listeners all share a common SSL_CTX, so we can't set the callback per-listener.
+ *
+ *	We therefore register the callback with a NULL argument, and store the listener of each connection in
+ *	the SSL ex_data slot FR_TLS_EX_INDEX_LISTENER.  The callback can then readsthe listener from there.
+ *
+ *	The remaining gap is that OpenSSL does not call the callback when the client does not send ALPN.
+ *	Therefore, fr_radiusv11_server_get_alpn() records the negotiated protocol in the socket after the
+ *	handshake has finished, and enforces `radiusv1_1 = require`.
  */
 static int radiusv11_server_alpn_cb(SSL *ssl,
 				    const unsigned char **out,
 				    unsigned char *outlen,
 				    const unsigned char *in,
 				    unsigned int inlen,
-				    void *arg)
+				    UNUSED void *arg)
 {
-	rad_listen_t *this = arg;
-	listen_socket_t *sock = this->data;
+	rad_listen_t *this;
 	unsigned char **hack;
 	const unsigned char *server;
 	unsigned int server_len, i;
@@ -1013,24 +1023,28 @@ static int radiusv11_server_alpn_cb(SSL *ssl,
 	request = (REQUEST *)SSL_get_ex_data(ssl, FR_TLS_EX_INDEX_REQUEST);
 	fr_assert(request != NULL);
 
+	this = (rad_listen_t *)SSL_get_ex_data(ssl, FR_TLS_EX_INDEX_LISTENER);
+	if (!this) {
+		RDEBUG("(TLS) Failing ALPN, SSL ex_data has no listener for this connection");
+		return SSL_TLSEXT_ERR_ALERT_FATAL;
+	}
+
 	fr_assert(inlen > 0);
 
 	memcpy(&hack, &out, sizeof(out)); /* const issues */
 
 	/*
-	 *	The RADIUS/1.1 configuration for this socket is a combination of what we require, and what we
-	 *	require of the client.
+	 *	dual_tcp_accept() has already combined the radiusv1_1 settings of the listener and of the
+	 *	client into this->radiusv11.
 	 */
 	switch (this->radiusv11) {
 		/*
-		 *	If we forbid RADIUS/1.1, then we never advertised it via ALPN, and this callback should
-		 *	never have been registered.
+		 *	Because the SSL_CTX is shared, OpenSSL also calls the callback for a connection which
+		 *	forbids RADIUS/1.1.  Return a NACK, which indicates "no ALPN".
 		 */
 	case FR_RADIUSV11_FORBID:
-		fr_assert(0);
-		server =  radiusv11_allow_protos + 11;
-		server_len = 11;
-		break;
+	default:
+		return SSL_TLSEXT_ERR_NOACK;
 
 	case FR_RADIUSV11_ALLOW:
 		server = radiusv11_allow_protos;
@@ -1052,16 +1066,9 @@ static int radiusv11_server_alpn_cb(SSL *ssl,
 	 */
 	rcode = SSL_select_next_proto(hack, outlen, server, server_len, in, inlen);
 	if (rcode == OPENSSL_NPN_NEGOTIATED) {
-		server = *out;
-
-		/*
-		 *	Tell our socket which protocol we negotiated.
-		 */
 		fr_assert(*outlen == 10);
-		sock->radiusv11 = (server[9] == '1');
-		sock->alpn_checked = true;
 
-		RDEBUG("(TLS) ALPN server negotiated application protocol \"%.*s\"", (int) *outlen, server);
+		RDEBUG("(TLS) ALPN server negotiated application protocol \"%.*s\"", (int) *outlen, *out);
 		return SSL_TLSEXT_ERR_OK;
 	}
 
@@ -1072,32 +1079,54 @@ static int radiusv11_server_alpn_cb(SSL *ssl,
 	return SSL_TLSEXT_ERR_ALERT_FATAL;
 }
 
-static int radiusv11_client_hello_cb(SSL *s, int *alert, void *arg)
+int fr_radiusv11_server_get_alpn(rad_listen_t *listener);
+
+/*
+ *	On the server, record in sock->radiusv11 whether the connection successfully negotiated RADIUS/1.1.
+ *	Call fr_radiusv11_server_get_alpn() after the TLS handshake has finished to enforce the ALPN
+ *	requirements.
+ *
+ *	Returns 0 on success.  Returns -1 when the caller must close the connection:
+ *
+ *	1. The client did not negotiate RADIUS/1.1, and the connection has `radiusv1_1 = require`.
+ *	2. The negotiated protocol is not one which the connection allows.
+ */
+int fr_radiusv11_server_get_alpn(rad_listen_t *listener)
 {
-	rad_listen_t *this = arg;
-	listen_socket_t *sock = this->data;
-	int ret;
+	const unsigned char *data;
+	unsigned int len;
+	listen_socket_t *sock = listener->data;
+
+	SSL_get0_alpn_selected(sock->ssn->ssl, &data, &len);
+	if (!data) {
+		if (listener->radiusv11 == FR_RADIUSV11_REQUIRE) {
+			DEBUG("(TLS) Closing socket from client port %u, client did not negotiate RADIUS/1.1 and 'radiusv1_1 = require' is set",
+			      sock->other_port);
+			return -1;
+		}
+
+		sock->radiusv11 = false;
+		sock->alpn_checked = true;
+		return 0;
+	}
 
 	/*
-	 *	This callback replaces the one set in tls_init_ctx().  Run that one first.
+	 *	radiusv11_server_alpn_cb() looks only at radiusv11_allow_protos and radiusv11_require_protos.
+	 *	The checks below repeat that restriction, in case a change to the callback breaks it.
 	 */
-	ret = cbtls_client_hello(s, alert, NULL);
-	if (ret != SSL_CLIENT_HELLO_SUCCESS) return ret;
+	if ((listener->radiusv11 == FR_RADIUSV11_FORBID) ||
+	    (len != 10) || (memcmp(data, "radius/1.", 9) != 0) ||
+	    ((data[9] != '0') && (data[9] != '1')) ||
+	    ((listener->radiusv11 == FR_RADIUSV11_REQUIRE) && (data[9] != '1'))) {
+		DEBUG("(TLS) Closing socket from client port %u, ALPN negotiated unexpected application protocol \"%.*s\"",
+		      sock->other_port, (int) len, data);
+		return -1;
+	}
 
-	/*
-	 *	The server_alpn_cb ran, and checked that the configured ALPN matches the negotiated one.
-	 */
-	if (sock->alpn_checked) return SSL_CLIENT_HELLO_SUCCESS;
-
-	/*
-	 *	The server_alpn_cb did NOT run (???) but we still have a client hello.  We require ALPN and
-	 *	none was negotiated, so we return an error.
-	 */
-	*alert = SSL_AD_NO_APPLICATION_PROTOCOL;
-
-	return SSL_CLIENT_HELLO_ERROR;
+	sock->radiusv11 = (data[9] == '1');
+	sock->alpn_checked = true;
+	return 0;
 }
-
 
 int fr_radiusv11_client_init(fr_tls_server_conf_t *tls);
 int fr_radiusv11_client_get_alpn(rad_listen_t *listener);
@@ -1514,31 +1543,37 @@ static int dual_tcp_accept(rad_listen_t *listener)
 			SSL_CTX_set_tlsext_servername_callback(this->tls->ctx, tls_sni_callback);
 			SSL_CTX_set_tlsext_servername_arg(this->tls->ctx, this->tls);
 #ifdef WITH_RADIUSV11
-			switch (client->radiusv11) {
-				/*
-				 *	We don't set any callbacks.  If the client sends ALPN (or not), we
-				 *	just do normal RADIUS.
-				 */
-			case FR_RADIUSV11_FORBID:
-				DEBUG("(TLS) ALPN radiusv11 = forbid");
-				break;
+			/*
+			 *	Combine the radiusv1_1 settings of the listener and of the client into one setting
+			 *	for the connection:
+			 *
+			 *	1. forbid, when either side forbids RADIUS/1.1.
+			 *	2. require, when either side requires RADIUS/1.1.
+			 *	3. allow, otherwise.
+			 *
+			 *	The checks on listener->tls->radiusv11 earlier in dual_tcp_accept() have already
+			 *	ignored a connection where one side forbids RADIUS/1.1 and the other side requires
+			 *	RADIUS/1.1.
+			 */
+			if ((this->radiusv11 == FR_RADIUSV11_FORBID) || (client->radiusv11 == FR_RADIUSV11_FORBID)) {
+				this->radiusv11 = FR_RADIUSV11_FORBID;
 
-				/*
-				 *	Setting the client hello callback catches the case where we send ALPN,
-				 *	and the client doesn't send anything.
-				 */
-			case FR_RADIUSV11_REQUIRE:
-				SSL_CTX_set_client_hello_cb(this->tls->ctx, radiusv11_client_hello_cb, this);
-				/* FALL-THROUGH */
+			} else if ((this->radiusv11 == FR_RADIUSV11_REQUIRE) || (client->radiusv11 == FR_RADIUSV11_REQUIRE)) {
+				this->radiusv11 = FR_RADIUSV11_REQUIRE;
 
-				/*
-				 *	We're willing to do normal RADIUS, but we send ALPN, and then check if
-				 *	(or what) the client sends back as ALPN.
-				 */
-			case FR_RADIUSV11_ALLOW:
-				SSL_CTX_set_alpn_select_cb(this->tls->ctx, radiusv11_server_alpn_cb, this);
-				DEBUG("(TLS) ALPN radiusv11 = allow / require");
+			} else {
+				this->radiusv11 = FR_RADIUSV11_ALLOW;
 			}
+
+			/*
+			 *	Rvery connection on the listener shares the SSL_CTX, don't pass the listener
+			 *	as the shared context.  It's passed instead in FR_TLS_EX_INDEX_LISTENER.
+			 */
+			if (this->radiusv11 != FR_RADIUSV11_FORBID) {
+				SSL_CTX_set_alpn_select_cb(this->tls->ctx, radiusv11_server_alpn_cb, NULL);
+			}
+			DEBUG("(TLS) Using 'radiusv1_1 = %s' for connection, combined from listener and client",
+			      fr_int2str(radiusv11_types, this->radiusv11, "<INVALID>"));
 #endif
 		}
 #endif

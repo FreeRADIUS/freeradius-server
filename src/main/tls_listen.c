@@ -231,6 +231,7 @@ static int try_connect(rad_listen_t *listener);
 
 #ifdef WITH_RADIUSV11
 extern int fr_radiusv11_client_get_alpn(rad_listen_t *listener);
+extern int fr_radiusv11_server_get_alpn(rad_listen_t *listener);
 #endif
 
 /*
@@ -597,6 +598,7 @@ static int tls_socket_recv(rad_listen_t *listener)
 		SSL_set_ex_data(sock->ssn->ssl, FR_TLS_EX_INDEX_REQUEST, (void *)request);
 		SSL_set_ex_data(sock->ssn->ssl, fr_tls_ex_index_certs, (void *) &sock->certs);
 		SSL_set_ex_data(sock->ssn->ssl, FR_TLS_EX_INDEX_TALLOC, sock);
+		SSL_set_ex_data(sock->ssn->ssl, FR_TLS_EX_INDEX_LISTENER, listener);
 
 		sock->ssn->quick_session_tickets = true; /* we don't have inner-tunnel authentication */
 
@@ -750,6 +752,11 @@ check_for_setup:
 
 		sock->ssn->connected = true;
 		sock->ssn->is_init_finished = true;
+
+#ifdef WITH_RADIUSV11
+		if (fr_radiusv11_server_get_alpn(listener) < 0) goto do_close;
+#endif
+
 		if (!listener->check_client_connections) {
 			sock->state = LISTEN_TLS_RUNNING;
 			goto get_application_data;
