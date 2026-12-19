@@ -175,19 +175,42 @@ static void worker_recv_request(fr_channel_t *ch, fr_channel_data_t *cd, void *u
 	worker_request_bootstrap(wc, cd, fr_time());
 }
 
+/** Cancel one request
+ *
+ *  A `finally` section must run to completion, so we don't cancel a request which has entered a `finally`
+ *  section.
+ *
+ * @return
+ *	- true if the function cancelled the request.
+ *	- false if the request has entered a `finally` section.
+ */
+static bool worker_request_cancel(request_t *request)
+{
+	if (unlang_finally_entered(request)) return false;
+
+	unlang_interpret_signal(request, FR_SIGNAL_CANCEL);
+	request->rcode = RLM_MODULE_TIMEOUT;
+	return true;
+}
+
+static int fr_worker_listen_cancel_self(fr_worker_t *worker, fr_listen_instance_t const *li);
+
+/** Cancel every request which arrived on a channel
+ *
+ *  The function assumes that all requests for a listener arrive on the same channel, and cancels the
+ *  requests by listener.
+ *
+ *  fr_worker_listen_cancel_self() removes requests from the request list of the listener, but not from the
+ *  channel list.  The worker's `done` callbacks, which remove a request from the channel list, are run at a
+ *  later time from the interpreter.
+ */
 static void worker_requests_cancel(fr_worker_t *worker, fr_worker_channel_t *ch)
 {
 	fr_async_t *async = NULL;
-	int cancelled = 0;
 
 	while ((async = fr_dlist_next(&ch->dlist, async)) != NULL) {
-		if (unlang_finally_entered(async->request)) continue;
-		unlang_interpret_signal(async->request, FR_SIGNAL_CANCEL);
-		async->request->rcode = RLM_MODULE_TIMEOUT;
-		cancelled++;
+		(void) fr_worker_listen_cancel_self(worker, async->inst);
 	}
-
-	DEBUG("%d requests cancelled", cancelled);
 }
 
 /** The network has opened a channel to us
@@ -313,13 +336,24 @@ static int fr_worker_listen_cancel_self(fr_worker_t *worker, fr_listen_instance_
 	fr_worker_listen_t *wl;
 	request_t *request;
 
+	int cancelled = 0;
+
 	fr_rb_find((void **)&wl, worker->listeners, &(fr_worker_listen_t) { .listener = li });
 	if (!wl) return -1;
 
+	/*
+	 *	fr_worker_listen_cancel_self() frees `wl` after the loop, so the loop removes every request
+	 *	from `wl`.  The loop also removes a request in a `finally` section, which will be cancelled
+	 *	later.
+	 */
 	while ((request = fr_dlist_pop_head(&wl->dlist)) != NULL) {
+		if (!worker_request_cancel(request)) continue;
+
 		RERROR("Cancelling request due to socket being closed");
-		unlang_interpret_signal(request, FR_SIGNAL_CANCEL);
+		cancelled++;
 	}
+
+	DEBUG("%d requests cancelled", cancelled);
 
 	(void) fr_rb_delete(worker->listeners, wl);
 	talloc_free(wl);
@@ -347,57 +381,78 @@ static void worker_listen_cancel_callback(void const *data, NDEBUG_UNUSED size_t
 	(void) fr_worker_listen_cancel_self(worker, li);
 }
 
-/** The message which tells a worker that we've received a duplicate request.
+/** The message which tells a worker to signal a request
  *
- *  The worker finds the request in its dedup tree by `li` and `packet_ctx`, as with
- *  worker_request_bootstrap().  The network thread can free a `packet_ctx`, and then reuse the memory for a
- *  new packet.  The worker also checks `recv_time`, so that the worker does not signal the wrong request.
+ *  The worker finds the request in the dedup tree of the worker by `li` and `packet_ctx`, as
+ *  worker_request_bootstrap() does.  The network thread can free a `packet_ctx`, and then reuse the memory
+ *  for a new packet.  Because `li` and `packet_ctx` alone can then match the wrong request, the worker also
+ *  checks `recv_time`.
+ *
+ *  @todo - move the dedup tree to the network side.  That has a lot of benefits.
  */
 typedef struct {
 	fr_listen_instance_t const	*li;		//!< the listener of the request, i.e. `request->async->inst`
 	void const			*packet_ctx;	//!< the `packet_ctx` of the request
-	fr_time_t			recv_time;	//!< when the network thread received the original packet
-} worker_dup_t;
+	fr_time_t			recv_time;	//!< when the network thread received the packet of the request
+	fr_signal_t			signal;		//!< #FR_SIGNAL_DUP or #FR_SIGNAL_CANCEL
+} worker_signal_t;
 
-/** Signal a worker that the network thread received a duplicate request
+/** Signal a request on behalf of the network thread
  *
- *  The request may have finished before the message arrived.  If the worker does not find the request,
- *  it ignores the message.
+ *  A request may finish before `msg` arrives.  If so, we ignore the message.
+ *
+ *  - #FR_SIGNAL_DUP, we log the duplicate and signals the request.
+ *  - #FR_SIGNAL_CANCEL, we call worker_request_cancel().
+ *  - anything else is an application error, and a run-time assertion.
  */
-static void fr_worker_request_dup_self(fr_worker_t *worker, worker_dup_t const *dup)
+static void fr_worker_request_signal_self(fr_worker_t *worker, worker_signal_t const *msg)
 {
 	request_t	*request;
 	fr_async_t	async = {
-				.inst = UNCONST(fr_listen_instance_t *, dup->li),
-				.packet_ctx = UNCONST(void *, dup->packet_ctx),
+				.inst = UNCONST(fr_listen_instance_t *, msg->li),
+				.packet_ctx = UNCONST(void *, msg->packet_ctx),
 			};
 	request_t	find = { .async = &async };
 
 	if (fr_rb_find((void **)&request, worker->dedup, &find) < 0) return;
-	if (!request || fr_time_neq(request->async->recv_time, dup->recv_time)) return;
+	if (!request || fr_time_neq(request->async->recv_time, msg->recv_time)) return;
 
-	RWARN("Received a duplicate of request (%"PRIu64")", request->number);
+	switch (msg->signal) {
+	case FR_SIGNAL_DUP:
+		RWARN("Received a duplicate of request (%"PRIu64")", request->number);
+		worker->stats.dup++;
+		break;
 
-	unlang_interpret_signal(request, FR_SIGNAL_DUP);
-	worker->stats.dup++;
+	case FR_SIGNAL_CANCEL:
+		if (!worker_request_cancel(request)) return;
+
+		RWARN("Cancelling request (%"PRIu64")", request->number);
+		return;
+
+	default:
+		fr_assert_msg(0, "Unexpected signal %d from the network thread", (int) msg->signal);
+		return;
+	}
+
+	unlang_interpret_signal(request, msg->signal);
 }
 
-/** The network thread received a duplicate of a request which this worker is processing
+/** The network thread tells the worker to signal a request which the worker is processing
  *
- * @param[in] data	the message, a #worker_dup_t
+ * @param[in] data	the message, a #worker_signal_t
  * @param[in] data_size	size of the data
  * @param[in] now	the current time
  * @param[in] uctx	the worker
  */
-static void worker_request_dup_callback(void const *data, NDEBUG_UNUSED size_t data_size, UNUSED fr_time_t now, void *uctx)
+static void worker_request_signal_callback(void const *data, NDEBUG_UNUSED size_t data_size, UNUSED fr_time_t now, void *uctx)
 {
-	worker_dup_t	dup;
+	worker_signal_t	msg;
 
-	fr_assert(data_size == sizeof(dup));
+	fr_assert(data_size == sizeof(msg));
 
-	memcpy(&dup, data, sizeof(dup));
+	memcpy(&msg, data, sizeof(msg));
 
-	fr_worker_request_dup_self(uctx, &dup);
+	fr_worker_request_signal_self(uctx, &msg);
 }
 
 /** Send a NAK to the network thread
@@ -1381,8 +1436,8 @@ nomem:
 		goto fail;
 	}
 
-	if (fr_control_callback_add(worker->control, FR_CONTROL_EVENTSET_WORKER, FR_WORKER_CONTROL_DUP,
-				    worker_request_dup_callback, worker) < 0) {
+	if (fr_control_callback_add(worker->control, FR_CONTROL_EVENTSET_WORKER, FR_WORKER_CONTROL_SIGNAL,
+				    worker_request_signal_callback, worker) < 0) {
 		fr_strerror_const_push("Failed adding callback for duplicates");
 		goto fail;
 	}
@@ -1750,39 +1805,40 @@ int fr_worker_listen_cancel(fr_worker_t *worker, fr_listen_instance_t const *li)
 				       &li, sizeof(li));
 }
 
-/** Tell a worker that the network thread received a duplicate request
+/** Tell a worker to signal a request which the worker is processing
  *
- *  The network thread calls this function when it sees a duplicate request that a worker is processing.
- *  The worker signals the request with #FR_SIGNAL_DUP.  If the request has already finished, the worker
- *  ignores the message.
+ *  This function is called by the network thread to #FR_SIGNAL_CANCEL or #FR_SIGNAL_DUP the request which is
+ *  being processed by the worker.
  *
  * @param[in] worker		the worker which is processing the request
  * @param[in] li		the listener of the request, i.e. `request->async->inst`
  * @param[in] packet_ctx	the `packet_ctx` of the request
- * @param[in] recv_time		when the network thread received the original packet
+ * @param[in] recv_time		when the network thread received the packet of the request
+ * @param[in] signal		#FR_SIGNAL_DUP or #FR_SIGNAL_CANCEL
  * @return
  *	- <0 on error, e.g. the control queue is full.
- *	- 0 on success
+ *	- 0 on success.
  */
-int fr_worker_request_dup(fr_worker_t *worker, fr_listen_instance_t const *li, void const *packet_ctx,
-			  fr_time_t recv_time)
+int fr_worker_request_signal(fr_worker_t *worker, fr_listen_instance_t const *li, void const *packet_ctx,
+			     fr_time_t recv_time, fr_signal_t signal)
 {
-	worker_dup_t dup = {
+	worker_signal_t msg = {
 		.li = li,
 		.packet_ctx = packet_ctx,
 		.recv_time = recv_time,
+		.signal = signal,
 	};
 
 	/*
 	 *	Skip a bunch of work if we're already in the worker thread.
 	 */
 	if (is_worker_thread(worker)) {
-		fr_worker_request_dup_self(worker, &dup);
+		fr_worker_request_signal_self(worker, &msg);
 		return 0;
 	}
 
-	return fr_control_message_send(worker->control, FR_CONTROL_EVENTSET_WORKER, FR_WORKER_CONTROL_DUP,
-				       &dup, sizeof(dup));
+	return fr_control_message_send(worker->control, FR_CONTROL_EVENTSET_WORKER, FR_WORKER_CONTROL_SIGNAL,
+				       &msg, sizeof(msg));
 }
 
 #ifdef WITH_VERIFY_PTR

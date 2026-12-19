@@ -2041,8 +2041,8 @@ have_client:
 					 *	If we've previously sent a packet to the worker, tell the
 					 *	worker that we have a duplicate request.
 					 */
-					if (track->worker) (void) fr_worker_request_dup(track->worker, li, track,
-											 track->timestamp);
+					if (track->worker) (void) fr_worker_request_signal(track->worker, li, track,
+											    track->timestamp, FR_SIGNAL_DUP);
 					return 0;
 				}
 
