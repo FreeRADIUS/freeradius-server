@@ -514,7 +514,7 @@ VALUE	TLS-Client-Error-Code		Unknown-PSK-Identity	115
 VALUE	TLS-Client-Error-Code		Certificate-Required	116
 VALUE	TLS-Client-Error-Code		No-Application-Protocol	120
 
-ATTRIBUTE	TLS-Session-Version			1947	string
+ATTRIBUTE	TLS-Session-Version			1947	uint16	enum=@.TLS-Client-Hello.TLS-Version
 ATTRIBUTE	TLS-Session-Cipher-Suite		1948	string
 ATTRIBUTE	TLS-Session-Resume-Type			1949	integer
 

@@ -55,18 +55,6 @@
 #include <openssl/x509v3.h>
 #include <openssl/ssl.h>
 
-static char const *tls_version_str[] = {
-	[SSL2_VERSION]				= "SSL 2.0",
-	[SSL3_VERSION]				= "SSL 3.0",
-	[TLS1_VERSION]				= "TLS 1.0",
-	[TLS1_1_VERSION]			= "TLS 1.1",
-	[TLS1_2_VERSION]			= "TLS 1.2",
-	[TLS1_3_VERSION]			= "TLS 1.3",
-#ifdef TLS1_4_VERSION
-	[TLS1_4_VERSION]			= "TLS 1.4",
-#endif
-};
-
 static char const *tls_content_type_str[] = {
 	[SSL3_RT_CHANGE_CIPHER_SPEC]		= "change_cipher_spec",
 	[SSL3_RT_ALERT]				= "alert",
@@ -817,13 +805,15 @@ static void session_msg_log(request_t *request, fr_tls_session_t *tls_session, u
 	 */
 	if (!RDEBUG_ENABLED2) return;
 
-	if (((size_t)tls_session->info.version >= NUM_ELEMENTS(tls_version_str)) ||
-	    !tls_version_str[tls_session->info.version]) {
+	/*
+	 *	The dictionary holds the names of the versions, as VALUEs of TLS-Session-Version.
+	 */
+	version = fr_dict_enum_name_by_value(attr_tls_session_version,
+					     fr_box_uint16((uint16_t) tls_session->info.version));
+	if (!version) {
 		snprintf(unknown_version, sizeof(unknown_version), "unknown_tls_version_0x%04x",
 			 (unsigned int) tls_session->info.version);
 		version = unknown_version;
-	} else {
-		version = tls_version_str[tls_session->info.version];
 	}
 
 	/*
@@ -1930,9 +1920,11 @@ static unlang_action_t tls_session_async_handshake_done_round(request_t *request
 	if (!tls_session->init_finished_processed && SSL_is_init_finished(tls_session->ssl)) {
 		SSL_CIPHER const	*cipher;
 		fr_pair_t		*vp;
-		char const		*str;
 		char cipher_desc[256], cipher_desc_clean[256];
 		char *p = cipher_desc, *q = cipher_desc_clean;
+#if OPENSSL_VERSION_NUMBER >= 0x30500000L
+		char const *str;
+#endif
 
 		tls_session->init_finished_processed = true;
 		init_finished = true;
@@ -1971,14 +1963,9 @@ static unlang_action_t tls_session_async_handshake_done_round(request_t *request
 		RINDENT();
 		tls_session_state_add(request, attr_tls_session_cipher_suite, SSL_CIPHER_get_name(cipher));
 
-		if (((size_t)tls_session->info.version >= NUM_ELEMENTS(tls_version_str)) ||
-		    !tls_version_str[tls_session->info.version]) {
-			str = "UNKNOWN";
-		} else {
-			str = tls_version_str[tls_session->info.version];
-		}
-
-		tls_session_state_add(request, attr_tls_session_version, str);
+		MEM(pair_update_session_state(&vp, attr_tls_session_version) >= 0);
+		vp->vp_uint16 = (uint16_t) tls_session->info.version;
+		RDEBUG2("(TLS) session-state.%pP", vp);
 
 		/*
 		 *	The name of a TLS 1.3 cipher suite doesn't include the key exchange or the signature,
