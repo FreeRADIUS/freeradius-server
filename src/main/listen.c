@@ -4857,6 +4857,12 @@ rad_listen_t *proxy_new_listener(TALLOC_CTX *ctx, home_server_t *home)
 
 #ifdef WITH_RADIUSV11
 	this->radiusv11 = home->tls->radiusv11;
+
+	/*
+	 *	When `radiusv1_1 = require` is set, the connection uses RADIUS/1.1, or else it's closed.  We
+	 *	mark the socket as using RADIUS/1.1 now.
+	 */
+	sock->radiusv11 = (this->radiusv11 == FR_RADIUSV11_REQUIRE);
 #endif
 
 	rad_assert(home->listeners != NULL);
