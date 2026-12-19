@@ -12,9 +12,10 @@
 #  preference.  "-a" sets the raw fields of the configuration instead, the way
 #  an application does when it does not use a table.  See src/lib/tls/alpn.c.
 #
-#  A table based list is used only with TLS 1.3 and DTLS 1.2.  alpn.conf has
-#  TLS 1.3 on both ends, unit_test_tls.conf has TLS 1.2 on both ends, and
-#  dtls.conf has DTLS 1.2 on both ends.
+#  The library uses a table based list only with TLS 1.3 or DTLS 1.2.
+#  alpn.conf has TLS 1.3 on both ends, unit_test_tls.conf has TLS 1.2 on both
+#  ends, and dtls.conf has DTLS 1.2 on both ends.  dtls10_write() writes a
+#  copy of dtls.conf with DTLS 1.0 on both ends.
 #
 #  This script runs many cases, where every other script in this directory
 #  runs one.  Each case needs its own pair of command lines, so one case per
@@ -26,7 +27,7 @@
 #  Environment:
 #    UNIT_TEST_TLS  command that runs unit_test_tls, possibly several words
 #    OUTPUT         directory for the log files and the receipt file
-#    CONFDIR        directory holding alpn.conf and unit_test_tls.conf
+#    CONFDIR        directory holding alpn.conf, unit_test_tls.conf and dtls.conf
 #    DICT_PATH      dictionary directory
 #    PORT           port unit_test_tls listens on
 #
@@ -264,7 +265,7 @@ cell() {
 		;;
 
 	Close-S)
-		grep -qE "ALPN - Failure, client offered no ALPN and no default ALPN string was configured \(D?TLS from 127\.0\.0\.1" "$SERVER_LOG" || \
+		grep -qE "ALPN - Failure, client did not offer ALPN and no default ALPN string was configured \(D?TLS from 127\.0\.0\.1" "$SERVER_LOG" || \
 			fail "client $cell_client and server $cell_server did not refuse in the ClientHello, naming the connection"
 		grep -q "Sending client fatal TLS alert (120)" "$SERVER_LOG" || \
 			fail "client $cell_client and server $cell_server did not send alert 120"
@@ -318,7 +319,7 @@ cell 11 11 1.1
 ######################################################################
 tls_pair tls12_implied unit_test_tls '-L radius/1.1,radius/1.0' '-L radius/1.1,radius/1.0'
 
-grep -q "ALPN - not used with TLS 1.2 or earlier, choosing no name" "$SERVER_LOG" || \
+grep -q "ALPN - not used with TLS 1.2 or earlier, or with DTLS 1.0\." "$SERVER_LOG" || \
 	fail "the server did not skip ALPN below TLS 1.3"
 
 for tls12_log in "$SERVER_LOG" "$CLIENT_LOG"; do
@@ -331,7 +332,7 @@ expect_no_agreement
 
 tls_pair tls12_required unit_test_tls '-L radius/1.1' '-L radius/1.1,radius/1.0'
 
-grep -q "ALPN - Failure, TLS 1.2 or earlier will be negotiated and no default ALPN string was configured" "$SERVER_LOG" || \
+grep -q "ALPN - Failure, TLS 1.2 or earlier, or DTLS 1.0, will be negotiated and no default ALPN string was configured" "$SERVER_LOG" || \
 	fail "the server did not refuse radius/1.1 below TLS 1.3"
 
 expect_server_refused
@@ -369,8 +370,8 @@ expect_server_refused
 
 tls_pair dtls_close_s dtls '-L radius/1.1' ''
 
-grep -q "ALPN - Failure, client offered no ALPN and no default ALPN string was configured" "$SERVER_LOG" || \
-	fail "the server did not refuse a DTLS client which offered no ALPN"
+grep -q "ALPN - Failure, client did not offer ALPN and no default ALPN string was configured" "$SERVER_LOG" || \
+	fail "the server did not refuse a DTLS client which did not offer ALPN"
 
 expect_server_refused
 
@@ -378,6 +379,52 @@ tls_pair dtls_close_c dtls '' '-L radius/1.1'
 
 grep -q "ALPN - Failure, no protocols in common" "$CLIENT_LOG" || \
 	fail "the DTLS client did not refuse a server which sent no ALPN"
+
+#
+#  The library does not use a table based list with DTLS 1.0, for the reason
+#  that the header of case 4 gives for TLS 1.2.  tls_client_hello_is_dtls12()
+#  in src/lib/tls/session.c reads the version for DTLS.
+#
+#  dtls10_write() writes a copy of dtls.conf which limits both ends to DTLS 1.0.
+#  Because OpenSSL refuses DTLS 1.0 at the default security level, the copy
+#  also sets the security level to 0 in `cipher_list`.  The copy is in
+#  $OUTPUT, so the `$INCLUDE` line names common.conf by its full path, and
+#  CONFDIR points at $OUTPUT while the two cases run.
+#
+dtls10_write() {
+	sed -e "s|^\\\$INCLUDE common.conf|\$INCLUDE $CONFDIR/common.conf|" \
+	    -e "s|^\\(\\t*\\)tls_max_version = 1.2\$|\\1tls_min_version = 1.0\\
+\\1tls_max_version = 1.0|" \
+	    -e 's|cipher_list = "DEFAULT"|cipher_list = "DEFAULT@SECLEVEL=0"|' \
+	    "$CONFDIR/dtls.conf" > "$OUTPUT/alpn_cfg_dtls10.conf"
+}
+
+dtls10_write
+
+CONFDIR_SAVED="$CONFDIR"
+CONFDIR="$OUTPUT"
+
+tls_pair dtls10_implied alpn_cfg_dtls10 '-L radius/1.1,radius/1.0' '-L radius/1.1,radius/1.0'
+
+grep -q "ALPN - not used with TLS 1.2 or earlier, or with DTLS 1.0\." "$SERVER_LOG" || \
+	fail "the server did not skip ALPN with DTLS 1.0"
+
+for dtls10_log in "$SERVER_LOG" "$CLIENT_LOG"; do
+	grep -q 'ALPN - peer used no ALPN, assuming "radius/1.0"' "$dtls10_log" || \
+		fail "the peer was not assumed to speak radius/1.0 over DTLS 1.0 in $dtls10_log"
+done
+
+expect_completed
+expect_no_agreement
+
+tls_pair dtls10_required alpn_cfg_dtls10 '-L radius/1.1' '-L radius/1.1,radius/1.0'
+
+grep -q "ALPN - Failure, TLS 1.2 or earlier, or DTLS 1.0, will be negotiated and no default ALPN string was configured" "$SERVER_LOG" || \
+	fail "the server did not refuse radius/1.1 with DTLS 1.0"
+
+expect_server_refused
+
+CONFDIR="$CONFDIR_SAVED"
 
 ######################################################################
 #
@@ -501,8 +548,8 @@ done
 
 cfg_pair only11 ''
 
-grep -q "ALPN - Failure, client offered no ALPN and no default ALPN string was configured" "$SERVER_LOG" || \
-	fail "the alpn section did not refuse a client which offered no ALPN"
+grep -q "ALPN - Failure, client did not offer ALPN and no default ALPN string was configured" "$SERVER_LOG" || \
+	fail "the alpn section did not refuse a client which did not offer ALPN"
 
 #
 #  Both names are enabled, and radius/1.0 is first, so the order of the items

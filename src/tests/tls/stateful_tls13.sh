@@ -187,7 +187,7 @@ run() {
 	#  without a retry must not have one, or the HelloRetryRequest case tests
 	#  nothing which the other cases do not.
 	#
-	count=$(grep -c "send TLS 1.3, handshake\[length [0-9]*\], server_hello" "$server_log")
+	count=$(grep -c "send TLS1.3, handshake\[length [0-9]*\], server_hello" "$server_log")
 	if [ "$hrr" = "1" ]; then
 		[ "$count" = "4" ] || fail "$name: expected four server_hello messages with HelloRetryRequests, found $count"
 	else

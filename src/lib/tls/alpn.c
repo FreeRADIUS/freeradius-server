@@ -455,7 +455,7 @@ static int tls_session_alpn_select_cb(SSL *ssl, unsigned char const **out, unsig
 	fr_assert(tls_alpn_valid(conf->alpn, conf->sizeof_alpn));
 
 	if (tls_session->alpn_ignore) {
-		RDEBUG2("(TLS) ALPN - not used with TLS 1.2 or earlier, choosing no name");
+		RDEBUG2("(TLS) ALPN - not used with TLS 1.2 or earlier, or with DTLS 1.0.");
 		return SSL_TLSEXT_ERR_NOACK;
 	}
 
@@ -737,12 +737,11 @@ fail:
  * @param[in] ssl	inside the ClientHello callback.
  * @param[in] request	to log through.
  * @param[out] alert	set when the function returns SSL_CLIENT_HELLO_ERROR.
- * @param[in] tls13	true if TLS 1.3 will be negotiated.  DTLS needs no test, because the function allows DTLS.
  * @return
  *	- SSL_CLIENT_HELLO_SUCCESS to continue the handshake.
  *	- SSL_CLIENT_HELLO_ERROR to send `alert`, because no ALPN will be negotiated and the list has no default entry.
  */
-int fr_tls_session_alpn_client_hello(SSL *ssl, request_t *request, int *alert, bool tls13)
+int fr_tls_session_alpn_client_hello(SSL *ssl, request_t *request, int *alert)
 {
 	fr_tls_conf_t const	*conf = fr_tls_session_conf(ssl);
 	fr_tls_session_t	*tls_session = fr_tls_session(ssl);
@@ -750,7 +749,10 @@ int fr_tls_session_alpn_client_hello(SSL *ssl, request_t *request, int *alert, b
 
 	if (!conf->alpn_table) return SSL_CLIENT_HELLO_SUCCESS;
 
-	usable = tls13 || SSL_is_dtls(ssl);
+	/*
+	 *	The server uses the ALPN table only when the handshake will negotiate TLS 1.3 or DTLS 1.2.
+	 */
+	usable = SSL_is_dtls(ssl) ? fr_tls_session_client_hello_is_dtls12(ssl) : fr_tls_session_client_hello_is_tls13(ssl);
 	tls_session->alpn_ignore = !usable;
 
 	if (usable && (SSL_client_hello_get0_ext(ssl, TLSEXT_TYPE_application_layer_protocol_negotiation,
@@ -761,7 +763,7 @@ int fr_tls_session_alpn_client_hello(SSL *ssl, request_t *request, int *alert, b
 	if (!conf->alpn_required) return SSL_CLIENT_HELLO_SUCCESS;
 
 	REDEBUG("(TLS) ALPN - Failure, %s and no default ALPN string was configured (%s)",
-		usable ? "client offered no ALPN" : "TLS 1.2 or earlier will be negotiated",
+		usable ? "client did not offer ALPN" : "TLS 1.2 or earlier, or DTLS 1.0, will be negotiated",
 		tls_alpn_identity(ssl));
 
 	*alert = SSL_AD_NO_APPLICATION_PROTOCOL;
