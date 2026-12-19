@@ -77,22 +77,24 @@ static int send_recv_buf_parse(TALLOC_CTX *ctx, void *out, void *parent, CONF_IT
 	return 0;
 }
 
-static const conf_parser_t networks_config[] = {
+/** The items of the `networks` subsection
+ *
+ *  The offsets are relative to #fr_bio_fd_config_t.
+ */
+const conf_parser_t fr_bio_fd_networks_config[] = {
 	{ FR_CONF_OFFSET_TYPE_FLAGS("allow", FR_TYPE_COMBO_IP_PREFIX , CONF_FLAG_MULTI, fr_bio_fd_config_t, allow) },
 	{ FR_CONF_OFFSET_TYPE_FLAGS("deny", FR_TYPE_COMBO_IP_PREFIX , CONF_FLAG_MULTI, fr_bio_fd_config_t, deny) },
 
 	CONF_PARSER_TERMINATOR
 };
 
-/** Parse the "networks" subsection, and create the trie which filters packets and connections
+/** Parse the `networks` subsection into `fd_config`, and create the trie which filters packets and connections
  *
- *  The "networks" rule is the last rule of its transport subsection.  The socket "ipaddr" has already been
- *  parsed, which means that we know the address family of the socket.
+ *  Because the trie needs the address family of the socket, the caller MUST parse `ipaddr` into
+ *  `fd_config->src_ipaddr` before calling networks_trie_alloc().
  */
-static int networks_parse(TALLOC_CTX *ctx, UNUSED void *out, void *parent, CONF_ITEM *ci, UNUSED conf_parser_t const *rule)
+static int networks_trie_alloc(TALLOC_CTX *ctx, fr_bio_fd_config_t *fd_config, CONF_ITEM *ci)
 {
-	fr_bio_fd_config_t *fd_config = parent;
-
 	if (cf_section_parse(ctx, fd_config, cf_item_to_section(ci)) < 0) return -1;
 
 	if (!talloc_array_length(fd_config->allow)) {
@@ -109,12 +111,33 @@ static int networks_parse(TALLOC_CTX *ctx, UNUSED void *out, void *parent, CONF_
 	return 0;
 }
 
+/** Parse the `networks` subsection for the rules of this file, which parse into a #fr_bio_fd_config_t
+ *
+ *  Because NETWORKS_CONFIG is a pointer rule, cf_subsection_parse() passes the #fr_bio_fd_config_t in
+ *  `parent`, and not in `out`.
+ */
+static int networks_parse(TALLOC_CTX *ctx, UNUSED void *out, void *parent, CONF_ITEM *ci, UNUSED conf_parser_t const *rule)
+{
+	return networks_trie_alloc(ctx, parent, ci);
+}
+
+/** Parse the `networks` subsection for a structure which holds a #fr_bio_fd_config_t
+ *
+ *  FR_BIO_FD_NETWORKS_CONFIG() creates the rule.  Because the rule is an offset rule, cf_subsection_parse()
+ *  passes the #fr_bio_fd_config_t inside the structure in `out`, and passes the structure in `parent`.
+ */
+int fr_bio_fd_networks_parse(TALLOC_CTX *ctx, void *out, UNUSED void *parent, CONF_ITEM *ci,
+			     UNUSED conf_parser_t const *rule)
+{
+	return networks_trie_alloc(ctx, out, ci);
+}
+
 /*
  *	CONF_FLAG_OK_MISSING stops the parser from creating an empty "networks" subsection when there is none.
  *	That allows networks_parse() to be called only for a real "networks" subsection.
  */
 #define NETWORKS_CONFIG { FR_CONF_POINTER("networks", 0, CONF_FLAG_SUBSECTION | CONF_FLAG_OK_MISSING, NULL), \
-			  .subcs = (void const *) networks_config, .func = networks_parse }
+			  .subcs = (void const *) fr_bio_fd_networks_config, .func = networks_parse }
 
 /** Check if the socket has a `networks` section where it doesn't make sense.
  *
@@ -183,7 +206,7 @@ static int common_transport_parse(UNUSED TALLOC_CTX *ctx, void *out, void *paren
 
 	/*
 	 *	Files and Unix sockets don't have source IP addresses.  Connected sockets specify src/dst
-	 *	IP/port, and don't need a "networks" blocj for filtering.
+	 *	IP/port, and don't need a "networks" block for filtering.
 	 */
 	switch (transport_type) {
 	case FR_BIO_FD_TRANSPORT_FILE:

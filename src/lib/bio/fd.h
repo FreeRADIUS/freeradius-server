@@ -142,6 +142,24 @@ typedef struct {
 
 extern const conf_parser_t fr_bio_fd_client_config[];
 extern const conf_parser_t fr_bio_fd_server_config[];
+extern const conf_parser_t fr_bio_fd_networks_config[];
+
+int		fr_bio_fd_networks_parse(TALLOC_CTX *ctx, void *out, void *parent, CONF_ITEM *ci,
+					 conf_parser_t const *rule);
+
+/** The rule for a `networks` subsection, for a structure which holds a #fr_bio_fd_config_t
+ *
+ *  The rule parses the `allow` and `deny` items into the #fr_bio_fd_config_t, and creates the trie which
+ *  filters the source of packets and connections.  Because the trie needs the address family of the
+ *  socket, the rule MUST come after the rule for `ipaddr`.  When the `networks` subsection is missing,
+ *  the fd bio does not filter the source of packets and connections.
+ *
+ * @param[in] _struct	the structure which the transport rules parse into.
+ * @param[in] _field	the #fr_bio_fd_config_t field of `_struct`.
+ */
+#define FR_BIO_FD_NETWORKS_CONFIG(_struct, _field) \
+	{ FR_CONF_OFFSET_SUBSECTION("networks", CONF_FLAG_OK_MISSING, _struct, _field, fr_bio_fd_networks_config), \
+	  .func = fr_bio_fd_networks_parse }
 
 /** Run-time status of the socket.
  *
