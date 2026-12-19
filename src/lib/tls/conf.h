@@ -238,6 +238,7 @@ struct fr_tls_conf_s {
 	bool		allow_renegotiation;		//!< Whether or not to allow cipher renegotiation.
 #endif
 	char const	*group_list;			//!< Supported groups.
+	char const	*signature_algorithms;		//!< Supported signature algorithms
 
 	bool		require_client_cert;
 

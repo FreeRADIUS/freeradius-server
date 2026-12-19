@@ -401,6 +401,30 @@ commonly used name where applicable (e.g. X25519, ffdhe2048) or an
 OpenSSL OID name (e.g. prime256v1). Group names are case-insensitive
 in OpenSSL 3.5 and later.
 
+signature_algorithms:: Supported signature algorithms
+
+The OpenSSL system configuration file can set the default signature
+algorithms.  That setting can be over-written here.
+
+The server does not send the list to the client.  Instead, the server
+receives the proposal from the client, and uses the list to choose a
+set of common signature algorithms.
+
+The algorithm names are:
+
+  * A TLS 1.3 signature scheme name, such as `ecdsa_secp256r1_sha256`,
+  `rsa_pss_rsae_sha256`, or `mldsa65` (OpenSSL 3.5 and later).
+
+  * A public key algorithm and a digest joined by `+`, such as
+  `RSA+SHA256`.
+
+The algorithms are separated with a colon, as with the other
+cryptographic settings.  Unknown or unsupported algorithms cause an
+error.
+
+When `signature_algorithms` is not set or is empty, we use the default
+set of signature algorithms from OpenSSL.
+
 tls_max_version:: Maximum TLS version we allow.
 
 [NOTE]
@@ -1293,6 +1317,7 @@ TODO
 #	cipher_suites = "TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256"
 	cipher_server_preference = yes
 #	group_list = 'x25519:prime256v1:x448:secp521r1:secp384r1:ffdhe2048:ffdhe3072'
+#	signature_algorithms = 'ecdsa_secp256r1_sha256:rsa_pss_rsae_sha256:rsa_pkcs1_sha256'
 #	tls_max_version = 1.2
 #	tls_min_version = 1.2
 	ecdh_curve = prime256v1

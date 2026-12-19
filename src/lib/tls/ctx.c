@@ -936,6 +936,16 @@ DIAG_ON_OPTIONAL(used-but-marked-unused)
 	}
 
 	/*
+	 *	Set the list of supported signature algorithms.
+	 */
+	if (conf->signature_algorithms && *conf->signature_algorithms) {
+		if (!SSL_CTX_set1_sigalgs_list(ctx, UNCONST(char *, conf->signature_algorithms))) {
+			fr_tls_log_perror(NULL, "Failed setting signature_algorithms");
+			goto error;
+		}
+	}
+
+	/*
 	 *	Print the actual cipher list
 	 */
 	if (DEBUG_ENABLED3) {

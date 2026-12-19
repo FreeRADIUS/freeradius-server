@@ -225,6 +225,7 @@ conf_parser_t fr_tls_server_config[] = {
 	{ FR_CONF_OFFSET("cipher_list", fr_tls_conf_t, cipher_list) },
 	{ FR_CONF_OFFSET("cipher_suites", fr_tls_conf_t, cipher_suites) },
 	{ FR_CONF_OFFSET("group_list", fr_tls_conf_t, group_list) },
+	{ FR_CONF_OFFSET("signature_algorithms", fr_tls_conf_t, signature_algorithms) },
 	{ FR_CONF_OFFSET("cipher_server_preference", fr_tls_conf_t, cipher_server_preference), .dflt = "yes" },
 #ifdef SSL3_FLAGS_NO_RENEGOTIATE_CIPHERS
 	{ FR_CONF_OFFSET("allow_renegotiation", fr_tls_conf_t, allow_renegotiation), .dflt = "no" },
@@ -292,6 +293,7 @@ conf_parser_t fr_tls_client_config[] = {
 
 	{ FR_CONF_OFFSET("cipher_list", fr_tls_conf_t, cipher_list) },
 	{ FR_CONF_OFFSET("cipher_suites", fr_tls_conf_t, cipher_suites) },
+	{ FR_CONF_OFFSET("signature_algorithms", fr_tls_conf_t, signature_algorithms) },
 
 #ifndef OPENSSL_NO_ECDH
 	{ FR_CONF_OFFSET("ecdh_curve", fr_tls_conf_t, ecdh_curve), .dflt = "prime256v1" },

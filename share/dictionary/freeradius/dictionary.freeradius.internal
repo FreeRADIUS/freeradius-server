@@ -565,6 +565,7 @@ VALUE	Signature-Algorithm	ecdsa_secp384r1_sha384		0x0503
 VALUE	Signature-Algorithm	rsa_pkcs1_sha512		0x0601
 VALUE	Signature-Algorithm	dsa_sha512			0x0602
 VALUE	Signature-Algorithm	ecdsa_secp521r1_sha512		0x0603
+VALUE	Signature-Algorithm	sm2sig_sm3			0x0708
 VALUE	Signature-Algorithm	rsa_pss_rsae_sha256		0x0804
 VALUE	Signature-Algorithm	rsa_pss_rsae_sha384		0x0805
 VALUE	Signature-Algorithm	rsa_pss_rsae_sha512		0x0806
@@ -581,6 +582,18 @@ VALUE	Signature-Algorithm	gost2012_512_intrinsic		0x0841
 VALUE	Signature-Algorithm	mldsa44				0x0904
 VALUE	Signature-Algorithm	mldsa65				0x0905
 VALUE	Signature-Algorithm	mldsa87				0x0906
+VALUE	Signature-Algorithm	slhdsa_sha2_128s		0x0911
+VALUE	Signature-Algorithm	slhdsa_sha2_128f		0x0912
+VALUE	Signature-Algorithm	slhdsa_sha2_192s		0x0913
+VALUE	Signature-Algorithm	slhdsa_sha2_192f		0x0914
+VALUE	Signature-Algorithm	slhdsa_sha2_256s		0x0915
+VALUE	Signature-Algorithm	slhdsa_sha2_256f		0x0916
+VALUE	Signature-Algorithm	slhdsa_shake_128s		0x0917
+VALUE	Signature-Algorithm	slhdsa_shake_128f		0x0918
+VALUE	Signature-Algorithm	slhdsa_shake_192s		0x0919
+VALUE	Signature-Algorithm	slhdsa_shake_192f		0x091a
+VALUE	Signature-Algorithm	slhdsa_shake_256s		0x091b
+VALUE	Signature-Algorithm	slhdsa_shake_256f		0x091c
 VALUE	Signature-Algorithm	gost2001_gost94			0xeded
 VALUE	Signature-Algorithm	gost2012_256_gost2012		0xeeee
 VALUE	Signature-Algorithm	gost2012_512_gost2012		0xefef
