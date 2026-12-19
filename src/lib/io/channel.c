@@ -113,6 +113,9 @@ typedef struct {
 	uint64_t		sequence_at_last_signal;	//!< When we last signaled.
 
 	fr_atomic_queue_t	*aq;		//!< The queue of messages - visible only to this channel.
+						///< NULL when both ends are in one thread, because
+						///< then the send functions call `recv` directly.  Check
+						///< `same_thread` before reading `aq`.
 
 	atomic_bool		active;		//!< Whether the channel is active.
 
@@ -181,16 +184,22 @@ fr_channel_t *fr_channel_create(TALLOC_CTX *ctx, fr_control_t *requestor, fr_con
 	ch->end[TO_RESPONDER].direction = TO_RESPONDER;
 	ch->end[TO_REQUESTOR].direction = TO_REQUESTOR;
 
-	ch->end[TO_RESPONDER].aq = fr_atomic_queue_talloc(ch, ATOMIC_QUEUE_SIZE, sizeof(uintptr_t));
-	if (!ch->end[TO_RESPONDER].aq) {
-		talloc_free(ch);
-		goto nomem;
-	}
+	/*
+	 *	When both ends are in one thread, the send functions call the `recv` function of the other end
+	 *	directly, and never push onto the queues.  A same-thread channel doesn't have queues.
+	 */
+	if (!same) {
+		ch->end[TO_RESPONDER].aq = fr_atomic_queue_talloc(ch, ATOMIC_QUEUE_SIZE, sizeof(uintptr_t));
+		if (!ch->end[TO_RESPONDER].aq) {
+			talloc_free(ch);
+			goto nomem;
+		}
 
-	ch->end[TO_REQUESTOR].aq = fr_atomic_queue_talloc(ch, ATOMIC_QUEUE_SIZE, sizeof(uintptr_t));
-	if (!ch->end[TO_REQUESTOR].aq) {
-		talloc_free(ch);
-		goto nomem;
+		ch->end[TO_REQUESTOR].aq = fr_atomic_queue_talloc(ch, ATOMIC_QUEUE_SIZE, sizeof(uintptr_t));
+		if (!ch->end[TO_REQUESTOR].aq) {
+			talloc_free(ch);
+			goto nomem;
+		}
 	}
 
 	ch->end[TO_RESPONDER].control = responder;
@@ -359,6 +368,11 @@ bool fr_channel_recv_reply(fr_channel_t *ch)
 
 	fr_assert(ch->end[TO_RESPONDER].recv != NULL);
 
+	/*
+	 *	A same-thread channel doesn't have queues.  fr_channel_send_reply() has already called `recv`.
+	 */
+	if (ch->same_thread) return false;
+
 	aq = ch->end[TO_REQUESTOR].aq;
 	requestor = &(ch->end[TO_RESPONDER]);
 
@@ -420,6 +434,11 @@ bool fr_channel_recv_request(fr_channel_t *ch)
 	fr_channel_data_t *cd;
 	fr_channel_end_t *responder;
 	fr_atomic_queue_t *aq;
+
+	/*
+	 *	A same-thread channel doesn't have queues.  fr_channel_send_request() has already called `recv`.
+	 */
+	if (ch->same_thread) return false;
 
 	aq = ch->end[TO_RESPONDER].aq;
 	responder = &(ch->end[TO_REQUESTOR]);
@@ -895,9 +914,15 @@ int fr_channel_signal_responder_close(fr_channel_t *ch)
 unsigned int fr_channel_responder_discard(fr_channel_t *ch)
 {
 	fr_channel_data_t	*cd;
-	fr_atomic_queue_t	*aq = ch->end[TO_RESPONDER].aq;
+	fr_atomic_queue_t	*aq;
 	unsigned int		num = 0;
 
+	/*
+	 *	A same-thread channel doesn't have queues, so nothing can be stranded in them.
+	 */
+	if (ch->same_thread) return 0;
+
+	aq = ch->end[TO_RESPONDER].aq;
 	while (fr_atomic_queue_spsc_pop(aq, &cd)) {
 		fr_message_done(&cd->m);
 		num++;
