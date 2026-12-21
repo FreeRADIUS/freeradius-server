@@ -42,6 +42,14 @@ PW_ACCESS_REQUEST = 1
 PW_ACCESS_ACCEPT = 2
 PW_USER_NAME = 1
 PW_USER_PASSWORD = 2
+PW_MESSAGE_AUTHENTICATOR = 80
+PW_ACCESS_CHALLENGE = 11
+PW_PROXY_STATE = 33
+PW_EAP_MESSAGE = 79
+
+# `EAP_REQUEST_IDENTITY` holds an Extensible Authentication Protocol (EAP)
+# Request/Identity packet, with Code 1, Identifier 1, Length 5, and Type 1.
+EAP_REQUEST_IDENTITY = bytes([1, 1, 0, 5, 1])
 
 
 class TestFailure(Exception):
@@ -372,8 +380,13 @@ class TlsHomeServer:
 
     The home server accepts only the TLS version in `version`.  When `alpn` is
     True, the home server selects `radius/1.1` if radiusd offers `radius/1.1`.
-    The home server reads the first RADIUS packet which radiusd sends, and does
-    not reply.
+    The home server reads the first RADIUS packet which radiusd sends.
+
+    When `reply` is None, the home server does not reply.  Otherwise, the
+    home server passes the request to `reply`, sends the result to radiusd,
+    and then waits for radiusd to close the connection.  `closed` is True
+    when radiusd closes the connection, and False when a read waits
+    `TIMEOUT` seconds without data.
     """
 
     def __init__(self, out_dir: str, version: ssl.TLSVersion, alpn: bool):
@@ -396,6 +409,8 @@ class TlsHomeServer:
         self.selected: str = None
         self.packet: bytes = b''
         self.error: str = None
+        self.reply = None
+        self.closed = False
 
     def start(self) -> None:
         threading.Thread(target=self._run, daemon=True).start()
@@ -407,11 +422,30 @@ class TlsHomeServer:
             with self.ctx.wrap_socket(conn, server_side=True) as tls:
                 self.selected = tls.selected_alpn_protocol()
                 self.packet = read_packet(tls)
+                if self.reply and self.packet:
+                    tls.sendall(self.reply(self.packet))
+                    self.closed = wait_for_close(tls)
         except (OSError, ssl.SSLError) as error:
             self.error = str(error)
         finally:
             self.listener.close()
             self.done.set()
+
+
+def wait_for_close(sock: ssl.SSLSocket) -> bool:
+    """Return True when the peer closes `sock`, False when a read times out.
+
+    `wait_for_close()` discards any data which the peer sends.  Each read
+    uses the timeout of `sock`, and data from the peer restarts the timeout.
+    """
+    while True:
+        try:
+            if not sock.recv(4096):
+                return True
+        except socket.timeout:
+            return False
+        except (ConnectionError, ssl.SSLError):
+            return True
 
 
 def proxy_request(port: int) -> None:
@@ -420,14 +454,15 @@ def proxy_request(port: int) -> None:
         sock.sendto(access_request_v10(1, os.urandom(16)), ('127.0.0.1', port))
 
 
-def run_proxy(home: TlsHomeServer, ports: dict[str, int]) -> None:
-    """Start `home`, then send a request to the UDP listener of radiusd.
+def run_proxy(home: TlsHomeServer, port: int) -> None:
+    """Start `home`, then send one request to the UDP listener on `port`.
 
-    radiusd proxies the request to `home`.  The function then waits until
-    `home` sets `home.done`.
+    radiusd proxies the request to `home`.  `run_proxy` then waits until
+    `home` sets `home.done`, and raises `TestFailure` when `home` does not
+    set `home.done` within `TIMEOUT * 2` seconds.
     """
     home.start()
-    proxy_request(ports['proxy'])
+    proxy_request(port)
     require(home.done.wait(TIMEOUT * 2), "The home server did not finish")
 
 
@@ -439,27 +474,67 @@ def is_radiusv11(packet: bytes) -> bool:
     return packet[1] == 0 and packet[8:20] == bytes(12)
 
 
-def scenario_proxy_tls13(radiusd: Radiusd, ports: dict[str, int],
-                         home: TlsHomeServer) -> None:
-    """A home server selects RADIUS/1.1 over TLS 1.3.
+def scenario_proxy_allow_tls13(radiusd: Radiusd, ports: dict[str, int],
+                               home: TlsHomeServer) -> None:
+    """radiusd sends RADIUS/1.0 to `tls_home`, which has `radiusv1_1 = allow`.
 
-    radiusd must send RADIUS/1.1 to the home server.
+    The `tls_home` home server in `radiusd.conf` has `radiusv1_1 = allow`.
+    The home server uses TLS 1.3, and selects RADIUS/1.1 when radiusd offers
+    RADIUS/1.1.  Because radiusd does not negotiate RADIUS/1.1 on outgoing
+    connections with `radiusv1_1 = allow`, radiusd must not send ALPN, and
+    must send RADIUS/1.0 to the home server.
     """
-    run_proxy(home, ports)
+    run_proxy(home, ports['proxy'])
+    require(home.selected is None, f"Home server selected {home.selected!r}")
+    require(len(home.packet) >= 20,
+            f"radiusd did not send a request to the home server: {home.error}")
+    require(not is_radiusv11(home.packet), "radiusd did not send RADIUS/1.0")
+
+
+def scenario_proxy_require_tls13(radiusd: Radiusd, ports: dict[str, int],
+                                 home: TlsHomeServer) -> None:
+    """radiusd sends RADIUS/1.1 to `tls_home_require` over TLS 1.3.
+
+    The `tls_home_require` home server in `radiusd.conf` has
+    `radiusv1_1 = require`.  The home server selects RADIUS/1.1 over TLS 1.3.
+    radiusd must send RADIUS/1.1 to the home server, including in the first
+    request on the connection.
+    """
+    run_proxy(home, ports['proxy_require'])
     require(home.selected == ALPN, f"Home server selected {home.selected!r}")
     require(len(home.packet) >= 20,
             f"radiusd did not send a request to the home server: {home.error}")
     require(is_radiusv11(home.packet), "radiusd did not send RADIUS/1.1")
 
 
-def scenario_proxy_tls12_alpn(radiusd: Radiusd, ports: dict[str, int],
-                              home: TlsHomeServer) -> None:
-    """A home server selects RADIUS/1.1 over TLS 1.2.
+def scenario_proxy_require_no_alpn(radiusd: Radiusd, ports: dict[str, int],
+                                   home: TlsHomeServer) -> None:
+    """radiusd closes the connection when `tls_home_require` does not select ALPN.
 
+    The `tls_home_require` home server in `radiusd.conf` has
+    `radiusv1_1 = require`.  The home server uses TLS 1.3, and does not
+    select an ALPN protocol.  radiusd must close the connection to the home
+    server without sending a request.
+    """
+    run_proxy(home, ports['proxy_require'])
+    require(home.selected is None, f"Home server selected {home.selected!r}")
+    require(home.packet == b'',
+            "radiusd sent a request to a home server which did not select"
+            " RADIUS/1.1")
+    require(radiusd.alive(), "radiusd exited")
+
+
+def scenario_proxy_require_tls12_alpn(radiusd: Radiusd,
+                                      ports: dict[str, int],
+                                      home: TlsHomeServer) -> None:
+    """radiusd does not use RADIUS/1.1 over TLS 1.2 with `tls_home_require`.
+
+    The `tls_home_require` home server in `radiusd.conf` has
+    `radiusv1_1 = require`.  The home server selects RADIUS/1.1 over TLS 1.2.
     Because RADIUS/1.1 requires TLS 1.3, radiusd must close the connection
     to the home server without sending a request.
     """
-    run_proxy(home, ports)
+    run_proxy(home, ports['proxy_require'])
     require(home.selected == ALPN, f"Home server selected {home.selected!r}")
     require(home.packet == b'',
             "radiusd sent a request to a home server which selected"
@@ -469,15 +544,181 @@ def scenario_proxy_tls12_alpn(radiusd: Radiusd, ports: dict[str, int],
 
 def scenario_proxy_tls12(radiusd: Radiusd, ports: dict[str, int],
                          home: TlsHomeServer) -> None:
-    """A home server uses TLS 1.2, and does not select an ALPN protocol.
+    """radiusd sends RADIUS/1.0 to `tls_home` over TLS 1.2.
 
+    The `tls_home` home server in `radiusd.conf` has `radiusv1_1 = allow`.
+    The home server uses TLS 1.2, and does not select an ALPN protocol.
     radiusd must send RADIUS/1.0 to the home server.
     """
-    run_proxy(home, ports)
+    run_proxy(home, ports['proxy'])
     require(home.selected is None, f"Home server selected {home.selected!r}")
     require(len(home.packet) >= 20,
             f"radiusd did not send a request to the home server: {home.error}")
     require(not is_radiusv11(home.packet), "radiusd did not send RADIUS/1.0")
+
+
+def reply_v10(request: bytes, length: int, attrs: bytes = b'') -> bytes:
+    """Return a RADIUS/1.0 Access-Accept for `request`, ending with `attrs`.
+
+    The Length field holds `length`, and not the length of the reply.
+    Because radiusd must reject the reply before radiusd checks the Response
+    Authenticator, the Response Authenticator is zero.
+    """
+    return struct.pack('!BBH', PW_ACCESS_ACCEPT, request[1],
+                       length) + bytes(16) + attrs
+
+
+def run_proxy_bad_reply(radiusd: Radiusd, ports: dict[str, int],
+                        home: TlsHomeServer, port: int) -> None:
+    """Check that radiusd survives an invalid reply from `home`.
+
+    1. Send one request to the UDP listener on `port`.  radiusd proxies the
+       request to `home`.  `home` then passes the request to `home.reply`,
+       and sends the result to radiusd.
+    2. Check that radiusd closes the connection to `home`.
+    3. Check that radiusd still completes a TLS connection on the `require`
+       listener, and replies to a request on the new connection.  A radiusd
+       which loops forever on the invalid reply fails step 3.
+    """
+    home.start()
+    proxy_request(port)
+    require(home.done.wait(TIMEOUT * 3), "The home server did not finish")
+    require(len(home.packet) >= 20,
+            f"radiusd did not send a request to the home server: {home.error}")
+    require(home.closed, "radiusd did not close the connection to the home"
+            " server after an invalid reply")
+    require(radiusd.alive(), "radiusd exited")
+    scenario_require(radiusd, ports)
+
+
+def scenario_proxy_reply_length_3(radiusd: Radiusd, ports: dict[str, int],
+                                  home: TlsHomeServer) -> None:
+    """A RADIUS/1.0 reply has a Length field of 3, and is 4 octets long.
+
+    A RADIUS packet is at least 20 octets long.  radiusd must close the
+    connection to the home server.
+    """
+    home.reply = lambda request: reply_v10(request, 3)[:4]
+    run_proxy_bad_reply(radiusd, ports, home, ports['proxy'])
+
+
+def scenario_proxy_reply_short(radiusd: Radiusd, ports: dict[str, int],
+                               home: TlsHomeServer) -> None:
+    """A RADIUS/1.0 reply is 19 octets long.
+
+    A RADIUS packet is at least 20 octets long.  radiusd must close the
+    connection to the home server.
+    """
+    home.reply = lambda request: reply_v10(request, 19)[:19]
+    run_proxy_bad_reply(radiusd, ports, home, ports['proxy'])
+
+
+def scenario_proxy_reply_zero_attr(radiusd: Radiusd, ports: dict[str, int],
+                                   home: TlsHomeServer) -> None:
+    """A RADIUS/1.0 reply has a User-Name attribute with a Length of 0.
+
+    radiusd must close the connection to the home server, and must not loop
+    forever on the attribute.
+    """
+    home.reply = lambda request: reply_v10(request, 22,
+                                           bytes([PW_USER_NAME, 0]))
+    run_proxy_bad_reply(radiusd, ports, home, ports['proxy'])
+
+
+def scenario_proxy_reply_short_ma(radiusd: Radiusd, ports: dict[str, int],
+                                  home: TlsHomeServer) -> None:
+    """A RADIUS/1.0 reply ends with a 2-octet Message-Authenticator.
+
+    A Message-Authenticator is 18 octets long.  radiusd must close the
+    connection to the home server, and must not write past the end of the
+    reply.
+    """
+    home.reply = lambda request: reply_v10(
+        request, 22, bytes([PW_MESSAGE_AUTHENTICATOR, 2]))
+    run_proxy_bad_reply(radiusd, ports, home, ports['proxy'])
+
+
+def scenario_proxy_reply_v11_zero_ma(radiusd: Radiusd, ports: dict[str, int],
+                                     home: TlsHomeServer) -> None:
+    """A RADIUS/1.1 reply has a Message-Authenticator with a Length of 0.
+
+    radiusd must close the connection to the home server, and must not loop
+    forever on the attribute.
+    """
+    def reply(request: bytes) -> bytes:
+        return (struct.pack('!BBH', PW_ACCESS_ACCEPT, 0, 22) + request[4:8]
+                + bytes(12) + bytes([PW_MESSAGE_AUTHENTICATOR, 0]))
+
+    home.reply = reply
+    run_proxy_bad_reply(radiusd, ports, home, ports['proxy_require'])
+
+
+def attributes(packet: bytes) -> list[tuple[int, bytes]]:
+    """Return the attributes of `packet`, as `(type, value)` tuples.
+
+    `attributes()` stops at the first attribute with a Length below 2.
+    """
+    attrs = []
+    data = packet[20:struct.unpack('!H', packet[2:4])[0]]
+    while len(data) >= 2 and data[1] >= 2:
+        attrs.append((data[0], data[2:data[1]]))
+        data = data[data[1]:]
+    return attrs
+
+
+def reply_v11_challenge(request: bytes) -> bytes:
+    """Return a RADIUS/1.1 Access-Challenge for `request`, with an EAP-Message.
+
+    The Access-Challenge holds the Token of `request`, and a copy of every
+    Proxy-State attribute of `request`.  Because RADIUS/1.1 does not use the
+    Message-Authenticator attribute, the Access-Challenge does not have a
+    Message-Authenticator.
+    """
+    attrs = struct.pack('!BB', PW_EAP_MESSAGE,
+                        2 + len(EAP_REQUEST_IDENTITY)) + EAP_REQUEST_IDENTITY
+    for attr, value in attributes(request):
+        if attr == PW_PROXY_STATE:
+            attrs += struct.pack('!BB', attr, 2 + len(value)) + value
+
+    return (struct.pack('!BBH', PW_ACCESS_CHALLENGE, 0, 20 + len(attrs))
+            + request[4:8] + bytes(12) + attrs)
+
+
+def scenario_proxy_reply_v11_eap(radiusd: Radiusd, ports: dict[str, int],
+                                 home: TlsHomeServer) -> None:
+    """radiusd accepts a RADIUS/1.1 Access-Challenge with an EAP-Message.
+
+    The `tls_home_require` home server in `radiusd.conf` has
+    `radiusv1_1 = require`.  The home server replies with an
+    Access-Challenge which has an EAP-Message and no Message-Authenticator.
+    `rad_packet_ok()` rejects a RADIUS/1.0 packet which has an EAP-Message
+    and no Message-Authenticator.  Because RADIUS/1.1 does not use the
+    Message-Authenticator attribute, `rad_packet_ok()` accepts a RADIUS/1.1
+    packet which has an EAP-Message and no Message-Authenticator.  radiusd
+    must send the Access-Challenge to the UDP client, and must keep the TLS
+    connection to the home server open.
+    """
+    home.reply = reply_v11_challenge
+    home.start()
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.settimeout(TIMEOUT)
+        sock.sendto(access_request_v10(1, os.urandom(16)),
+                    ('127.0.0.1', ports['proxy_require']))
+        try:
+            reply = sock.recv(4096)
+        except socket.timeout:
+            reply = b''
+
+    require(len(reply) >= 20, "radiusd did not reply to the client")
+    require(reply[0] == PW_ACCESS_CHALLENGE and reply[1] == 1,
+            f"Reply code is {reply[0]} with ID {reply[1]}, expected"
+            " Access-Challenge with ID 1")
+    require((PW_EAP_MESSAGE, EAP_REQUEST_IDENTITY) in attributes(reply),
+            "The reply to the client does not have the EAP-Message")
+    require(home.done.wait(TIMEOUT * 3), "The home server did not finish")
+    require(not home.closed, "radiusd closed the connection to the home"
+            " server after a valid RADIUS/1.1 reply")
+    require(radiusd.alive(), "radiusd exited")
 
 
 def scenario_allow_interleave(radiusd: Radiusd, ports: dict[str, int]) -> None:
@@ -542,14 +783,40 @@ SCENARIOS = {
     'allow-tls12-radius10': scenario_allow_tls12_radius10,
 }
 
-# Each scenario in PROXY_SCENARIOS needs a TLS home server.  Each value is
-# a tuple of the scenario function, the TLS version of the home server, and
-# whether the home server selects RADIUS/1.1.
+# Each scenario in `PROXY_SCENARIOS` needs a TLS home server.  Each value is
+# a tuple of:
+#
+#   1. The scenario function.
+#   2. The only TLS version that the home server accepts.
+#   3. Whether the home server selects RADIUS/1.1 when radiusd offers
+#      RADIUS/1.1.
+#   4. The key in `ports` which holds the port of the home server.  The key
+#      `home` holds the port of `tls_home` in `radiusd.conf`, and the key
+#      `home_require` holds the port of `tls_home_require`.
 PROXY_SCENARIOS = {
-    'proxy-tls13': (scenario_proxy_tls13, ssl.TLSVersion.TLSv1_3, True),
-    'proxy-tls12-alpn': (scenario_proxy_tls12_alpn, ssl.TLSVersion.TLSv1_2,
-                         True),
-    'proxy-tls12': (scenario_proxy_tls12, ssl.TLSVersion.TLSv1_2, False),
+    'proxy-allow-tls13': (scenario_proxy_allow_tls13, ssl.TLSVersion.TLSv1_3,
+                          True, 'home'),
+    'proxy-tls12': (scenario_proxy_tls12, ssl.TLSVersion.TLSv1_2, False,
+                    'home'),
+    'proxy-require-tls13': (scenario_proxy_require_tls13,
+                            ssl.TLSVersion.TLSv1_3, True, 'home_require'),
+    'proxy-require-no-alpn': (scenario_proxy_require_no_alpn,
+                              ssl.TLSVersion.TLSv1_3, False, 'home_require'),
+    'proxy-require-tls12-alpn': (scenario_proxy_require_tls12_alpn,
+                                 ssl.TLSVersion.TLSv1_2, True,
+                                 'home_require'),
+    'proxy-reply-length-3': (scenario_proxy_reply_length_3,
+                             ssl.TLSVersion.TLSv1_3, False, 'home'),
+    'proxy-reply-short': (scenario_proxy_reply_short, ssl.TLSVersion.TLSv1_3,
+                          False, 'home'),
+    'proxy-reply-zero-attr': (scenario_proxy_reply_zero_attr,
+                              ssl.TLSVersion.TLSv1_3, False, 'home'),
+    'proxy-reply-short-ma': (scenario_proxy_reply_short_ma,
+                             ssl.TLSVersion.TLSv1_3, False, 'home'),
+    'proxy-reply-v11-zero-ma': (scenario_proxy_reply_v11_zero_ma,
+                                ssl.TLSVersion.TLSv1_3, True, 'home_require'),
+    'proxy-reply-v11-eap': (scenario_proxy_reply_v11_eap,
+                            ssl.TLSVersion.TLSv1_3, True, 'home_require'),
 }
 
 
@@ -569,15 +836,15 @@ def main() -> int:
     make_certificate(out_dir)
 
     ports = {'require': free_tcp_port(), 'allow': free_tcp_port(),
-             'tls12': free_tcp_port(), 'proxy': free_udp_port()}
+             'tls12': free_tcp_port(), 'proxy': free_udp_port(),
+             'proxy_require': free_udp_port(), 'home': free_tcp_port(),
+             'home_require': free_tcp_port()}
 
     home = None
     if args.scenario in PROXY_SCENARIOS:
-        _, version, alpn = PROXY_SCENARIOS[args.scenario]
+        _, version, alpn, key = PROXY_SCENARIOS[args.scenario]
         home = TlsHomeServer(out_dir, version, alpn)
-        ports['home'] = home.port
-    else:
-        ports['home'] = free_tcp_port()
+        ports[key] = home.port
 
     # Make the allocator overwrite freed memory, so that a read of a freed
     # listener returns the fill byte instead of the old contents.
@@ -589,6 +856,8 @@ def main() -> int:
         'TEST_TLS12_PORT': str(ports['tls12']),
         'TEST_PROXY_PORT': str(ports['proxy']),
         'TEST_HOME_PORT': str(ports['home']),
+        'TEST_PROXY_REQUIRE_PORT': str(ports['proxy_require']),
+        'TEST_HOME_REQUIRE_PORT': str(ports['home_require']),
         'MallocScribble': '1',
         'MALLOC_PERTURB_': '85',
     }

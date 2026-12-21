@@ -7,17 +7,15 @@
 #
 #  To run the tests: make tests.radiusv11
 #
-#
-#  Because radiusd encodes a request to a home server before the TLS
-#  handshake finishes, the first requests on a new connection use RADIUS/1.0,
-#  even when the home server selects RADIUS/1.1.  As a result, the scenario
-#  proxy-tls13 in run_test.py fails, and RADIUSV11_SCENARIOS does not include
-#  proxy-tls13.
-#
 RADIUSV11_SCENARIOS := require require-no-alpn require-tls12 \
 		       allow-interleave allow-freed \
 		       allow-tls12-alpn allow-tls12-radius10 \
-		       proxy-tls12-alpn proxy-tls12
+		       proxy-allow-tls13 proxy-tls12 \
+		       proxy-require-tls13 proxy-require-no-alpn \
+		       proxy-require-tls12-alpn \
+		       proxy-reply-length-3 proxy-reply-short \
+		       proxy-reply-zero-attr proxy-reply-short-ma \
+		       proxy-reply-v11-zero-ma proxy-reply-v11-eap
 
 #
 #  Because $(DIR) changes before make runs a recipe, save a copy of $(DIR) in
