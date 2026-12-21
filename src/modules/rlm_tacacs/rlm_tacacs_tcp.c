@@ -115,7 +115,7 @@ typedef struct {
 	tcp_buffer_t		recv;			//!< receive buffer
 	tcp_buffer_t		send;			//!< send buffer
 
-	int			id;			//!< starts at 1.
+	uint16_t		id;			//!< starts at 1.
 	int			active;			//!< active packets
 	trunk_request_t     	*tracking[UINT8_MAX + 1];	//!< all sequential!
 
