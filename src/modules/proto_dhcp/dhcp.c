@@ -605,7 +605,7 @@ static int fr_dhcp_decode_suboption(TALLOC_CTX *ctx, VALUE_PAIR **tlv, uint8_t c
 			continue;
 		}
 		if (*p == 255) {
-			q--;
+			q = p;
 			break;
 		}
 
@@ -636,6 +636,16 @@ static int fr_dhcp_decode_suboption(TALLOC_CTX *ctx, VALUE_PAIR **tlv, uint8_t c
 
 		DICT_ATTR const	*da;
 		uint32_t	attr;
+
+		/*
+		 *	Skip padding, as the first pass did.  The first
+		 *	pass set "q" to the end-of-options sub-option, if
+		 *	there is one.
+		 */
+		if (*p == 0) {
+			p++;
+			continue;
+		}
 
 		/*
 		 *	Not enough room for the option header, it's a
@@ -1034,7 +1044,11 @@ int fr_dhcp_decode(RADIUS_PACKET *packet)
 			/*
 			 *	Skip chaddr if it doesn't exist.
 			 */
-			if ((packet->data[1] == 0) || (packet->data[2] == 0)) continue;
+			if ((packet->data[1] == 0) || (packet->data[2] == 0)) {
+				fr_pair_list_free(&vp);
+				p += dhcp_header_sizes[i];
+				continue;
+			}
 
 			if ((packet->data[1] == 1) && (packet->data[2] != sizeof(vp->vp_ether))) {
 				DICT_ATTR const *da = dict_unknown_afrom_fields(packet, vp->da->attr, vp->da->vendor);
@@ -1173,6 +1187,14 @@ int fr_dhcp_decode(RADIUS_PACKET *packet)
 	 *	matching in rlm_files
 	 */
 	vp = fr_pair_afrom_num(packet, 274, DHCP_MAGIC_VENDOR);
+	if (!vp) {
+		char buffer[256];
+		strlcpy(buffer, fr_strerror(), sizeof(buffer));
+		fr_strerror_printf("Cannot decode packet due to internal error: %s", buffer);
+		fr_pair_list_free(&head);
+		return -1;
+	}
+
 	/*
 	 *	First look for Relay-Link-Selection - option 82, suboption 5
 	 */
@@ -1474,15 +1496,18 @@ static ssize_t fr_dhcp_encode_adsl(uint8_t *out, size_t outlen, vp_cursor_t *cur
 		ssize_t length;
 
 		/*
-		 *	Silently discard options when there isn't enough room.
+		 *	Silently discard options when there isn't enough
+		 *	room.  "continue" moves the cursor past the
+		 *	discarded option.  The caller expects the cursor
+		 *	to move, and loops forever if it does not.
 		 */
-		if (room < 2) break;
+		if (room < 2) continue;
 
 		p[0] = (vp->da->attr >> 8) & 0xff;
 
 		length = fr_dhcp_vp2data(p + 2, room - 2, vp);
-		if (length < 0) break; /* not enough room */
-		if (length > 255) break; /* too much data */
+		if (length < 0) continue; /* not enough room */
+		if (length > 255) continue; /* too much data */
 
 		p[1] = length;
 
@@ -1493,7 +1518,7 @@ static ssize_t fr_dhcp_encode_adsl(uint8_t *out, size_t outlen, vp_cursor_t *cur
 		 *	there's too much data, just discard the extra
 		 *	data.
 		 */
-		if ((out[1] + length) > 255) break;
+		if ((out[1] + length) > 255) continue;
 
 		out[1] += length;
 		out[6] += length;
@@ -1615,8 +1640,12 @@ int fr_dhcp_encode(RADIUS_PACKET *packet)
 
 	if (packet->data) return 0;
 
+	packet->data = talloc_zero_array(packet, uint8_t, MAX_PACKET_SIZE);
+	if (!packet->data) {
+		fr_strerror_printf("Out of memory");
+		return -1;
+	}
 	packet->data_len = MAX_PACKET_SIZE;
-	packet->data = talloc_zero_array(packet, uint8_t, packet->data_len);
 	end = packet->data + packet->data_len;
 
 	/* XXX Ugly ... should be set by the caller */
@@ -2264,6 +2293,11 @@ RADIUS_PACKET *fr_dhcp_recv_raw_packet(int sockfd, struct sockaddr_ll *p_ll, RAD
 	/* all checks ok! this is a DHCP reply we're interested in. */
 	packet->data_len = dhcp_data_len;
 	packet->data = talloc_memdup(packet, raw_packet + data_offset, dhcp_data_len);
+	if (!packet->data) {
+		fr_strerror_printf("Out of memory");
+		rad_free(&packet);
+		return NULL;
+	}
 	TALLOC_FREE(raw_packet);
 	packet->id = xid;
 

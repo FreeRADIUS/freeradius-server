@@ -68,3 +68,28 @@ data DHCP-BCMS-Server-IPv4-FQDN = "foo"
 #
 decode-dhcp 58 03 00 00 5a
 data DHCP-BCMS-Server-IPv4-FQDN = "", DHCP-BCMS-Server-IPv4-FQDN = "", DHCP-BCMS-Server-IPv4-FQDN = "Z"
+
+#
+#  An ADSL Forum sub-option which does not fit in option 125 is
+#  discarded.  The encoder then encodes the next sub-option.  Before the
+#  fix, the encoder looped forever on the long sub-option.
+#
+encode-dhcp ADSL-Forum-Device-Serial-Number = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", ADSL-Forum-Device-Product-Class = "ATA"
+data 7d 0a 00 00 0d e9 05 03 03 41 54 41
+
+encode-dhcp ADSL-Forum-Device-Manufacturer-OUI = 0x303030313946, ADSL-Forum-Device-Serial-Number = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", ADSL-Forum-Device-Product-Class = "ATA"
+data 7d 12 00 00 0d e9 0d 01 06 30 30 30 31 39 46 03 03 41 54 41
+
+#
+#  Sub-options of option 82, with padding and an end-of-options
+#  sub-option.  The decoder skips padding, and stops at the end-of-options
+#  sub-option.
+#
+decode-dhcp 52 07 01 01 41 02 01 42 00
+data DHCP-Relay-Circuit-Id = 0x41, DHCP-Relay-Remote-Id = 0x42
+
+decode-dhcp 52 07 00 01 01 41 00 00 00
+data DHCP-Relay-Circuit-Id = 0x41
+
+decode-dhcp 52 09 01 01 41 ff 02 01 42 00 00
+data DHCP-Relay-Circuit-Id = 0x41
