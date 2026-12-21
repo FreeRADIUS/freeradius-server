@@ -233,7 +233,7 @@ static void tcp_request_reset(tcp_handle_t *h, tcp_request_t *req)
 	 *
 	 *	Welcome to the insanity that is TACACS+.
 	 */
-	if ((h->active == 0) && (h->id > 255)) {
+	if ((h->active == 0) && (h->id > UINT8_MAX)) {
 		trunk_connection_signal_reconnect(h->tconn, CONNECTION_EXPIRED);
 	}
 }
@@ -919,7 +919,7 @@ static void request_mux(fr_event_list_t *el,
 		 *
 		 *	When we've received all replies (or timeouts), we'll close the connections.
 		 */
-		if (h->id > 255) {
+		if (h->id > UINT8_MAX) {
 			trunk_connection_signal_inactive(tconn);
 		}
 
