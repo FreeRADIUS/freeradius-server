@@ -231,8 +231,12 @@ static uint8_t *dhcp_get_option(dhcp_packet_t *packet, size_t packet_size,
 
 		if (data[0] == option) return data;
 
-		if (data[0] == 52) { /* overload sname and/or file */
-			overload = data[3];
+		/*
+		 *	Option 52 (RFC 2132 Section 9.3) has one octet
+		 *	of data, at data[2].
+		 */
+		if ((data[0] == 52) && (data[1] >= 1)) { /* overload sname and/or file */
+			overload = data[2];
 		}
 
 		where += data[1] + 2;
