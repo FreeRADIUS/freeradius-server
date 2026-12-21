@@ -4629,7 +4629,7 @@ post_ca:
 	 *	RADIUS 1.1 requires TLS 1.3 or later.
 	 */
 	if (conf->radiusv11 && (min_version < TLS1_3_VERSION)) {
-		ERROR(LOG_PREFIX ": Please set 'tls_min_version = 1.2' or greater to use 'radiusv1_1 = true'");
+		ERROR(LOG_PREFIX ": Please set 'tls_min_version = 1.3' or greater to use 'radiusv1_1 = true'");
 		return NULL;
 	}
 #endif
