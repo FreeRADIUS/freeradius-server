@@ -179,6 +179,15 @@ static int CC_HINT(nonnull) rad_check_password(REQUEST *request)
 	int result;
 	int auth_type_count = 0;
 
+	if (request->password &&
+	    !request->password->da->vendor && (request->password->da->attr == PW_USER_PASSWORD) &&
+	    (request->password->vp_length > 0) &&
+	    (strlen(request->password->vp_strvalue) != request->password->length)) {
+		rad_authlog("Login incorrect - password has embedded NUL bytes (zero) in it.",
+			    request, 0);
+		return -2;
+	}
+
 	/*
 	 *	Look for matching check items. We skip the whole lot
 	 *	if the authentication type is PW_AUTH_TYPE_ACCEPT or
