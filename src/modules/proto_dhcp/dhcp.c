@@ -686,6 +686,7 @@ static int fr_dhcp_decode_suboption(TALLOC_CTX *ctx, VALUE_PAIR **tlv, uint8_t c
 		for (i = 0; i < num_entries; i++) {
 			vp = fr_pair_afrom_da(ctx, da);
 			if (!vp) {
+				dict_attr_free(&da);
 				fr_pair_list_free(&head);
 				return -1;
 			}
@@ -693,6 +694,7 @@ static int fr_dhcp_decode_suboption(TALLOC_CTX *ctx, VALUE_PAIR **tlv, uint8_t c
 			fr_pair_steal(ctx, vp); /* for unknown attributes hack */
 
 			if (fr_dhcp_attr2vp(ctx, &vp, a_p, a_len) < 0) {
+				fr_pair_list_free(&vp);
 				dict_attr_free(&da);
 				fr_pair_list_free(&head);
 				goto malformed;
@@ -922,9 +924,20 @@ ssize_t fr_dhcp_decode_options(TALLOC_CTX *ctx, VALUE_PAIR **out, uint8_t const 
 			}
 			vp = fr_pair_afrom_da(ctx, da);
 			if (!vp) {
+				dict_attr_free(&da);
 				fr_pair_list_free(out);
 				return -1;
 			}
+
+			/*
+			 *	Give the VP its own copy of the unknown DA,
+			 *	as fr_dhcp_decode_suboption() does.  "ctx"
+			 *	may be NULL, and then nothing would free
+			 *	"da".
+			 */
+			fr_pair_steal(ctx, vp);
+			dict_attr_free(&da);
+
 			fr_pair_value_memcpy(vp, a_p, a_len);
 			fr_cursor_insert(&cursor, vp);
 
@@ -1033,6 +1046,8 @@ int fr_dhcp_decode(RADIUS_PACKET *packet)
 			if ((packet->data[1] == 1) && (packet->data[2] != sizeof(vp->vp_ether))) {
 				DICT_ATTR const *da = dict_unknown_afrom_fields(packet, vp->da->attr, vp->da->vendor);
 				if (!da) {
+					fr_pair_list_free(&vp);
+					fr_pair_list_free(&head);
 					return -1;
 				}
 				vp->da = da;
@@ -1113,6 +1128,7 @@ int fr_dhcp_decode(RADIUS_PACKET *packet)
 		vp_cursor_t options_cursor;
 
 		if (fr_dhcp_decode_options(packet, &options, packet->data + 240, packet->data_len - 240) < 0) {
+			fr_pair_list_free(&head);
 			return -1;
 		}
 
