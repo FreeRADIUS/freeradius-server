@@ -117,6 +117,14 @@ static int eap_sim_get_challenge(eap_handler_t *handler, VALUE_PAIR *vps, int id
 		int i;
 
 		/*
+		 *	comp128v1() and comp128v23() read 16 octets of Ki.
+		 */
+		if (ki->vp_length != 16) {
+			REDEBUG("EAP-Sim-Ki is not 16 bytes, got %zu bytes", ki->vp_length);
+			return 0;
+		}
+
+		/*
 		 *	Check to see if have a Ki for the IMSI, this allows us to generate the rest
 		 *	of the triplets.
 		 */
