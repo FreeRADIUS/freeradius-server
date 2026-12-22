@@ -411,7 +411,10 @@ extern _Atomic int64_t			fr_time_monotonic_to_realtime;
 static inline fr_unix_time_t fr_unix_time_from_integer(bool *overflow, int64_t integer, fr_time_res_t res)
 {
 	int64_t out;
-	if (res == FR_TIME_RES_INVALID) return fr_unix_time_max();
+	if (res == FR_TIME_RES_INVALID) {
+		if (overflow) *overflow = true;
+		return fr_unix_time_max();
+	}
 	if (!fr_multiply(&out, integer, fr_time_multiplier_by_res[res])) {
 		if (overflow) *overflow = true;
 		return fr_unix_time_max();
