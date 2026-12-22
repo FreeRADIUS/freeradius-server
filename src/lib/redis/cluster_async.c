@@ -275,7 +275,7 @@ do {  \
  */
 static uint16_t cluster_key_hash(uint8_t const *key, size_t key_len)
 {
-	uint8_t *p, *q;
+	uint8_t const *p, *q;
 
 	p = memchr(key, '{', key_len);
 	if (!p) {

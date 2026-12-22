@@ -167,8 +167,8 @@ static int cf_expand_file(char const *cf, int lineno, char name[static PATH_MAX]
 	int fd;
 	size_t room;
 	ssize_t len;
-	char *p, *next;
-	char const *ptr;
+	char *p;
+	char const *next, *ptr;
 
 	/*
 	 *	Note that we do NOT recursively expand the value.  It has to be a hard-coded string.

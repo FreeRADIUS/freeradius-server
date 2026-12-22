@@ -747,7 +747,7 @@ int main(int argc, char *argv[])
 	TALLOC_CTX			*autofree;
 	TALLOC_CTX			*thread_ctx;
 
-	char				*n;
+	char const			*n;
 	main_config_t			*config;
 	char				tmpdir[] = "/tmp/ippool_toolXXXXXX";
 	char				filepath[sizeof("/tmp/ippool_toolXXXXXX/rlm_redis_ippool_tool.conf")];
