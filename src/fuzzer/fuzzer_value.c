@@ -91,6 +91,8 @@ static fr_type_t const fuzz_types[] = {
 
 int LLVMFuzzerInitialize(UNUSED int *argc, UNUSED char ***argv)
 {
+	fr_hostname_lookups = fr_reverse_lookups = false; /* don't block on DNS! */
+
 	return 0;
 }
 
