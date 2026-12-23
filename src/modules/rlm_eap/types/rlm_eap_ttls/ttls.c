@@ -47,8 +47,10 @@ static int diameter_verify(REQUEST *request, uint8_t const *data, unsigned int d
 {
 	uint32_t attr;
 	uint32_t length;
+	uint32_t vendor;
 	unsigned int hdr_len;
 	unsigned int remaining = data_len;
+	uint32_t seen = 0;
 
 	while (remaining > 0) {
 		hdr_len = 12;
@@ -63,6 +65,7 @@ static int diameter_verify(REQUEST *request, uint8_t const *data, unsigned int d
 		memcpy(&length, data + 4, sizeof(length));
 		length = ntohl(length);
 
+		vendor = 0;
 		if ((data[4] & 0x80) != 0) {
 			if (remaining < 16) {
 				RDEBUG2("Diameter attribute is too small to contain a Diameter header with Vendor-Id");
@@ -70,6 +73,28 @@ static int diameter_verify(REQUEST *request, uint8_t const *data, unsigned int d
 			}
 
 			hdr_len = 16;
+
+			memcpy(&vendor, data + 8, sizeof(vendor));
+			vendor = ntohl(vendor);
+		}
+
+		/*
+		 *	The peer should send only one User-Name, User-Password, or CHAP-Password.
+		 *
+		 *	diameter2vp() treats a Vendor-Id of zero as no vendor, so we do the same here.
+		 */
+		if ((vendor == 0) && (attr >= PW_USER_NAME) && (attr <= PW_CHAP_PASSWORD)) {
+			if ((seen & (1 << attr)) != 0) {
+				DICT_ATTR const *da = dict_attrbyvalue(0, attr);
+
+				if (!da) return 0; /* should never happen */
+
+				REDEBUG("Tunneled data contains more than one %s attribute.  Rejecting request.",
+					da->name);
+				return 0;
+			}
+
+			seen |= 1 << attr;
 		}
 
 		/*
