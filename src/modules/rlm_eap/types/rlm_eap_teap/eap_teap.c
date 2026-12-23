@@ -388,18 +388,29 @@ static int eap_teap_verify(REQUEST *request, tls_session_t *tls_session, uint8_t
 		attr = ntohs(attr) & EAP_TEAP_TLV_TYPE;
 
 		switch (attr) {
-		case EAP_TEAP_TLV_RESULT:
-		case EAP_TEAP_TLV_NAK:
-		case EAP_TEAP_TLV_ERROR:
-		case EAP_TEAP_TLV_VENDOR_SPECIFIC:
-		case EAP_TEAP_TLV_EAP_PAYLOAD:
-		case EAP_TEAP_TLV_INTERMED_RESULT:
 		case EAP_TEAP_TLV_CRYPTO_BINDING:
-		case EAP_TEAP_TLV_BASIC_PASSWORD_AUTH_RESP:
-			num[attr]++;
-			present |= 1 << attr;
+			if (num[EAP_TEAP_TLV_CRYPTO_BINDING] > 0) {
+				REDEBUG("Phase 2: Too many Crypto-Binding TLVs");
+				goto unexpected;
+			}
+			goto update_count;
 
-			if (num[EAP_TEAP_TLV_EAP_PAYLOAD] > 1) {
+		case EAP_TEAP_TLV_BASIC_PASSWORD_AUTH_RESP:
+			if (num[EAP_TEAP_TLV_BASIC_PASSWORD_AUTH_RESP] > 0) {
+				REDEBUG("Phase 2: Too many Basic-Password-Auth-Resp TLVs");
+				goto unexpected;
+			}
+			goto update_count;
+
+		case EAP_TEAP_TLV_INTERMED_RESULT:
+			if (num[EAP_TEAP_TLV_INTERMED_RESULT] > 0) {
+				REDEBUG("Phase 2: Too many Intermediate-Result TLVs");
+				goto unexpected;
+			}
+			goto update_count;
+
+		case EAP_TEAP_TLV_EAP_PAYLOAD:
+			if (num[EAP_TEAP_TLV_EAP_PAYLOAD] > 0) {
 				REDEBUG("Phase 2: Too many EAP-Payload TLVs");
 unexpected:
 				for (int i = 0; i < EAP_TEAP_TLV_MAX; i++) {
@@ -417,12 +428,25 @@ unexpected:
 				eap_teap_send_error(request, tls_session, EAP_TEAP_ERR_UNEXPECTED_TLV);
 				return RLM_MODULE_INVALID;
 			}
+			goto update_count;
 
-			if (num[EAP_TEAP_TLV_INTERMED_RESULT] > 1) {
-				REDEBUG("Phase 2: Too many Intermediate-Result TLVs");
-				goto unexpected;
-			}
+		case EAP_TEAP_TLV_IDENTITY_TYPE:
+		case EAP_TEAP_TLV_RESULT:
+		case EAP_TEAP_TLV_NAK:
+		case EAP_TEAP_TLV_ERROR:
+		case EAP_TEAP_TLV_VENDOR_SPECIFIC:
+update_count:
+			num[attr]++;
+			present |= 1 << attr;
 			break;
+
+			/*
+			 *	Only the server sends Basic-Password-Auth-Req.
+			 */
+		case EAP_TEAP_TLV_BASIC_PASSWORD_AUTH_REQ:
+			REDEBUG("Phase 2: Peer sent a Basic-Password-Auth-Req TLV, which only the server can send");
+			goto unexpected;
+
 		default:
 			if ((data[0] & 0x80) != 0) {
 				REDEBUG("Phase 2: Unknown mandatory TLV %02x", attr);
@@ -592,7 +616,7 @@ unexpected:
 		}
 		break;
 	case AUTHENTICATION:
-		if (present & ~((1 << EAP_TEAP_TLV_EAP_PAYLOAD) | (1 << EAP_TEAP_TLV_CRYPTO_BINDING) | (1 << EAP_TEAP_TLV_INTERMED_RESULT) | (1 << EAP_TEAP_TLV_RESULT) | (1 << EAP_TEAP_TLV_BASIC_PASSWORD_AUTH_RESP))) {
+		if (present & ~((1 << EAP_TEAP_TLV_IDENTITY_TYPE) | (1 << EAP_TEAP_TLV_EAP_PAYLOAD) | (1 << EAP_TEAP_TLV_CRYPTO_BINDING) | (1 << EAP_TEAP_TLV_INTERMED_RESULT) | (1 << EAP_TEAP_TLV_RESULT) | (1 << EAP_TEAP_TLV_BASIC_PASSWORD_AUTH_RESP))) {
 			REDEBUG("Phase 2: Unexpected TLVs in authentication stage");
 			return RLM_MODULE_REJECT;
 		}
