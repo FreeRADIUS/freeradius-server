@@ -69,8 +69,6 @@ runs:
       if: ${{ inputs.cc == 'clang' && runner.os != 'macOS' }}
       shell: bash
       run: |
-        #wget -O - https://apt.llvm.org/llvm-snapshot.gpg.key | sudo apt-key add
-        #sudo apt-add-repository "deb http://apt.llvm.org/focal/ llvm-toolchain-focal main"
         sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-${{ inputs.llvm_ver }} 60 && sudo update-alternatives --set clang /usr/bin/clang-${{ inputs.llvm_ver }}
         sudo update-alternatives --install /usr/bin/llvm-symbolizer llvm-symbolizer /usr/bin/llvm-symbolizer-${{ inputs.llvm_ver }} 60 && sudo update-alternatives --set llvm-symbolizer /usr/bin/llvm-symbolizer-${{ inputs.llvm_ver }}
 

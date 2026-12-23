@@ -49,7 +49,6 @@ RUN apt-get install -y --no-install-recommends \
 	quilt \
 	rsync \
 	ruby-dev \
-	software-properties-common \
 	wget
 
 #
@@ -59,8 +58,10 @@ RUN apt-get install -y --no-install-recommends \
 #  not been backported; no public mirror of this PPA exists.  If gcc-15 support
 #  is needed, bump the base image to 25.04 or build GCC from source.
 #
-#  Uncomment if a future gcc_ver requires a version not yet in Noble:
-#RUN add-apt-repository -y ppa:ubuntu-toolchain-r/test
+#  If a future gcc_ver requires a version not yet in Noble, install
+#  software-properties-common, then run:
+#
+#    add-apt-repository -y ppa:ubuntu-toolchain-r/test
 
 #
 #  Set up LLVM apt repo (authoritative source for Clang/LLVM releases)
