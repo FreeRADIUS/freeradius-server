@@ -586,6 +586,25 @@ static inline bool tls_connection_should_clear(fr_tls_connection_t const *conn)
 	return conn->failed != TLS_CONNECTION_FAIL_SYSCALL;
 }
 
+/** Close a connection if we failed pushing `fail session { ... }`
+ *
+ * A push fails when the request's stack is full, and a second push from the same frame fails the same way.
+ *
+ * If the push failed, then nothing was pushed onto the stack.  The cache operations are marked as "need to
+ * be run", but we can't do anything else.  So we just close the connection, and potentially leave any cache
+ * entries behind.  The queued cache operations hold a reference to the session until the session is freed.
+ *
+ * @param[in] conn	which failed.
+ * @return UNLANG_ACTION_YIELD, the application has been told.
+ */
+static unlang_action_t tls_connection_fail_close(fr_tls_connection_t *conn)
+{
+	TLS_CONNECTION_FUNC_CLEAR(conn);
+
+	tls_connection_close(conn);
+	return UNLANG_ACTION_YIELD;
+}
+
 /** There is a fatal connection error.
  *
  * The state functions have no way to report a failure to the
@@ -637,17 +656,8 @@ static unlang_action_t tls_connection_error(request_t *request, fr_tls_connectio
 	/*
 	 *	Nothing was pushed, so we clear our repeat and return
 	 *	that the TLS connection failed.
-	 *
-	 *	If the push failed, then nothing should have been
-	 *	pushed onto the stack.  The cache operations are
-	 *	marked as "need to be run", but we can't do anything
-	 *	else.  So we just return, and potentially leave any
-	 *	cache entries behind.
 	 */
-	TLS_CONNECTION_FUNC_CLEAR(conn);
-
-	tls_connection_close(conn);
-	return UNLANG_ACTION_YIELD;
+	return tls_connection_fail_close(conn);
 }
 
 #define TLS_CONNECTION_ERROR_RETURN \
@@ -676,9 +686,18 @@ static unlang_action_t tls_connection_ticket(request_t *request, void *uctx)
 
 	if (conn->failed) {
 		ua = fr_tls_session_fail_session(request, conn->tls_session, tls_connection_should_clear(conn));
-	} else {
-		ua = fr_tls_ticket_issue(request, conn->tls_session);
+		if (ua == UNLANG_ACTION_PUSHED_CHILD) return ua;
+
+		/*
+		 *	`fail session` has already failed to push.  tls_connection_error() would only try the same
+		 *	push again.
+		 */
+		if (ua == UNLANG_ACTION_FAIL) return tls_connection_fail_close(conn);
+
+		return tls_connection_connected(request, conn);
 	}
+
+	ua = fr_tls_ticket_issue(request, conn->tls_session);
 	TLS_CONNECTION_ERROR_RETURN;
 
 	return tls_connection_connected(request, conn);
