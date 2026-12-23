@@ -2545,7 +2545,10 @@ bool fr_tls_session_client_hello_is_tls13(SSL *ssl)
 	size_t		len, i;
 	int		max = SSL_get_max_proto_version(ssl);
 
-	if (max && (max < TLS1_3_VERSION)) return false;
+	/*
+	 *	DTLS isn't TLS.  And DTLS is 0x8000..0xffff
+	 */
+	if (max && ((max >= 0x8000) || (max < TLS1_3_VERSION))) return false;
 
 	if (SSL_client_hello_get0_ext(ssl, TLSEXT_TYPE_supported_versions, &p, &len) != 1) return false;
 
