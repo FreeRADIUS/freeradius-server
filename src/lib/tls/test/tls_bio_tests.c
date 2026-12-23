@@ -36,6 +36,8 @@
  * server, so they call it themselves.  acutest runs each test in its own
  * process, so the flag is per test rather than per run.
  */
+static void datagram_read_check(BIO *bio, uint8_t fill, size_t len);
+
 static void tls_bio_test_init(void)
 {
 	static bool done = false;
@@ -356,8 +358,57 @@ static void test_partial_write_records_nothing(void)
 	 *	write which failed left no second entry behind it.
 	 */
 	TEST_CHECK_LEN(fr_tls_bio_dbuff_datagram_len(bd), 40);
+
+	/*
+	 *	The failed write also left none of its octets behind.  The 24
+	 *	octets of room are still free, so a write of 24 octets fits.
+	 */
+	TEST_CHECK(BIO_write(bio, (char const *) buf, 24) == 24);
+	TEST_CHECK_LEN(fr_tls_bio_dbuff_datagram_len(bd), 40);
+	fr_tls_bio_dbuff_datagram_sent(bd);
+	TEST_CHECK_LEN(fr_tls_bio_dbuff_datagram_len(bd), 24);
 	fr_tls_bio_dbuff_datagram_sent(bd);
 	TEST_CHECK(fr_tls_bio_dbuff_datagram_len(bd) == 0);
+
+	talloc_free(bd);
+}
+
+/** A write to a full queue leaves none of its octets in the buffer
+ *
+ * The lengths alone cannot show stray octets.  Octets without a length shift
+ * the start of every later datagram, so the test reads the datagrams back, and
+ * checks the contents of each datagram.
+ */
+static void test_full_write_leaves_nothing(void)
+{
+	fr_tls_bio_dbuff_t	*bd = NULL;
+	BIO			*bio;
+	size_t			i;
+	uint8_t			buf[4];
+
+	bio = datagram_bio_alloc(&bd);
+	if (!bio) return;
+
+	for (i = 0; i < FR_TLS_MAX_DATAGRAMS; i++) {
+		memset(buf, (uint8_t) i, sizeof(buf));
+		TEST_CHECK(BIO_write(bio, (char const *) buf, 2) == 2);
+	}
+
+	memset(buf, 'x', sizeof(buf));
+	TEST_CHECK(BIO_write(bio, (char const *) buf, 3) <= 0);
+
+	/*
+	 *	Reading one datagram makes room for one more.  Any 'x' octets
+	 *	left by the failed write would sit between the last datagram
+	 *	of the first run and the 'z' datagram.
+	 */
+	datagram_read_check(bio, 0, 2);
+
+	memset(buf, 'z', sizeof(buf));
+	TEST_CHECK(BIO_write(bio, (char const *) buf, 3) == 3);
+
+	for (i = 1; i < FR_TLS_MAX_DATAGRAMS; i++) datagram_read_check(bio, (uint8_t) i, 2);
+	datagram_read_check(bio, 'z', 3);
 
 	talloc_free(bd);
 }
@@ -526,6 +577,14 @@ static void test_receive_cap(void)
 		datagram_receive(bd, (uint8_t) i, 2);
 	}
 	TEST_CHECK(fr_tls_bio_dbuff_datagram_full(bd));
+
+	/*
+	 *	A caller which did not check the queue writes the datagram, and
+	 *	only then finds that the queue has no room for the length.  The
+	 *	datagram has to be removed again, or the 'x' octets would shift
+	 *	every later datagram.
+	 */
+	TEST_CHECK(fr_dbuff_in_memcpy(fr_tls_bio_dbuff_in(bd), (uint8_t const *) "xx", 2) == 2);
 	TEST_CHECK(fr_tls_bio_dbuff_datagram_received(bd, 2) == -1);
 
 	datagram_read_check(bio, 0, 2);
@@ -566,6 +625,7 @@ TEST_LIST = {
 	{ "over_send",				test_over_send },
 	{ "queue_cap",				test_queue_cap },
 	{ "partial_write_records_nothing",	test_partial_write_records_nothing },
+	{ "full_write_leaves_nothing",		test_full_write_leaves_nothing },
 	{ "clear_discards_boundaries",		test_clear_discards_boundaries },
 	{ "enable_is_idempotent",		test_enable_is_idempotent },
 	{ "read_one_datagram",			test_read_one_datagram },

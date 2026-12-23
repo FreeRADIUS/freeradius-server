@@ -95,6 +95,7 @@ static int _tls_bio_talloc_write_cb(BIO *bio, char const *in, int len)
 {
 	fr_tls_bio_dbuff_t	*bd = talloc_get_type_abort(BIO_get_data(bio), fr_tls_bio_dbuff_t);
 	ssize_t			slen;
+	size_t			used;
 
 	fr_assert_msg(bd->dbuff_in.buff, "BIO not initialised");
 
@@ -104,18 +105,22 @@ static int _tls_bio_talloc_write_cb(BIO *bio, char const *in, int len)
 	 */
 	fr_dbuff_shift(&bd->dbuff_in, fr_dbuff_used(&bd->dbuff_out));
 
+	/*
+	 *	Track how much was used, as the dbuff can be resized.
+	 */
+	used = fr_dbuff_used(&bd->dbuff_in);
+
 	slen = fr_dbuff_in_memcpy_partial(&bd->dbuff_in, (uint8_t const *)in, (size_t)len);
 	if (!bd->datagram) return (int) slen;
 
 	/*
-	 *	We buffer either all of a datagram, or none of it.
-	 *
-	 *	The buffer extends on demand, so a short copy here means the
-	 *	allocation failed.
+	 *	We buffer either all of a datagram, or none of it.  If a push failed or the queue is full,
+	 *	then we remove the partial data we just wrote, and return an error.
 	 */
-	if (slen != (ssize_t) len) return -1;
-
-	if (tls_bio_dbuff_datagram_push(bd, (size_t) len) < 0) return -1;
+	if ((slen != (ssize_t) len) || (tls_bio_dbuff_datagram_push(bd, (size_t) len) < 0)) {
+		(void) fr_dbuff_set(&bd->dbuff_in, used);
+		return -1;
+	}
 
 	return (int) slen;
 }
@@ -386,6 +391,9 @@ bool fr_tls_bio_dbuff_datagram_full(fr_tls_bio_dbuff_t const *bd)
  *
  * BIO_write() already records the length.  This function is only for an application which writes to the dbuff.
  *
+ * When the queue is full, the datagram is removed from the end of the dbuff.  The dbuff then holds only the
+ * datagrams which have a length in the queue, and the caller does not have to undo the write.
+ *
  * @param[in] bd	which holds the datagram.
  * @param[in] len	of the datagram.  Must be greater than zero.
  * @return
@@ -395,8 +403,14 @@ bool fr_tls_bio_dbuff_datagram_full(fr_tls_bio_dbuff_t const *bd)
 int fr_tls_bio_dbuff_datagram_received(fr_tls_bio_dbuff_t *bd, size_t len)
 {
 	fr_assert(len > 0);
+	fr_assert(fr_dbuff_used(&bd->dbuff_in) >= len);
 
-	return tls_bio_dbuff_datagram_push(bd, len);
+	if (tls_bio_dbuff_datagram_push(bd, len) < 0) {
+		(void) fr_dbuff_set(&bd->dbuff_in, fr_dbuff_used(&bd->dbuff_in) - len);
+		return -1;
+	}
+
+	return 0;
 }
 
 /** The datagram was sent, or OpenSSL has read it, so discard the length.
