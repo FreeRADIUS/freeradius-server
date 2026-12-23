@@ -20,40 +20,14 @@ RUN apt-get install $APT_OPTS \
 
 include(`common.deb.nr-extras.m4')dnl
 
-dnl
-dnl  Work out what clang packages we want to install. Older distros pin
-dnl  a specific clang version and pull it from apt.llvm.org; newer ones
-dnl  take whatever the distro ships.
-dnl
-define(`CLANG_PKGS', `llvm clang lldb')dnl
-ifelse(D_NAME, `debian10', `dnl
-define(`CLANG_VER', `11')dnl
-define(`CLANG_PKGS', `llvm-CLANG_VER clang-CLANG_VER lldb-CLANG_VER')dnl
-
-#
-#  Add repository for clang
-#
-RUN add-apt-repository -y "deb http://apt.llvm.org/OS_CODENAME/ llvm-toolchain-OS_CODENAME-CLANG_VER main" && \
-    apt-key adv --fetch-keys http://apt.llvm.org/llvm-snapshot.gpg.key
-')dnl
-
 #
 #  Install compilers
 #
 RUN apt-get install $APT_OPTS \
         g++ \
-        CLANG_PKGS
-
-ifelse(D_NAME, `debian10', `dnl
-#
-#  Set defaults
-#
-RUN update-alternatives --install /usr/bin/clang clang /usr/bin/clang-CLANG_VER 60 && \
-    update-alternatives --config clang
-
-RUN update-alternatives --install /usr/bin/lldb lldb /usr/bin/lldb-CLANG_VER 60 && \
-    update-alternatives --config lldb
-')
+        llvm \
+        clang \
+        lldb
 
 ifelse(D_NAME, `debiansid', `dnl
 #

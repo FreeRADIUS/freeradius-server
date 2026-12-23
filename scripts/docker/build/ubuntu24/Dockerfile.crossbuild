@@ -113,15 +113,14 @@ RUN echo "deb [signed-by=/etc/apt/keyrings/packages.networkradius.com.asc] http:
 		> /etc/apt/sources.list.d/networkradius-extras.list && \
 	apt-get update
 
-
 #
 #  Install compilers
 #
 RUN apt-get install $APT_OPTS \
         g++ \
-        llvm clang lldb
-
-
+        llvm \
+        clang \
+        lldb
 
 
 
