@@ -251,6 +251,7 @@ typedef struct {
 
 	unsigned int		count;			//!< How many connections to run.
 	bool			alert;			//!< Reject the peer with a TLS alert, see -A.
+	uint32_t		alert_round;		//!< Handshake round to queue the -A alert before, see -K.
 	bool			invalid;		//!< Mark the session invalid mid-handshake, see -I.
 	bool			nonblock;		//!< Put the connection socket in non-blocking mode, see -B.
 	bool			client;			//!< Act as the client and connect to a server,
@@ -848,7 +849,8 @@ static void _tls_runnable(UNUSED fr_event_list_t *el, UNUSED fr_time_t now, void
 	}
 
 	if (utt->alert && utt->conn->tls_session && utt->conn->pending &&
-	    (utt->connections == utt->count)) {
+	    (utt->connections == utt->count) &&
+	    ((utt->conn->tls_session->rounds + 1) >= utt->alert_round)) {
 		utt->alert = false;
 
 		if (fr_tls_session_alert(utt->conn->request, utt->conn->tls_session,
@@ -1826,6 +1828,7 @@ int main(int argc, char *argv[])
 	char const		*server = NULL;
 	unsigned int		count = 1;
 	bool			alert = false;
+	uint32_t		alert_round = 1;
 	bool			invalid = false;
 	bool			nonblock = false;
 	bool			reject = false;
@@ -1902,10 +1905,16 @@ int main(int argc, char *argv[])
 	default_log.print_level = true;
 
 	/*  Process the options.  */
-	while ((c = getopt(argc, argv, "aABc:Cd:D:e:hHIlL:Mn:NPQr:Rs:TxX")) != -1) {
+	while ((c = getopt(argc, argv, "aABc:Cd:D:e:hHIK:lL:Mn:NPQr:Rs:TxX")) != -1) {
 		switch (c) {
 			case 'A':
 				alert = true;
+				break;
+
+			case 'K':
+				alert = true;
+				alert_round = (uint32_t) strtoul(optarg, NULL, 10);
+				if (!alert_round) usage(config, EXIT_FAILURE);
 				break;
 
 			case 'B':
@@ -2108,6 +2117,7 @@ int main(int argc, char *argv[])
 	utt->ret = EXIT_SUCCESS;
 	utt->count = count;
 	utt->alert = alert;
+	utt->alert_round = alert_round;
 	utt->invalid = invalid;
 	utt->nonblock = nonblock;
 	utt->app_data = app_data;
@@ -2470,6 +2480,8 @@ static NEVER_RETURNS void usage(main_config_t const *config, int status)
 	fprintf(output, "                     rather than completing the handshake.  With -c 2 the first\n");
 	fprintf(output, "                     connection fills the session cache, so the alert then has a\n");
 	fprintf(output, "                     session to clear.  Used to test the alert and clear paths.\n");
+	fprintf(output, "  -K <round>         The same as -A, but queue the alert before handshake round\n");
+	fprintf(output, "                     <round> rather than before the first round.\n");
 	fprintf(output, "  -B                 Put the connection socket in non-blocking mode, so that a read()\n");
 	fprintf(output, "                     or a write() which would wait returns EAGAIN instead.  The event\n");
 	fprintf(output, "                     loop already waits for the socket to be readable or writable, so\n");

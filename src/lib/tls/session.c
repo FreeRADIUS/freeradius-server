@@ -730,6 +730,9 @@ void fr_tls_session_info_cb(SSL const *ssl, int where, int ret)
 		 *	We're sending the client an alert.
 		 */
 		} else {
+			fr_tls_session_t *tls_session = talloc_get_type_abort(SSL_get_ex_data(ssl, FR_TLS_EX_INDEX_TLS_SESSION),
+									      fr_tls_session_t);
+
 			REDEBUG("(TLS) Sending client %s TLS alert (%i) - %s",
 				SSL_alert_type_string_long(ret), ret & 0xff, SSL_alert_desc_string_long(ret));
 
@@ -756,6 +759,12 @@ void fr_tls_session_info_cb(SSL const *ssl, int where, int ret)
 			tls_session_alert_pair_add(request, request->reply_ctx, "reply.",
 						   (ret >> 8) & 0xff, ret & 0xff);
 			fr_tls_session_error_add(request, FR_ERROR_VALUE_SENT_ALERT);
+
+			/*
+			 *	Remember that OpenSSL sent an alert, so a later fr_tls_session_alert_send()
+			 *	won't clear `from_ssl` before writing our own alert.
+			 */
+			tls_session->openssl_alert_sent = true;
 		}
 		return;
 	}
@@ -1074,7 +1083,12 @@ void fr_tls_session_msg_cb(int write_p, int msg_version, int content_type,
 	 */
 	case SSL3_RT_HANDSHAKE:
 		if (tls_session->info.handshake_type != SSL3_MT_SERVER_HELLO) break;
-		if (SSL_version(ssl) < TLS1_3_VERSION) break;
+
+		/*
+		 *	DTLS version numbers count down from 0xfeff, DTLS 1.2 (0xfefd) compares as
+		 *	greater than TLS 1.3 (0x0304).  Versions from 0x8000 upwards are DTLS.
+		 */
+		if ((SSL_version(ssl) >= 0x8000) || (SSL_version(ssl) < TLS1_3_VERSION)) break;
 
 		/*
 		 *	We allow one session ticket, which is fine for TLS 1.2.  The tickets are sent in the
@@ -1548,15 +1562,17 @@ int fr_tls_session_alert(request_t *request, fr_tls_session_t *session, uint8_t 
 	if (session->pending_alert && (level <= session->pending_alert_level)) return 0;
 
 	/*
-	 *	Check our internal flag is write_encrypted.  We track that above in fr_tls_session_msg_cb()
+	 *	We don't want to over-ride an existing OpenSSL alert.  If we fail for some other reason,
+	 *	there's no OpenSSL API to send an alert after we start encrypting the data.
 	 *
-	 *	Refusing here rather than when the alert is sent lets the caller act on the refusal.  A caller
-	 *	which queued the alert in order to reject the session has to fail the session some other way,
-	 *	and both callers outside this file already check the return code.
-	 *
-	 *	The caller still records the error, so `fail session { ... }` reports the same reason either
-	 *	way.  However, the peer never gets the alert.
+	 *	We still generate the alert internall, so ``fail session { ... }` can report on the error.
+	 *	But we can't send the alert to the peer.
 	 */
+	if (session->openssl_alert_sent) {
+		RDEBUG2("(TLS) Not sending TLS alert (%u), OpenSSL has already sent an alert", description);
+		return -1;
+	}
+
 	if (session->write_encrypted) {
 		RDEBUG2("(TLS) Not sending TLS alert (%u), the records we write are already encrypted",
 			description);
@@ -1578,7 +1594,7 @@ int fr_tls_session_alert(request_t *request, fr_tls_session_t *session, uint8_t 
  * This function should be used only when OpenSSL hasn't already sent an alert of its own.
  *
  * fr_tls_session_alert_send() builds the alert by hand, and overwrites whatever OpenSSL left in
- * the buffer.
+ * the buffer.  The alert is dropped for DTLS, and once the records we write are encrypted.
  *
  * @param[in] request		to add the error to.
  * @param[in] session		to queue the alert on.
@@ -1596,9 +1612,41 @@ void fr_tls_session_error_alert(request_t *request, fr_tls_session_t *session,
 	(void) fr_tls_session_alert(request, session, SSL3_AL_FATAL, description);
 }
 
-static void fr_tls_session_alert_send(request_t *request, fr_tls_session_t *session)
+/** Manually create an alert record into `from_ssl`.
+ *
+ * The alert is a plaintext TLS record, which is built by hand.  The record can only be written when:
+ *
+ * - the session is TLS, not DTLS.  A DTLS record has a different header, so we can't just manually create one.
+ *
+ * - the session data write is not encrypted.  While fr_tls_session_alert() refuses an alert after encryption
+ *   starts, an alert queued earlier in the round can still be pending when OpenSSL writes the
+ *   ChangeCipherSpec, or the TLS 1.3 ServerHello.
+ *
+ * - OpenSSL has not sent an alert of its own.  Writing our alert clears `from_ssl`, which would discard an
+ *   alert from OpenSSL that is still waiting to be sent.  The alert from OpenSSL is the one which says what
+ *   was wrong with the handshake.
+ *
+ * When the alert cannot be written, the alert is dropped, and the peer gets no alert.  The caller has to
+ * fail the session some other way.
+ *
+ * @param[in] request	to log against, and to record the alert in.
+ * @param[in] session	which has a pending alert.
+ * @return
+ *	- true if the alert record was written into from_ssl.
+ *	- false if the alert was dropped.
+ */
+static bool fr_tls_session_alert_send(request_t *request, fr_tls_session_t *session)
 {
 	ssize_t slen;
+
+	if ((session->socket_type == SOCK_DGRAM) || session->write_encrypted || session->openssl_alert_sent) {
+		RDEBUG2("(TLS) Not sending TLS alert (%u), %s", session->pending_alert_description,
+			(session->socket_type == SOCK_DGRAM) ? "session is DTLS" :
+			session->write_encrypted ? "the TLS session is encrypted" :
+			"OpenSSL has already sent an alert");
+		session->pending_alert = false;
+		return false;
+	}
 
 	/*
 	 *	Update our internal view of the session
@@ -1634,7 +1682,7 @@ static void fr_tls_session_alert_send(request_t *request, fr_tls_session_t *sess
 				 (uint8_t) 3, (uint8_t) 1, (uint8_t) 0, (uint8_t) 2,
 				 session->pending_alert_level,
 				 session->pending_alert_description);
-	if (!fr_cond_assert(slen == 7)) return;
+	if (!fr_cond_assert(slen == 7)) return false;
 
 	/*
 	 *	We're building the TLS Alert manually, so we have to
@@ -1651,6 +1699,8 @@ static void fr_tls_session_alert_send(request_t *request, fr_tls_session_t *sess
 
 	session_msg_log(request, session, fr_dbuff_current(session->dirty_out),
 			fr_dbuff_remaining(session->dirty_out));
+
+	return true;
 }
 
 /** Tell the peer about any pending errors before we close the connection.
@@ -1679,10 +1729,10 @@ void fr_tls_session_close_send(request_t *request, fr_tls_session_t *session)
 	bool	bound;
 	int	ret;
 
-	if (session->pending_alert) {
-		fr_tls_session_alert_send(request, session);
-		return;
-	}
+	/*
+	 *	If we can send an alert, then do so.
+	 */
+	if (session->pending_alert && fr_tls_session_alert_send(request, session)) return;
 
 	/*
 	 *	We've already sent an error alert, and RFC 9846 Section 6.1 says we don't need to follow that
@@ -2042,14 +2092,17 @@ static unlang_action_t tls_session_async_handshake_done_round(request_t *request
 	}
 
 	/*
-	 *	Trash the current data in dirty_out, and synthesize
-	 *	a TLS error record.
+	 *	Trash the current data in dirty_out, and synthesize a TLS error / alert record.
 	 *
-	 *	OpensSL annoyingly provides no mechanism for us to
-	 *	send alerts, and we need to send alerts as part of
-	 *	RFC 5216, so this is our only option.
+	 *	OpensSL annoyingly provides no mechanism for us to send alerts, and we need to send alerts as
+	 *	part of RFC 5216, so this is our only option.  When we can't send the alert, we just close the
+	 *	session manually.
 	 */
-	if (tls_session->pending_alert) fr_tls_session_alert_send(request, tls_session);
+	if (tls_session->pending_alert && !fr_tls_session_alert_send(request, tls_session)) {
+		tls_session->result = FR_TLS_RESULT_ERROR;
+		fr_tls_session_request_unbind(tls_session->ssl);
+		return UNLANG_ACTION_CALCULATE_RESULT;
+	}
 
 	tls_session->result = FR_TLS_RESULT_SUCCESS;
 	fr_tls_session_request_unbind(tls_session->ssl);

@@ -348,6 +348,7 @@ struct fr_tls_session_s {
 	bool			sent_commitment;		//!< Has the commitment message been sent.
 
 	uint8_t			alerts_sent;
+	bool			openssl_alert_sent;		//!< OpenSSL has sent an alert other than close_notify.
 	bool			pending_alert;
 	uint8_t			pending_alert_level;
 	uint8_t			pending_alert_description;
