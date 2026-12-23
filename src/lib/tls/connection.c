@@ -605,18 +605,15 @@ static unlang_action_t tls_connection_error(request_t *request, fr_tls_connectio
 	unlang_action_t	ua;
 
 	/*
-	 *	Record the reason, and nothing else.  This function runs
-	 *	inside the connection frame, and runs the failure policy
-	 *	itself, a few lines below.  fr_tls_connection_failed() is for
-	 *	a caller outside the frame which needs the frame to run that
-	 *	policy, so calling it here would ask the frame to do what the
-	 *	frame is already doing.  Worse, the macros below are also used
-	 *	while the cache operations run, and at that point
-	 *	fr_tls_connection_failed() tells the application that the
-	 *	connection is over, leaving the push below to run against a
-	 *	connection which has already reported its result.
+	 *	Record the reason, and nothing else.  But only if there isn't a pre-existing reason.  This
+	 *	function runs inside the connection frame, and runs the failure policy itself, a few lines
+	 *	below.  fr_tls_connection_failed() is for a caller outside the frame which needs the frame to
+	 *	run that policy, so calling it here would ask the frame to do what the frame is already doing.
+	 *	Worse, the macros below are also used while the cache operations run, and at that point
+	 *	fr_tls_connection_failed() tells the application that the connection is over, leaving the push
+	 *	below to run against a connection which has already reported its result.
 	 */
-	conn->failed = TLS_CONNECTION_FAIL_TLS;
+	if (!conn->failed) conn->failed = TLS_CONNECTION_FAIL_TLS;
 	conn->idle = false;
 
 	/*
