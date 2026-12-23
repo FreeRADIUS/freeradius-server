@@ -432,6 +432,7 @@ unlang_action_t tls_ticket_stateful_store_push(request_t *request, fr_tls_conf_t
 	if (!fr_time_delta_ispos(ttl)) {
 		RWDEBUG("(TLS) Session ID %pV - Session has already expired, not storing", &tls_cache->store.id);
 		fr_tls_session_error_add(request, FR_ERROR_VALUE_STORE_SESSION_EXPIRED);
+		tls_ticket_stateful_store_state_reset(request, tls_cache);
 		return UNLANG_ACTION_CALCULATE_RESULT;
 	}
 
@@ -445,7 +446,13 @@ unlang_action_t tls_ticket_stateful_store_push(request_t *request, fr_tls_conf_t
 		return UNLANG_ACTION_FAIL;
 	}
 
-	if (rcode == 0) return UNLANG_ACTION_CALCULATE_RESULT;
+	/*
+	 *	Don't store the session if the session-state list could not be encoded.
+	 */
+	if (rcode == 0) {
+		tls_ticket_stateful_store_state_reset(request, tls_cache);
+		return UNLANG_ACTION_CALCULATE_RESULT;
+	}
 
 	MEM(child = tls_subrequest_alloc(request, enum_tls_packet_type_store_session->vb_uint32,
 					 &tls_cache->store.id));
