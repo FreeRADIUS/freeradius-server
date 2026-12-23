@@ -878,7 +878,7 @@ static void _tls_runnable(UNUSED fr_event_list_t *el, UNUSED fr_time_t now, void
 		 *	so nothing which a real listener cannot do belongs
 		 *	here either.
 		 */
-		if (request == utt->conn->request) {
+		if (utt->conn && (request == utt->conn->request)) {
 			/*
 			 *	Stand in for an application which rejects a
 			 *	session after the handshake succeeded.  The
@@ -1829,6 +1829,7 @@ int main(int argc, char *argv[])
 	unsigned int		count = 1;
 	bool			alert = false;
 	uint32_t		alert_round = 1;
+	int			num_tickets = -1;
 	bool			invalid = false;
 	bool			nonblock = false;
 	bool			reject = false;
@@ -1905,10 +1906,15 @@ int main(int argc, char *argv[])
 	default_log.print_level = true;
 
 	/*  Process the options.  */
-	while ((c = getopt(argc, argv, "aABc:Cd:D:e:hHIK:lL:Mn:NPQr:Rs:TxX")) != -1) {
+	while ((c = getopt(argc, argv, "aABc:Cd:D:e:hHIK:lL:Mn:NPQr:Rs:t:TxX")) != -1) {
 		switch (c) {
 			case 'A':
 				alert = true;
+				break;
+
+			case 't':
+				num_tickets = atoi(optarg);
+				if (num_tickets < 0) usage(config, EXIT_FAILURE);
 				break;
 
 			case 'K':
@@ -2266,6 +2272,12 @@ int main(int argc, char *argv[])
 	}
 
 	/*
+	 *	Stand in for a server which sends more than one TLS 1.3 ticket.  The library sets one
+	 *	ticket when it creates the context, and every SSL copies the count from the context.
+	 */
+	if (!client && (num_tickets >= 0)) SSL_CTX_set_num_tickets(utt->ssl_ctx, (size_t) num_tickets);
+
+	/*
 	 *	The configuration parsed without error, so exit with success.
 	 */
 	if (check_config) {
@@ -2369,7 +2381,15 @@ int main(int argc, char *argv[])
 	for (i = 0; i < utt->count; i++) {
 		if (tls_connection_run(utt) < 0) EXIT_WITH_FAILURE;
 
-		if (utt->ret != EXIT_SUCCESS) break;
+		/*
+		 *	Because the command may be waiting on a connection which this program will never
+		 *	accept, the program does not wait for the command to exit.  The reap under `cleanup`
+		 *	gives the command 5 seconds to exit, and then kills the command.
+		 */
+		if (utt->ret != EXIT_SUCCESS) {
+			ret = utt->ret;
+			goto cleanup;
+		}
 	}
 
 	tls_command_wait(utt);
@@ -2480,6 +2500,7 @@ static NEVER_RETURNS void usage(main_config_t const *config, int status)
 	fprintf(output, "                     rather than completing the handshake.  With -c 2 the first\n");
 	fprintf(output, "                     connection fills the session cache, so the alert then has a\n");
 	fprintf(output, "                     session to clear.  Used to test the alert and clear paths.\n");
+	fprintf(output, "  -t <count>         Send <count> TLS 1.3 session tickets, as a server.\n");
 	fprintf(output, "  -K <round>         The same as -A, but queue the alert before handshake round\n");
 	fprintf(output, "                     <round> rather than before the first round.\n");
 	fprintf(output, "  -B                 Put the connection socket in non-blocking mode, so that a read()\n");
