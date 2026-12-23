@@ -1013,6 +1013,15 @@ static int tls_ticket_stateful_store_cb(SSL *ssl, SSL_SESSION *sess)
 	if (unlang_request_is_cancelled(request)) return 0;
 
 	/*
+	 *	A TLS 1.3 server can send multiple NewSessionTicket messages.  Our client discards any
+	 *	previous / pending tickets, and saves only the last one.
+	 */
+	if (tls_cache->store.sess) {
+		RDEBUG3("(TLS) Session ID %pV - Replacing the session to store with a newer ticket", &tls_cache->store.id);
+		tls_ticket_stateful_store_state_reset(request, tls_cache);
+	}
+
+	/*
 	 *	Take a copy of the ID, because "return 0" tells
 	 *	OpenSSL that it can delete the session.  Which means
 	 *	that the cached pointer to the session ID could be
