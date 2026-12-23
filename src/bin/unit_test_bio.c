@@ -272,6 +272,7 @@ typedef struct {
 	unsigned int		count;			//!< How many connections to run.
 	bool			alert;			//!< Reject the peer with a TLS alert, see -A.
 	uint32_t		alert_round;		//!< Handshake round to queue the -A alert before, see -K.
+	bool			ticket_fail;		//!< Fail the connection while a ticket section runs, see -F.
 	bool			invalid;		//!< Mark the session invalid mid-handshake, see -I.
 	bool			nonblock;		//!< Put the connection socket in non-blocking mode, see -B.
 	bool			client;			//!< Act as the client and connect to a server,
@@ -627,6 +628,21 @@ static void _tls_runnable(UNUSED fr_event_list_t *el, UNUSED fr_time_t now, void
 
 	while (fr_heap_pop((void **)&request, &utt->runnable) == 0) {
 		if (!request) break;
+
+		/*
+		 *	Stand in for an IO callback which finds the socket dead
+		 *	while a ticket section is running.  The ticket sections
+		 *	run as subrequests, so a subrequest which is about to run
+		 *	while the connection is in the TICKET state is running
+		 *	one of those sections.
+		 */
+		if (utt->ticket_fail && utt->conn && request && (request != utt->conn->request) &&
+		    (utt->connections == utt->count) &&
+		    (utt->conn->state == TLS_CONNECTION_TICKET) && !utt->conn->failed) {
+			utt->ticket_fail = false;
+			INFO("Failing the connection while a ticket section is running");
+			fr_tls_connection_failed(utt->conn, TLS_CONNECTION_FAIL_APPLICATION);
+		}
 
 		(void) unlang_interpret(request, UNLANG_REQUEST_RESUME);
 
@@ -1476,6 +1492,7 @@ int main(int argc, char *argv[])
 	unsigned int		count = 1;
 	bool			alert = false;
 	uint32_t		alert_round = 1;
+	bool			ticket_fail = false;
 	int			num_tickets = -1;
 	bool			invalid = false;
 	bool			nonblock = false;
@@ -1553,7 +1570,7 @@ int main(int argc, char *argv[])
 	default_log.print_level = true;
 
 	/*  Process the options.  */
-	while ((c = getopt(argc, argv, "aABc:Cd:D:e:hHIK:lL:Mn:NPQr:Rs:t:TxX")) != -1) {
+	while ((c = getopt(argc, argv, "aABc:Cd:D:e:FhHIK:lL:Mn:NPQr:Rs:t:TxX")) != -1) {
 		switch (c) {
 			case 'A':
 				alert = true;
@@ -1562,6 +1579,10 @@ int main(int argc, char *argv[])
 			case 't':
 				num_tickets = atoi(optarg);
 				if (num_tickets < 0) usage(config, EXIT_FAILURE);
+				break;
+
+			case 'F':
+				ticket_fail = true;
 				break;
 
 			case 'K':
@@ -1783,6 +1804,7 @@ int main(int argc, char *argv[])
 	utt->count = count;
 	utt->alert = alert;
 	utt->alert_round = alert_round;
+	utt->ticket_fail = ticket_fail;
 	utt->invalid = invalid;
 	utt->nonblock = nonblock;
 	utt->app_data = app_data;
@@ -2165,6 +2187,8 @@ static NEVER_RETURNS void usage(main_config_t const *config, int status)
 	fprintf(output, "                     connection fills the session cache, so the alert then has a\n");
 	fprintf(output, "                     session to clear.  Used to test the alert and clear paths.\n");
 	fprintf(output, "  -t <count>         Send <count> TLS 1.3 session tickets, as a server.\n");
+	fprintf(output, "  -F                 Fail the connection from outside the connection frame, while a\n");
+	fprintf(output, "                     ticket section is running.\n");
 	fprintf(output, "  -K <round>         The same as -A, but queue the alert before handshake round\n");
 	fprintf(output, "                     <round> rather than before the first round.\n");
 	fprintf(output, "  -B                 Put the connection socket in non-blocking mode, so that a read()\n");

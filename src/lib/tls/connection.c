@@ -375,6 +375,16 @@ void fr_tls_connection_failed(fr_tls_connection_t *conn, fr_tls_connection_fail_
 	}
 
 	/*
+	 *	If the connection frame is running the ticket sections, and the connection failed, then just
+	 *	wake it up here, rather than closing the connection.  We don't want to close a connection
+	 *	while a callback is being run.
+	 */
+	if (conn->state == TLS_CONNECTION_TICKET) {
+		tls_connection_request_wake(conn);
+		return;
+	}
+
+	/*
 	 *	The connection frame is either initializing, or has finished all TLS negotiation, and has
 	 *	received application data.  Just run the callback, and not any policies.
 	 */
