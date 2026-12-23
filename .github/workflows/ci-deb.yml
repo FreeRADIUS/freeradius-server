@@ -213,8 +213,8 @@ jobs:
             RELEASE=$(cat /etc/debian_version | awk -F \/ '{ print $(NF) }')
         fi
         [ "$RELEASE" != "forky" ] || RELEASE=sid
-        echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/packages.networkradius.com.asc] http://packages.networkradius.com/extras/${DIST}/${RELEASE} ${RELEASE} main" \
-          > /etc/apt/sources.list.d/networkradius-extras.list
+        printf "Types: deb\nURIs: http://packages.networkradius.com/extras/${DIST}/${RELEASE}\nSuites: ${RELEASE}\nComponents: main\nArchitectures: amd64\nSigned-By: /etc/apt/keyrings/packages.networkradius.com.asc\n" \
+          > /etc/apt/sources.list.d/networkradius-extras.sources
 
     - name: Update apt repository lists
       run: apt-get update

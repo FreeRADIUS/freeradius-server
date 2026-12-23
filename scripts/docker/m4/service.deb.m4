@@ -65,7 +65,8 @@ COPY --from=build /opt/libkqueue-debs/ /tmp/
 #  Reuse the signing key from the build stage instead of fetching it again
 #
 COPY --from=build /etc/apt/keyrings/packages.networkradius.com.asc /etc/apt/keyrings/packages.networkradius.com.asc
-RUN echo "deb [signed-by=/etc/apt/keyrings/packages.networkradius.com.asc] http://packages.networkradius.com/extras/OS_NAME/OS_CODENAME OS_CODENAME main" > /etc/apt/sources.list.d/networkradius-extras.list
+RUN printf "Types: deb\nURIs: http://packages.networkradius.com/extras/OS_NAME/OS_CODENAME\nSuites: OS_CODENAME\nComponents: main\nSigned-By: /etc/apt/keyrings/packages.networkradius.com.asc\n" \
+    > /etc/apt/sources.list.d/networkradius-extras.sources
 
 ARG freerad_uid=101
 ARG freerad_gid=101

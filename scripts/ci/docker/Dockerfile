@@ -68,8 +68,8 @@ RUN apt-get install -y --no-install-recommends \
 RUN curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key \
 		| gpg --dearmor > /usr/share/keyrings/llvm.gpg && \
 	RELEASE=$(lsb_release -cs) && \
-	echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/${RELEASE}/ llvm-toolchain-${RELEASE}-${llvm_ver} main" \
-		> /etc/apt/sources.list.d/llvm.list
+	printf "Types: deb\nURIs: http://apt.llvm.org/${RELEASE}/\nSuites: llvm-toolchain-${RELEASE}-${llvm_ver}\nComponents: main\nSigned-By: /usr/share/keyrings/llvm.gpg\n" \
+		> /etc/apt/sources.list.d/llvm.sources
 
 #
 #  Set up Network RADIUS repo
@@ -80,8 +80,8 @@ RUN mkdir -p /etc/apt/keyrings && \
 
 RUN DIST=$(lsb_release -is | tr '[:upper:]' '[:lower:]') && \
 	RELEASE=$(lsb_release -cs) && \
-	echo "deb [signed-by=/etc/apt/keyrings/networkradius.asc] http://packages.networkradius.com/extras/${DIST}/${RELEASE} ${RELEASE} main" \
-		> /etc/apt/sources.list.d/networkradius-extras.list
+	printf "Types: deb\nURIs: http://packages.networkradius.com/extras/${DIST}/${RELEASE}\nSuites: ${RELEASE}\nComponents: main\nSigned-By: /etc/apt/keyrings/networkradius.asc\n" \
+		> /etc/apt/sources.list.d/networkradius-extras.sources
 
 RUN apt-get update
 
@@ -195,8 +195,8 @@ RUN apt-get install -yd --no-install-recommends \
 #
 RUN curl -s https://openresty.org/package/pubkey.gpg -o /etc/apt/keyrings/openresty.asc && \
 	RELEASE=$(lsb_release -sc) && \
-	echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/openresty.asc] http://openresty.org/package/ubuntu ${RELEASE} main" \
-		> /etc/apt/sources.list.d/openresty.list
+	printf "Types: deb\nURIs: http://openresty.org/package/ubuntu\nSuites: ${RELEASE}\nComponents: main\nArchitectures: amd64\nSigned-By: /etc/apt/keyrings/openresty.asc\n" \
+		> /etc/apt/sources.list.d/openresty.sources
 
 #
 #  Extra installs for the CI testing stage

@@ -72,8 +72,8 @@ RUN apt-get update && \
 #
 RUN apt-get update && \
     apt-get install -y $APT_OPTS ubuntu-dbgsym-keyring && \
-    printf 'deb http://ddebs.ubuntu.com noble main restricted universe multiverse\ndeb http://ddebs.ubuntu.com noble-updates main restricted universe multiverse\n' \
-        > /etc/apt/sources.list.d/ddebs.list
+    printf 'Types: deb\nURIs: http://ddebs.ubuntu.com\nSuites: noble noble-updates\nComponents: main restricted universe multiverse\n' \
+        > /etc/apt/sources.list.d/ddebs.sources
 
 RUN for attempt in 1 2 3; do \
 	apt-get update && break; \
