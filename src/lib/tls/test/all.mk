@@ -3,5 +3,6 @@
 #
 ifneq ($(OPENSSL_LIBS),)
 SUBMAKEFILES := \
-	tls_bio_tests.mk
+	tls_bio_tests.mk \
+	tls_ctx_tests.mk
 endif
