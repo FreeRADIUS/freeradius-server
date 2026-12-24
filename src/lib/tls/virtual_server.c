@@ -106,7 +106,7 @@ unlang_action_t fr_tls_call_push(request_t *child, unlang_function_no_result_t r
 		 *	returns.
 		 */
 	error:
-		unlang_interpet_frame_discard(child->parent);
+		unlang_interpret_frame_discard(child->parent);
 		fr_assert(!request_is_detachable(child));
 		return UNLANG_ACTION_FAIL;
 	}

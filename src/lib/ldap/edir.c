@@ -317,7 +317,7 @@ unlang_action_t fr_ldap_edir_get_password(unlang_result_t *p_result,
 	ua = fr_ldap_trunk_extended(edir_ctx, &edir_ctx->query, request, ttrunk,
 				    edir_ctx->reqoid, edir_ctx->dn, NULL, NULL);
 	if (ua == UNLANG_ACTION_FAIL) {
-		unlang_interpet_frame_discard(request);
+		unlang_interpret_frame_discard(request);
 		talloc_free(edir_ctx);
 		RETURN_UNLANG_FAIL;
 	}

@@ -203,7 +203,7 @@ unlang_action_t rlm_ldap_find_user_async(TALLOC_CTX *ctx,
 				  user_ctx->base_dn, user_ctx->inst->user.obj_scope, user_ctx->filter,
 				  user_ctx->attrs, serverctrls, NULL);
 	if (ua == UNLANG_ACTION_FAIL) {
-		unlang_interpet_frame_discard(request);
+		unlang_interpret_frame_discard(request);
 		talloc_free(user_ctx);
 	}
 

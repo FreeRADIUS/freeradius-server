@@ -249,7 +249,7 @@ static unlang_action_t ldap_profile_search_push(ldap_profile_ctx_t *profile_ctx,
 				  base, scope, filter,
 				  profile_ctx->expanded->attrs, serverctrls, NULL);
 	if (ua == UNLANG_ACTION_FAIL) {
-		unlang_interpet_frame_discard(request);
+		unlang_interpret_frame_discard(request);
 		talloc_free(profile_ctx);
 	}
 

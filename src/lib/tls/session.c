@@ -1925,7 +1925,7 @@ unlang_action_t fr_tls_session_fail_session(request_t *request, fr_tls_session_t
 	ua = fr_tls_call_push(child, NULL, conf, tls_session, false);
 	if (!fr_cond_assert(ua == UNLANG_ACTION_PUSHED_CHILD)) {
 		talloc_free(child);
-		unlang_interpet_frame_discard(request);
+		unlang_interpret_frame_discard(request);
 		return UNLANG_ACTION_FAIL;
 	}
 
@@ -3188,7 +3188,7 @@ unlang_action_t fr_tls_new_session_push(request_t *request, fr_tls_conf_t const 
 		 *	returns.
 		 */
 	error:
-		unlang_interpet_frame_discard(request);
+		unlang_interpret_frame_discard(request);
 		fr_assert(!request_is_detachable(child));
 		talloc_free(child);
 		return UNLANG_ACTION_FAIL;

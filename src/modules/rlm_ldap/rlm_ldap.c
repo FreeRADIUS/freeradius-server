@@ -1096,7 +1096,7 @@ static xlat_action_t ldap_group_xlat(TALLOC_CTX *ctx, fr_dcursor_t *out, xlat_ct
 					     xlat_ctx->inst, request,
 					     xlat_ctx->basedn, xlat_ctx->filter,
 					     xlat_ctx->ttrunk, xlat_ctx->attrs, &xlat_ctx->query) == UNLANG_ACTION_FAIL) {
-			unlang_interpet_frame_discard(request);
+			unlang_interpret_frame_discard(request);
 			goto error;
 		}
 	}

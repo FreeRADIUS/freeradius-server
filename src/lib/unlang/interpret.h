@@ -179,7 +179,7 @@ unlang_interpret_t	*unlang_interpret_init(TALLOC_CTX *ctx,
 
 void			unlang_interpret_shutting_down(unlang_interpret_t *intp) CC_HINT(nonnull);
 
-void			unlang_interpet_frame_discard(request_t *request);
+void			unlang_interpret_frame_discard(request_t *request);
 
 void			unlang_interpret_set(request_t *request, unlang_interpret_t *intp);
 

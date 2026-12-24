@@ -175,7 +175,7 @@ yield:
 	(void)unlang_module_yield(request, mod_encode, NULL, FR_SIGNAL_NONE, NULL);
 
 	if (unlang_call_push(NULL, request, virtual_server_cs(inst->virtual_server), UNLANG_SUB_FRAME) < 0) {
-		unlang_interpet_frame_discard(request);
+		unlang_interpret_frame_discard(request);
 		RETURN_UNLANG_FAIL;
 	}
 

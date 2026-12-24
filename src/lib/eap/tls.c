@@ -1141,7 +1141,7 @@ static inline CC_HINT(always_inline) unlang_action_t eap_tls_handshake_push(requ
 				 eap_session) < 0) return UNLANG_ACTION_FAIL;
 
 	if (!fr_cond_assert((ua = fr_tls_session_async_handshake_push(request, tls_session)) == UNLANG_ACTION_PUSHED_CHILD)) {
-		unlang_interpet_frame_discard(request);	/* Pop the resume function */
+		unlang_interpret_frame_discard(request);	/* Pop the resume function */
 		return UNLANG_ACTION_FAIL;
 	}
 
