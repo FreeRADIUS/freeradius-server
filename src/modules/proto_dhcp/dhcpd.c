@@ -237,7 +237,7 @@ static int dhcprelay_process_server_reply(REQUEST *request)
 	} else if ((packet->code == PW_DHCP_NAK) ||
 	    !sock->src_interface ||
 	    ((vp = fr_pair_find_by_num(request->packet->vps, 262, DHCP_MAGIC_VENDOR, TAG_ANY)) /* DHCP-Flags */ &&
-	     (vp->vp_integer & 0x8000) &&
+	     (vp->vp_short & 0x8000) &&
 	     ((vp = fr_pair_find_by_num(request->packet->vps, 263, DHCP_MAGIC_VENDOR, TAG_ANY)) /* DHCP-Client-IP-Address */ &&
 	      (vp->vp_ipaddr == htonl(INADDR_ANY))))) {
 		/*
@@ -597,7 +597,7 @@ static int dhcp_process(REQUEST *request)
 	 */
 	if ((request->reply->code == PW_DHCP_NAK) ||
 	    ((vp = fr_pair_find_by_num(request->reply->vps, 262, DHCP_MAGIC_VENDOR, TAG_ANY)) && /* DHCP-Flags */
-	     (vp->vp_integer & 0x8000) &&
+	     (vp->vp_short & 0x8000) &&
 	     ((vp = fr_pair_find_by_num(request->reply->vps, 263, DHCP_MAGIC_VENDOR, TAG_ANY)) && /* DHCP-Client-IP-Address */
 	      (vp->vp_ipaddr == htonl(INADDR_ANY))))) {
 		/*
