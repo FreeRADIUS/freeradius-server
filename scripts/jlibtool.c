@@ -2253,6 +2253,18 @@ static int run_mode(command_t *cmd)
 		setenv(LD_LIBRARY_PATH_LOCAL, l, 1);
 #ifdef __APPLE__
 		setenv("DYLD_FALLBACK_LIBRARY_PATH", l, 1);
+
+		/*
+		 *	SIP removes DYLD_* from the environment of /bin/sh,
+		 *	which run_command() uses.  Set it in the command too.
+		 */
+		{
+			size_t	len = sizeof("DYLD_FALLBACK_LIBRARY_PATH=") + strlen(l);
+			char	*dyld = lt_malloc(len);
+
+			snprintf(dyld, len, "DYLD_FALLBACK_LIBRARY_PATH=%s", l);
+			insert_count_chars(cmd->program_opts, dyld, 0);
+		}
 #endif
 
 		if (!getenv("FR_LIBRARY_PATH")) {
