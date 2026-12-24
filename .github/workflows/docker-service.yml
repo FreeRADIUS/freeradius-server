@@ -78,6 +78,14 @@ jobs:
 
     runs-on: self-hosted
 
+    #
+    #  Debian sid is the unstable branch of Debian.  The sid package
+    #  archive is sometimes briefly inconsistent, and `apt-get install`
+    #  then fails for reasons outside FreeRADIUS.  A failed debiansid
+    #  build is still shown, but does not fail the workflow.
+    #
+    continue-on-error: ${{ matrix.env.OS == 'debiansid' }}
+
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.gen-matrix.outputs.matrix) }}
