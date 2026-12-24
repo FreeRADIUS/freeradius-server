@@ -1336,9 +1336,12 @@ static ssize_t vp2attr_concat(UNUSED RADIUS_PACKET const *packet,
 #endif
 		ptr[1] += left;
 		ptr += ptr[1];
+
 		p += left;
-		room -= left;
 		len -= left;
+
+		room -= 2;
+		room -= left;
 	}
 
 	*pvp = vp->next;
@@ -2960,6 +2963,11 @@ int rad_verify(RADIUS_PACKET *packet, RADIUS_PACKET *original, char const *secre
 		uint8_t	msg_auth_vector[AUTH_VECTOR_LEN];
 		uint8_t calc_auth_vector[AUTH_VECTOR_LEN];
 
+		/*
+		 *	MUST call rad_packet_ok() before calling this function.
+		 */
+		if (length < 2) return -1;
+
 		attrlen = ptr[1];
 
 		switch (ptr[0]) {
@@ -3368,12 +3376,10 @@ static ssize_t data2vp_vsa(TALLOC_CTX *ctx, RADIUS_PACKET *packet,
 
 	VP_TRACE("data2vp_vsa: length %u\n", (unsigned int) length);
 
-#ifndef NDEBUG
 	if (length <= (dv->type + dv->length)) {
 		fr_strerror_printf("data2vp_vsa: Failure to call rad_tlv_ok");
 		return -1;
 	}
-#endif
 
 	switch (dv->type) {
 	case 4:
@@ -4774,7 +4780,10 @@ int rad_pwdecode(char *passwd, size_t pwlen, char const *secret,
 	/*
 	 *	Catch idiots.
 	 */
-	if (pwlen == 0) goto done;
+	if (pwlen == 0) {
+		passwd[0] = 0;
+		return 0;
+	}
 
 	/*
 	 *	Use the secret to setup the decryption digest
@@ -4814,7 +4823,6 @@ int rad_pwdecode(char *passwd, size_t pwlen, char const *secret,
 		}
 	}
 
- done:
 	fr_md5_destroy(&old);
 	fr_md5_destroy(&context);
 
