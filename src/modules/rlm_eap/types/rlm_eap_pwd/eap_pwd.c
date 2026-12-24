@@ -249,7 +249,7 @@ int compute_password_element (REQUEST *request, pwd_session_t *session, uint16_t
 			      char const *password, int password_len,
 			      char const *id_server, int id_server_len,
 			      char const *id_peer, int id_peer_len,
-			      uint32_t *token)
+			      uint32_t *token, BN_CTX *bnctx)
 {
 	BIGNUM		*x_candidate = NULL, *rnd = NULL, *y_sqrd = NULL, *qr = NULL, *qnr = NULL, *y1 = NULL, *y2 = NULL, *y = NULL, *exp = NULL;
 	EVP_MD_CTX	*hmac_ctx;
@@ -357,12 +357,12 @@ int compute_password_element (REQUEST *request, pwd_session_t *session, uint16_t
 	*/
 	do {
 		BN_rand_range(qr, session->prime);
-	} while ((legendre(&error, qr, session->prime, session->bnctx) != 1) && !error);
+	} while ((legendre(&error, qr, session->prime, bnctx) != 1) && !error);
 	if (error) goto fail;
 
 	do {
 		BN_rand_range(qnr, session->prime);
-	} while ((legendre(&error, qnr, session->prime, session->bnctx) != -1) && !error);
+	} while ((legendre(&error, qnr, session->prime, bnctx) != -1) && !error);
 	if (error) goto fail;
 
 	if (!BN_sub(rnd, session->prime, BN_value_one())) {
@@ -436,8 +436,8 @@ int compute_password_element (REQUEST *request, pwd_session_t *session, uint16_t
 		* save the first quadratic residue we find in the loop but do
 		* it in constant time.
 		*/
-		do_equation(session->group, y_sqrd, x_candidate, session->bnctx);
-		qr_or_qnr = is_quadratic_residue(y_sqrd, session->prime, qr, qnr, session->bnctx);
+		do_equation(session->group, y_sqrd, x_candidate, bnctx);
+		qr_or_qnr = is_quadratic_residue(y_sqrd, session->prime, qr, qnr, bnctx);
 
 		/*
 		* if the candidate >= prime then we want to skip it
@@ -471,10 +471,10 @@ int compute_password_element (REQUEST *request, pwd_session_t *session, uint16_t
 	* now we can savely construct PWE
 	*/
 	BN_bin2bn(xbuf, primebytelen, x_candidate);
-	do_equation(session->group, y_sqrd, x_candidate, session->bnctx);
+	do_equation(session->group, y_sqrd, x_candidate, bnctx);
 	if ( !BN_add(exp, session->prime, BN_value_one()) ||
 		 !BN_rshift(exp, exp, 2) ||
-		 !BN_mod_exp_mont_consttime(y1, y_sqrd, exp, session->prime, session->bnctx, NULL) ||
+		 !BN_mod_exp_mont_consttime(y1, y_sqrd, exp, session->prime, bnctx, NULL) ||
 		 !BN_sub(y2, session->prime, y1)) {
 		RDEBUG("unable to compute y");
 		goto fail;
@@ -501,7 +501,7 @@ int compute_password_element (REQUEST *request, pwd_session_t *session, uint16_t
 	mask = const_time_eq(save_is_odd, BN_is_odd(y1));
 	const_time_select_bin(mask, y1buf, y2buf, primebytelen, ybuf);
 	if (BN_bin2bn(ybuf, primebytelen, y) == NULL ||
-		!EC_POINT_set_affine_coordinates(session->group, session->pwe, x_candidate, y, session->bnctx)) {
+		!EC_POINT_set_affine_coordinates(session->group, session->pwe, x_candidate, y, bnctx)) {
 		RDEBUG("unable to set point coordinate");
 		goto fail;
 	}

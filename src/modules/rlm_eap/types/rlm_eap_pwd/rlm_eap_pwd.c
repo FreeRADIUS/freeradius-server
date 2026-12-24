@@ -51,6 +51,11 @@ USES_APPLE_DEPRECATED_API	/* OpenSSL API has been deprecated by Apple */
  *	rlm_eap_module_t has no thread_instantiate hook, so we use thread
  *	local storage instead.  Effect is the same: one BN_CTX per thread,
  *	reused across sessions, freed on thread exit.
+ *
+ *	Each packet of a session can be handled by a different thread, and
+ *	a thread can exit while its sessions continue.  So the BN_CTX is
+ *	never stored in the session.  mod_session_init() and mod_process()
+ *	each get the BN_CTX of the current thread, and pass it down.
  */
 static void _pwd_bnctx_free(void *arg)
 {
@@ -203,10 +208,6 @@ static int _free_pwd_session (pwd_session_t *session)
 	EC_POINT_clear_free(session->pwe);
 	BN_clear_free(session->order);
 	BN_clear_free(session->prime);
-	/*
-	 *	session->bnctx is owned by the thread (see pwd_get_bnctx)
-	 *	and freed when the thread exits.  Do not free it here.
-	 */
 
 	return 0;
 }
@@ -306,7 +307,7 @@ static void normify(REQUEST *request, VALUE_PAIR *vp)
 	talloc_free(buffer);
 }
 
-static int fetch_and_process_password(pwd_session_t *session, REQUEST *request, eap_pwd_t *inst) {
+static int fetch_and_process_password(pwd_session_t *session, REQUEST *request, eap_pwd_t *inst, BN_CTX *bnctx) {
 	REQUEST *fake;
 	VALUE_PAIR *vp, *pw;
 	const char *pwbuf;
@@ -525,7 +526,7 @@ success:
 				     pwbuf, pw_len,
 				     inst->server_id, strlen(inst->server_id),
 				     session->peer_id, strlen(session->peer_id),
-				     &session->token)) {
+				     &session->token, bnctx)) {
 		RDEBUG("failed to obtain password element");
 		goto out;
 	}
@@ -543,6 +544,7 @@ static int mod_session_init (void *instance, eap_handler_t *handler)
 	VALUE_PAIR *vp;
 	pwd_id_packet_t *packet;
 	REQUEST *request;
+	BN_CTX *bnctx;
 
 	if (!inst || !handler) {
 		ERROR("rlm_eap_pwd: Initiate, NULL data provided");
@@ -592,8 +594,8 @@ static int mod_session_init (void *instance, eap_handler_t *handler)
 	session->order = NULL;
 	session->prime = NULL;
 
-	session->bnctx = pwd_get_bnctx();
-	if (session->bnctx == NULL) {
+	bnctx = pwd_get_bnctx();
+	if (!bnctx) {
 		ERROR("rlm_eap_pwd: Failed to get BN context");
 		return 0;
 	}
@@ -637,7 +639,7 @@ static int mod_session_init (void *instance, eap_handler_t *handler)
 		 * make fake request to get the password for the usable ID
 		 * in order to identity prep
 		 */
-		if (fetch_and_process_password(session, handler->request, inst) < 0) {
+		if (fetch_and_process_password(session, handler->request, inst, bnctx) < 0) {
 			RDEBUG("failed to find password for %s to do pwd authentication (init)",
 				session->peer_id);
 			return 0;
@@ -682,6 +684,7 @@ static int mod_process(void *arg, eap_handler_t *handler)
 	uint8_t exch, *in, *ptr, msk[MSK_EMSK_LEN], emsk[MSK_EMSK_LEN];
 	uint8_t peer_confirm[SHA256_DIGEST_LENGTH];
 	char *peer_id;
+	BN_CTX *bnctx;
 
 	if (((eap_ds = handler->eap_ds) == NULL) || !inst) return 0;
 
@@ -695,6 +698,12 @@ static int mod_process(void *arg, eap_handler_t *handler)
 	 */
 	if (!hdr || (response->type.length < sizeof(pwd_hdr))) {
 		RDEBUG("Packet with insufficient data");
+		return 0;
+	}
+
+	bnctx = pwd_get_bnctx();
+	if (!bnctx) {
+		REDEBUG("Failed to get BN context");
 		return 0;
 	}
 
@@ -838,7 +847,7 @@ static int mod_process(void *arg, eap_handler_t *handler)
 			memcpy(session->peer_id, peer_id, peer_id_len);
 			session->peer_id[peer_id_len] = '\0';
 
-			if (fetch_and_process_password(session, request, inst) < 0) {
+			if (fetch_and_process_password(session, request, inst, bnctx) < 0) {
 				RDEBUG2("failed to find password for %s to do pwd authentication",
 				session->peer_id);
 				return 0;
@@ -861,7 +870,7 @@ static int mod_process(void *arg, eap_handler_t *handler)
 		/*
 		 * compute our scalar and element
 		 */
-		if (compute_scalar_element(request, session, session->bnctx)) {
+		if (compute_scalar_element(request, session, bnctx)) {
 			DEBUG2("failed to compute server's scalar and element");
 			return 0;
 		}
@@ -873,7 +882,7 @@ static int mod_process(void *arg, eap_handler_t *handler)
 		 * element is a point, get both coordinates: x and y
 		 */
 		if (!EC_POINT_get_affine_coordinates(session->group, session->my_element, x, y,
-							 session->bnctx)) {
+							 bnctx)) {
 			DEBUG2("server point assignment failed");
 			BN_clear_free(x);
 			BN_clear_free(y);
@@ -927,7 +936,7 @@ static int mod_process(void *arg, eap_handler_t *handler)
 		/*
 		 * process the peer's commit and generate the shared key, k
 		 */
-		if (process_peer_commit(request, session, in, in_len, session->bnctx)) {
+		if (process_peer_commit(request, session, in, in_len, bnctx)) {
 			RDEBUG2("failed to process peer's commit");
 			return 0;
 		}
@@ -935,7 +944,7 @@ static int mod_process(void *arg, eap_handler_t *handler)
 		/*
 		 * compute our confirm blob
 		 */
-		if (compute_server_confirm(request, session, session->my_confirm, session->bnctx)) {
+		if (compute_server_confirm(request, session, session->my_confirm, bnctx)) {
 			ERROR("rlm_eap_pwd: failed to compute confirm!");
 			return 0;
 		}
@@ -964,7 +973,7 @@ static int mod_process(void *arg, eap_handler_t *handler)
 			RDEBUG2("pwd exchange is incorrect: not commit!");
 			return 0;
 		}
-		if (compute_peer_confirm(request, session, peer_confirm, session->bnctx)) {
+		if (compute_peer_confirm(request, session, peer_confirm, bnctx)) {
 			RDEBUG2("pwd exchange cannot compute peer's confirm");
 			return 0;
 		}
