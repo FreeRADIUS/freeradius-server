@@ -743,6 +743,13 @@ int main(int argc, char *argv[])
 	fr_pair_list_init(&filter_vps);
 
 	/*
+	 *	Call fr_get_lsan_state() before anything registers an exit handler,
+	 *	otherwise other exit handlers can deadlock in the sanitizers stack
+	 *	unwinder.
+	 */
+	(void) fr_get_lsan_state();
+
+	/*
 	 *	Must be called first, so the handler is called last
 	 */
 	fr_atexit_global_setup();
