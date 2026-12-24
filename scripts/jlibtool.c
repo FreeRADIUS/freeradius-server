@@ -1161,6 +1161,29 @@ static int external_spawn(command_t *cmd, char const *exe, char const **argv)
 #endif
 }
 
+/** Add NAME='value' for an environment variable of jlibtool to an export list
+ *
+ * Nothing is added when the variable is not set.
+ */
+static void export_var(char **exports, int *num, char const *name)
+{
+	char const	*value;
+	char		*quoted;
+	size_t		len;
+
+	value = getenv(name);
+	if (!value) return;
+
+	quoted = shell_quote(value);
+	len = strlen(name) + 1 + strlen(quoted) + 1;
+
+	exports[*num] = lt_malloc(len);
+	snprintf(exports[*num], len, "%s=%s", name, quoted);
+	(*num)++;
+
+	free(quoted);
+}
+
 static int run_command(command_t *cmd, count_chars *cc)
 {
 	int ret;
@@ -1169,6 +1192,9 @@ static int run_command(command_t *cmd, count_chars *cc)
 	char const *raw;
 	char const *spawn_args[4];
 	char const *exe;
+	char *exports[2];
+	int num_exports = 0;
+	int i;
 	count_chars cctmp;
 
 	init_count_chars(&cctmp);
@@ -1198,6 +1224,24 @@ static int run_command(command_t *cmd, count_chars *cc)
 	 */
 	if (cmd->mode == MODE_EXECUTE) {
 		insert_count_chars(&cctmp, "exec", 0);
+
+		/*
+		 *	macOS removes every DYLD_* variable from the environment
+		 *	when it runs a protected binary such as /bin/sh.  The
+		 *	shell command therefore exports the library path
+		 *	variables itself, before the shell runs the program.
+		 */
+		num_exports = 0;
+		export_var(exports, &num_exports, target->ld_library_path);
+		if (strcmp(target->ld_library_path_local, target->ld_library_path) != 0) {
+			export_var(exports, &num_exports, target->ld_library_path_local);
+		}
+
+		if (num_exports) {
+			insert_count_chars(&cctmp, ";", 0);
+			for (i = num_exports - 1; i >= 0; i--) insert_count_chars(&cctmp, exports[i], 0);
+			insert_count_chars(&cctmp, "export", 0);
+		}
 	}
 
 	raw = flatten_count_chars(&cctmp, ' ');
@@ -1224,6 +1268,7 @@ static int run_command(command_t *cmd, count_chars *cc)
 	spawn_args[3] = NULL;
 	ret = external_spawn(cmd, exe, spawn_args);
 
+	for (i = 0; i < num_exports; i++) free(exports[i]);
 	free(command);
 	free(cctmp.vals);
 
