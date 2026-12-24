@@ -914,12 +914,20 @@ int proxy_tls_recv(rad_listen_t *listener)
 	uint8_t *data;
 	ssize_t data_len;
 
-	if (listener->status != RAD_LISTEN_STATUS_KNOWN) return 0;
+	/*
+	 *	Lock the mutex before checking listener->status.
+	 *	Otherwise another thread can close the socket after the
+	 *	check, but before the read.
+	 */
+	PTHREAD_MUTEX_LOCK(&sock->mutex);
+	if (listener->status != RAD_LISTEN_STATUS_KNOWN) {
+		PTHREAD_MUTEX_UNLOCK(&sock->mutex);
+		return 0;
+	}
 
 	rad_assert(sock->ssn != NULL);
 
 	DEBUG3("Proxy SSL socket has data to read");
-	PTHREAD_MUTEX_LOCK(&sock->mutex);
 	data_len = proxy_tls_read(listener);
 	if (data_len < 0) {
 	fail:
@@ -937,6 +945,8 @@ int proxy_tls_recv(rad_listen_t *listener)
 	data = sock->data;
 
 	packet = rad_alloc(sock, false);
+	if (!packet) goto fail;
+
 	packet->sockfd = listener->fd;
 	packet->src_ipaddr = sock->other_ipaddr;
 	packet->src_port = sock->other_port;
