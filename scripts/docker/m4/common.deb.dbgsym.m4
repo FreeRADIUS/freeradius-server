@@ -35,11 +35,11 @@ define([PRE_T64], [ifelse(OS_NAME, [ubuntu], [ifelse(eval(OS_VER >= 24), 1, 0, 1
 ifelse(OS_NAME, [ubuntu], [dnl
 RUN apt-get update && \
     apt-get install -y $APT_OPTS ubuntu-dbgsym-keyring && \
-    printf 'deb http://ddebs.ubuntu.com OS_CODENAME main restricted universe multiverse\ndeb http://ddebs.ubuntu.com OS_CODENAME-updates main restricted universe multiverse\n' \
-        > /etc/apt/sources.list.d/ddebs.list],
+    printf 'Types: deb\nURIs: http://ddebs.ubuntu.com\nSuites: OS_CODENAME OS_CODENAME-updates\nComponents: main restricted universe multiverse\n' \
+        > /etc/apt/sources.list.d/ddebs.sources],
        OS_NAME, [debian], [dnl
-RUN printf 'deb http://debug.mirrors.debian.org/debian-debug OS_CODENAME-debug main\n' \
-        > /etc/apt/sources.list.d/debian-debug.list],
+RUN printf 'Types: deb\nURIs: http://debug.mirrors.debian.org/debian-debug\nSuites: OS_CODENAME-debug\nComponents: main\n' \
+        > /etc/apt/sources.list.d/debian-debug.sources],
        [errprint([common.deb.dbgsym.m4: unsupported OS_NAME=]OS_NAME[
 ])m4exit(1)])
 

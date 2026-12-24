@@ -1,19 +1,13 @@
-Depending on your OS, select the commands required to upgrade to GCC
-4.9:
+FreeRADIUS v4 needs a C23 compiler: GCC 13 or later, or clang 17 or
+later.  Debian 13, Ubuntu 24.04 and later releases ship one.  Check
+the version of yours with:
 
 ----
-sudo apt-get install software-properties-common python-software-properties
-sudo add-apt-repository ppa:ubuntu-toolchain-r/test
-sudo apt-get update
-sudo apt-get install g++-4.9
-
-# Then select GCC 4.9
-sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-4.8 100 --slave /usr/bin/g++ g++ /usr/bin/g++-4.8
-sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-4.9 50 --slave /usr/bin/g++ g++ /usr/bin/g++-4.9
-sudo update-alternatives --config gcc
-
-# Choose option 3 from the dialogue
+gcc --version
 ----
+
+On an older release, install a newer compiler from its backports, if
+there is one, or build on a newer release.
 
 // Copyright (C) 2026 Network RADIUS SAS.  Licenced under CC-by-NC 4.0.
 // This documentation was developed by Network RADIUS SAS.
