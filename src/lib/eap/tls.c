@@ -738,6 +738,15 @@ static eap_tls_status_t eap_tls_verify(request_t *request, eap_session_t *eap_se
 	}
 
 	/*
+	 *	We send TLS_START, but do not receive it.  Check this before anything else, so that
+	 *	eap_tls_packet_is_ack() needs only to look at "L" and "M" bits.
+	 */
+	if (TLS_START(eap_tls_data->flags)) {
+		REDEBUG("Peer sent EAP-TLS Start message (only the server is allowed to do this)");
+		return EAP_TLS_INVALID;
+	}
+
+	/*
 	 *	check for ACK
 	 *
 	 *	If there's no TLS data, or there's 1 byte of TLS data,
@@ -762,14 +771,6 @@ static eap_tls_status_t eap_tls_verify(request_t *request, eap_session_t *eap_se
 		}
 
 		return eap_tls_session_status(request, eap_session);
-	}
-
-	/*
-	 *	We send TLS_START, but do not receive it.
-	 */
-	if (TLS_START(eap_tls_data->flags)) {
-		REDEBUG("Peer sent EAP-TLS Start message (only the server is allowed to do this)");
-		return EAP_TLS_INVALID;
 	}
 
 	/*
@@ -847,6 +848,15 @@ static eap_tls_status_t eap_tls_verify(request_t *request, eap_session_t *eap_se
 		 */
 		RDEBUG2("Peer indicated complete TLS record size will be %zu bytes", total_len);
 		if (TLS_MORE_FRAGMENTS(eap_tls_data->flags)) {
+			/*
+			 *	Setting "M"ore fragments is not allowed if there are no fragments.
+			 */
+			if (frag_len == total_len) {
+				REDEBUG("Peer set the More (M) flag, but the first TLS fragment (%zu bytes) "
+					"already holds the whole TLS record", frag_len);
+				return EAP_TLS_INVALID;
+			}
+
 			/*
 			 *	The peer is free to send fragments of wildly varying
 			 *	lengths, but the vast majority won't.
