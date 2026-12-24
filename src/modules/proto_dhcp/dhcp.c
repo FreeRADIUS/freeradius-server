@@ -190,6 +190,7 @@ static uint8_t *dhcp_get_option(dhcp_packet_t *packet, size_t packet_size,
 	while (where < size) {
 		if (data[0] == 0) { /* padding */
 			where++;
+			data++;
 			continue;
 		}
 
@@ -202,7 +203,14 @@ static uint8_t *dhcp_get_option(dhcp_packet_t *packet, size_t packet_size,
 				field = DHCP_FILE_FIELD;
 				continue;
 
-			} else if ((field == DHCP_FILE_FIELD) &&
+				/*
+				 *	The "file" field is searched before the
+				 *	"sname" field.  With overload = 2, only
+				 *	the "sname" field holds options, so the
+				 *	search goes from the options field to the
+				 *	"sname" field.
+				 */
+			} else if ((field != DHCP_SNAME_FIELD) &&
 				   (overload & DHCP_SNAME_FIELD)) {
 				data = packet->sname;
 				where = 0;
