@@ -134,6 +134,53 @@ NOTE: Not supported by the `rlm_cache_memcached` module.
 
 max_entries:: Maximum entries allowed.
 
+match { ... }:: How the module matches the `key` with the key of a
+cache entry.
+
+Not every driver can match by prefix.  The server does not start when
+the driver cannot do what this section asks for.  The `htrie` driver
+can match by prefix when its `type` is `trie`.
+
+load:: How `load` and `status` find an entry.
+
+[options="header,autowidth"]
+|===
+| Option    | Description
+| `exact`   | Find the entry whose key is equal to the key.
+| `prefix`  | Find the entry with the longest key which is a
+              prefix of the key.  For example, an entry for
+              `192.168.0.0/16` is found for the key `192.168.1.1`.
+|===
+
+When `load` is not set, the `htrie` driver finds by `prefix` if its
+`type` is `trie`, and every other driver finds by `exact`.
+
+store:: How `store`, `update`, and `ttl` find an existing entry.
+
+The options are the options of `load`.
+
+With `exact`, `store` adds an entry for `192.168.1.0/24` when the
+cache has an entry for `192.168.0.0/16`.  With `prefix`, `store` finds
+the entry for `192.168.0.0/16`, and does not add an entry.
+
+When `store` is not set, the `htrie` driver finds by `prefix` if its
+`type` is `trie`, and every other driver finds by `exact`.
+
+clear:: Which entries `clear` removes.
+
+[options="header,autowidth"]
+|===
+| Option    | Description
+| `exact`   | Remove the entry whose key is equal to the key.
+| `prefix`  | Remove every entry whose key begins with the key.
+              For example, with a `key` of
+              `"%{User-Name}/%{Calling-Station-Id}"` a `clear`
+              with the key `bob/` removes the entry of every
+              device of `bob`.
+|===
+
+When `clear` is not set, the method removes by `exact`.
+
 update { ... }:: The attributes to cache for a particular key.
 
 Each key gets the same set of cached attributes.
@@ -292,7 +339,7 @@ already present Will not update the entry TTL.
 |===
 | Return     | Description
 | `updated`  | we created or updated a cache entry.
-| `noop`     | if a cache entry aready existed.
+| `noop`     | if a cache entry already existed.
 | `fail`     | if the cache was unavailable.
 |===
 
@@ -410,6 +457,11 @@ cache {
 	ttl = 10
 	add_stats = no
 #	max_entries = 0
+	match {
+#		load = exact
+#		store = exact
+#		clear = exact
+	}
 	update {
 		reply.Reply-Message := reply.Reply-Message
 		reply.Reply-Message += "Cache last updated at %t"

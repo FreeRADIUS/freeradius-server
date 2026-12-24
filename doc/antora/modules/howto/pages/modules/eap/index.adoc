@@ -391,7 +391,7 @@ EAP-MD5, the server sends `TLS-Start`. The supplicant responds with an
 
 == Acknowledgements
 
-* Contributer - Raghu mailto:raghud@mail.com[raghud@mail.com]
+* Contributor - Raghu mailto:raghud@mail.com[raghud@mail.com]
 * EAP-SIM - Michael Richardson
   mailto:mcr@sandelman.ottawa.on.ca[mcr@sandelman.ottawa.on.ca]
 * The development of the EAP/SIM support was funded by

@@ -1094,7 +1094,7 @@ bool fr_filename_ok(char const *filename, char const *end, bool allow_dir)
 		 */
 		p++;
 		if ((p == end) || (*p == '/')) {
-			fr_strerror_const("invald attempt to go to parent directory via '/../'");
+			fr_strerror_const("invalid attempt to go to parent directory via '/../'");
 			return false;
 		}
 

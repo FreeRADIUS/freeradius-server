@@ -83,7 +83,7 @@ extern "C" {
  *	are non-TLS EAP methods which can use multiple rounds.  We
  *	need both limits in order to catch all corner cases.  Note
  *	also that TLS-based EAP methods will ACK each _fragment_ of a
- *	TLS record.  So one TLS "round" could map to multple EAP
+ *	TLS record.  So one TLS "round" could map to multiple EAP
  *	"rounds".
  */
 #define FR_TLS_MAX_ROUNDS 50U

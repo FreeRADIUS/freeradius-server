@@ -14,7 +14,7 @@
 #  In some cases, a home server does not delay `Access-Reject` packets.
 #  Badly behaved end-user devices may then try to authenticate many
 #  hundreds of times a second.  This behaviour is effectively a denial
-#  of service (DoS) attack on the RADIUS infastructure.
+#  of service (DoS) attack on the RADIUS infrastructure.
 #
 #  == Behaviour
 #

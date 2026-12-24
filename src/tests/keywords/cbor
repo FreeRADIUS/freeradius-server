@@ -5,7 +5,7 @@ cbor = %cbor.encode('User-Name')
 
 #
 #  9f		array of indefinite length
-#    a1		map of lenght 1
+#    a1		map of length 1
 #      01	key is integer, value 1 (User-Name)
 #      63	value is string, of length 3
 #        626f62 string 'bob'

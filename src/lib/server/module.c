@@ -472,7 +472,7 @@ static int _module_thread_inst_list_free(void *tilp)
 	return talloc_free(til);
 }
 
-/** Allocate a thread-local array to hold thread data for each module thats been instantiated
+/** Allocate a thread-local array to hold thread data for each module that's been instantiated
  *
  * @param[in] ctx	Talloc context for the thread-local data.
  *			Mutated by this function so that thread local data is allocated
@@ -775,7 +775,7 @@ done:
 	return 0;
 }
 
-/** Covert a CONF_SECTION into parsed module instance data
+/** Convert a CONF_SECTION into parsed module instance data
  *
  */
 int module_instance_conf_parse(module_instance_t *mi, CONF_SECTION *conf)

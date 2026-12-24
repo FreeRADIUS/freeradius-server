@@ -901,7 +901,7 @@ again:
 	switch (ua) {
 		/*
 		 *	A policy section is running as a real unlang child.  The pending TLS data can wait
-		 *	until that section finishes and the interpeter returns to us here.
+		 *	until that section finishes and the interpreter returns to us here.
 		 */
 	case UNLANG_ACTION_PUSHED_CHILD:
 		conn->in_frame = false;
@@ -1074,7 +1074,7 @@ size_t fr_tls_connection_recv_room(fr_tls_connection_t *conn)
  *
  * The caller reads from whatever transport the caller uses, and
  * passes the data to OpenSSL.  Nothing else in the TLS library
- * (currentl) reads a socket, so the transport stays entirely with the
+ * (currently) reads a socket, so the transport stays entirely with the
  * caller.  EAP does the same thing, except the contents are taken
  * from the EAP packets.
  *
