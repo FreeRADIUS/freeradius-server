@@ -40,7 +40,7 @@ match Header = { ID = 0, Query = ::Response, Opcode = ::Query, Authoritative = n
 
 #
 #  Check the encoder can manage counts on its own, and finishes encoding missing count attributes in the header
-#  This is regession test for the struct encoder, which would stop encoding if count attributes weren't explicitly
+#  This is regression test for the struct encoder, which would stop encoding if count attributes weren't explicitly
 #  provided resulting in a malformed header.
 #
 encode-proto Header = { ID = 0, Query = Response, Opcode = Query, Authoritative = no, Truncated-Response = no, Recursion-Desired = no, Recursion-Available = no, Reserved = no, Authentic-Data = no, Checking-Disabled = no, Rcode = No-Error }, Resource-Record = { Name = "www.example.com", Type = A, Class = Internet, TTL = 16, A = { ip = 127.0.0.1 } }

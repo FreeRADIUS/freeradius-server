@@ -218,7 +218,7 @@ static unlang_action_t fetch_setup_common(unlang_result_t *p_result, module_ctx_
 	}
 
 	/*
-	 *	Cache the URI / Base CRL incase the pair gets altered / deleted in the process section.
+	 *	Cache the URI / Base CRL in case the pair gets altered / deleted in the process section.
 	 */
 	MEM(rctx->cdp_url = fr_value_box_acopy(rctx, &vp->data));
 

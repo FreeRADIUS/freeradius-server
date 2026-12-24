@@ -790,7 +790,7 @@ ldap {
 		#
 		#  May be one of 'never', 'searching', 'finding' or 'always'
 		#
-		#  Defaukt is libldap's default, which is usually 'never'.
+		#  Default is libldap's default, which is usually 'never'.
 		#
 		#  NOTE: `LDAP_OPT_DEREF` is set to this value.
 		#

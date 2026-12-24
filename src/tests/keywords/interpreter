@@ -10,7 +10,7 @@ subrequest ::Access-Request {
 	}
 }
 
-# Mostly a smoke test as we wont see the result
+# Mostly a smoke test as we won't see the result
 subrequest ::Access-Request {
 	detach
 	if !(%interpreter('server') != 'default') { # Should be null
