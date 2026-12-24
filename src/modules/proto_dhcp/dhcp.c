@@ -358,7 +358,17 @@ RADIUS_PACKET *fr_dhcp_recv(int sockfd)
 		return NULL;
 	}
 
-	if ((code[1] < 1) || (code[2] == 0) || (code[2] >= DHCP_MAX_MESSAGE_TYPE)) {
+	/*
+	 *	With any other length, the decoder makes the option
+	 *	raw octets, and nothing can use it as a message type.
+	 */
+	if (code[1] != 1) {
+		fr_strerror_printf("Message-type option has length %u, it must be 1", code[1]);
+		rad_free(&packet);
+		return NULL;
+	}
+
+	if ((code[2] == 0) || (code[2] >= DHCP_MAX_MESSAGE_TYPE)) {
 		fr_strerror_printf("Unknown value %d for message-type option", code[2]);
 		rad_free(&packet);
 		return NULL;
@@ -1063,6 +1073,17 @@ int fr_dhcp_decode(RADIUS_PACKET *packet)
 				continue;
 			}
 
+			/*
+			 *	fr_dhcp_recv() only accepts a length of 0
+			 *	or 6, but other callers may not check it.
+			 *	The chaddr field is 16 octets.
+			 */
+			if (packet->data[2] > DHCP_CHADDR_LEN) {
+				fr_pair_list_free(&vp);
+				p += dhcp_header_sizes[i];
+				continue;
+			}
+
 			if ((packet->data[1] == 1) && (packet->data[2] != sizeof(vp->vp_ether))) {
 				DICT_ATTR const *da = dict_unknown_afrom_fields(packet, vp->da->attr, vp->da->vendor);
 				if (!da) {
@@ -1176,7 +1197,7 @@ int fr_dhcp_decode(RADIUS_PACKET *packet)
 		 *	DHCP-Message-Type is request
 		 */
 		vp = fr_pair_find_by_num(head, 53, DHCP_MAGIC_VENDOR, TAG_ANY);
-		if (vp && vp->vp_byte == 3) {
+		if (vp && (vp->da->type == PW_TYPE_BYTE) && (vp->vp_byte == 3)) {
 			/*
 			 *	Vendor is "MSFT 98"
 			 */
@@ -1738,7 +1759,7 @@ int fr_dhcp_encode(RADIUS_PACKET *packet)
 
 	vp = fr_pair_find_by_num(packet->vps, 256, DHCP_MAGIC_VENDOR, TAG_ANY);
 	if (vp) {
-		*p++ = vp->vp_integer & 0xff;
+		*p++ = vp->vp_byte;
 	} else {
 		*p++ = 1;	/* client message */
 	}
@@ -2337,7 +2358,13 @@ RADIUS_PACKET *fr_dhcp_recv_raw_packet(int sockfd, struct sockaddr_ll *p_ll, RAD
 		return NULL;
 	}
 
-	if ((code[1] < 1) || (code[2] == 0) || (code[2] > 8)) {
+	if (code[1] != 1) {
+		fr_strerror_printf("Message-type option has length %u, it must be 1", code[1]);
+		rad_free(&packet);
+		return NULL;
+	}
+
+	if ((code[2] == 0) || (code[2] > 8)) {
 		fr_strerror_printf("Unknown value for message-type option");
 		rad_free(&packet);
 		return NULL;
