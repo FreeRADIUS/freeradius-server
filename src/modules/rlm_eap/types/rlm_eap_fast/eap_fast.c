@@ -344,18 +344,22 @@ static int eap_fast_verify(REQUEST *request, tls_session_t *tls_session, uint8_t
 		attr = ntohs(attr) & EAP_FAST_TLV_TYPE;
 
 		switch (attr) {
-		case EAP_FAST_TLV_RESULT:
-		case EAP_FAST_TLV_NAK:
-		case EAP_FAST_TLV_ERROR:
-		case EAP_FAST_TLV_VENDOR_SPECIFIC:
-		case EAP_FAST_TLV_EAP_PAYLOAD:
-		case EAP_FAST_TLV_INTERMED_RESULT:
-		case EAP_FAST_TLV_PAC:
 		case EAP_FAST_TLV_CRYPTO_BINDING:
-			num[attr]++;
-			present |= 1 << attr;
+			if (num[EAP_FAST_TLV_CRYPTO_BINDING] > 0) {
+				REDEBUG("Too many Crypto-Binding TLVs");
+				goto unexpected;
+			}
+			goto update_count;
 
-			if (num[EAP_FAST_TLV_EAP_PAYLOAD] > 1) {
+		case EAP_FAST_TLV_INTERMED_RESULT:
+			if (num[EAP_FAST_TLV_INTERMED_RESULT] > 0) {
+				REDEBUG("Too many Intermediate-Result TLVs");
+				goto unexpected;
+			}
+			goto update_count;
+
+		case EAP_FAST_TLV_EAP_PAYLOAD:
+			if (num[EAP_FAST_TLV_EAP_PAYLOAD] > 0) {
 				REDEBUG("Too many EAP-Payload TLVs");
 unexpected:
 				for (int i = 0; i < EAP_FAST_TLV_MAX; i++)
@@ -364,12 +368,18 @@ unexpected:
 				eap_fast_send_error(tls_session, EAP_FAST_ERR_UNEXPECTED_TLV);
 				return 0;
 			}
+			goto update_count;
 
-			if (num[EAP_FAST_TLV_INTERMED_RESULT] > 1) {
-				REDEBUG("Too many Intermediate-Result TLVs");
-				goto unexpected;
-			}
+		case EAP_FAST_TLV_RESULT:
+		case EAP_FAST_TLV_NAK:
+		case EAP_FAST_TLV_ERROR:
+		case EAP_FAST_TLV_VENDOR_SPECIFIC:
+		case EAP_FAST_TLV_PAC:
+update_count:
+			num[attr]++;
+			present |= 1 << attr;
 			break;
+
 		default:
 			if ((data[0] & 0x80) != 0) {
 				REDEBUG("Unknown mandatory TLV %02x", attr);
