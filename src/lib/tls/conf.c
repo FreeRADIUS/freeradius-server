@@ -812,15 +812,21 @@ static int tls_chain_private_key_file_parse(TALLOC_CTX *ctx, void *out, void *pa
 	}
 
 	MEM(chain->extra = sk_X509_new_null());
-	while ((cert = tls_chain_cert_read(ci, fp, chain->file_format, false))) {
-		if (chain->file_format != SSL_FILETYPE_PEM) {
-			X509_free(cert);
-			break;		/* A DER file holds exactly one certificate */
-		}
+
+	/*
+	 *	A DER file holds exactly one certificate, so only a PEM file needs to be read past the leaf.
+	 *	Some OpenSSL releases put ASN1_R_NOT_ENOUGH_DATA on the error queue when d2i_X509_fp() reads
+	 *	at the end of a file.  A second DER read would leave that error for the ERR_peek_error() check
+	 *	below, and the check would fail a valid file.
+	 */
 DIAG_OFF_OPTIONAL(used-but-marked-unused)	/* fix spurious warnings for sk macros */
-		MEM(sk_X509_push(chain->extra, cert) > 0);
-DIAG_ON_OPTIONAL(used-but-marked-unused)
+	if (chain->file_format == SSL_FILETYPE_PEM) {
+		while ((cert = tls_chain_cert_read(ci, fp, chain->file_format, false))) {
+			MEM(sk_X509_push(chain->extra, cert) > 0);
+		}
 	}
+DIAG_ON_OPTIONAL(used-but-marked-unused)
+
 	fclose(fp);
 	if (ERR_peek_error()) {
 		fr_tls_strerror_printf(NULL);
