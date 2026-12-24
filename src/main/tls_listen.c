@@ -836,6 +836,15 @@ static ssize_t proxy_tls_read(rad_listen_t *listener)
 		       (unsigned int) length);
 
 		/*
+		 *	If the claimed length is less than the header size, it's not RADIUS.
+		 */
+		if (length < 20) {	/* RADIUS_HDR_LEN */
+			ERROR("(TLS) Closing connection to home server, received bad packet with length %zu, less than the minimum needed 20",
+			      length);
+			goto do_close;
+		}
+
+		/*
 		 *	FIXME: allocate a RADIUS_PACKET, and set
 		 *	"data" to be as large as necessary.
 		 */
@@ -913,14 +922,17 @@ int proxy_tls_recv(rad_listen_t *listener)
 	PTHREAD_MUTEX_LOCK(&sock->mutex);
 	data_len = proxy_tls_read(listener);
 	if (data_len < 0) {
+	fail:
 		tls_socket_close(listener);
 		PTHREAD_MUTEX_UNLOCK(&sock->mutex);
 		DEBUG("Closing TLS socket to home server");
 		return 0;
 	}
-	PTHREAD_MUTEX_UNLOCK(&sock->mutex);
 
-	if (data_len == 0) return 0; /* not done yet */
+	if (data_len == 0) {
+		PTHREAD_MUTEX_UNLOCK(&sock->mutex);
+		return 0; /* not done yet */
+	}
 
 	data = sock->data;
 
@@ -938,6 +950,17 @@ int proxy_tls_recv(rad_listen_t *listener)
 	memcpy(packet->vector, packet->data + 4, 16);
 
 	packet->tls = true;
+
+	/*
+	 *	We trust the home server, but we still validate the packets.
+	 */
+	if (!rad_packet_ok(packet, 0, NULL)) {
+		ERROR("(TLS) Closing connection to home server %s port %d, received invalid packet: %s",
+		      ip_ntoh(&packet->src_ipaddr, buffer, sizeof(buffer)), packet->src_port, fr_strerror());
+		rad_free(&packet);
+		goto fail;
+	}
+	PTHREAD_MUTEX_UNLOCK(&sock->mutex);
 
 	/*
 	 *	FIXME: Client MIB updates?
