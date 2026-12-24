@@ -1655,6 +1655,73 @@ static void process_file(const char *root_dir, char const *filename)
 			}
 			continue;
 		}
+
+		/*
+		 *	Decode a whole DHCP packet, header included.
+		 */
+		if (strncmp(p, "decode-dhcp-packet ", 19) == 0) {
+			RADIUS_PACKET *packet;
+			int rcode;
+
+			len = encode_hex(p + 19, data, sizeof(data));
+			if (len == 0) {
+				fprintf(stderr, "Failed decoding hex string at line %d of %s\n", lineno, directory);
+				exit(1);
+			}
+
+			/*
+			 *	fr_dhcp_recv() discards packets smaller
+			 *	than MIN_PACKET_SIZE (244), and
+			 *	fr_dhcp_decode() relies on that.
+			 */
+			if (len < 244) {
+				fprintf(stderr, "DHCP packet is too small (%d < 244) at line %d of %s\n",
+					(int) len, lineno, directory);
+				exit(1);
+			}
+
+			packet = rad_alloc(NULL, false);
+			if (!packet) {
+				fprintf(stderr, "Out of memory at line %d of %s\n", lineno, directory);
+				exit(1);
+			}
+
+			/*
+			 *	fr_dhcp_decode() may write to the data.
+			 */
+			packet->data = talloc_memdup(packet, data, len);
+			if (!packet->data) {
+				fprintf(stderr, "Out of memory at line %d of %s\n", lineno, directory);
+				exit(1);
+			}
+			packet->data_len = len;
+
+			rcode = fr_dhcp_decode(packet);
+			if (rcode < 0) {
+				strlcpy(output, fr_strerror(), sizeof(output));
+
+			} else if (packet->vps) {
+				vp_cursor_t cursor;
+				p = output;
+				for (vp = fr_cursor_init(&cursor, &packet->vps);
+				     vp;
+				     vp = fr_cursor_next(&cursor)) {
+					vp_prints(p, sizeof(output) - (p - output), vp);
+					p += strlen(p);
+
+					if (vp->next) {
+						strcpy(p, ", ");
+						p += 2;
+					}
+				}
+
+			} else {
+				*output = '\0';
+			}
+
+			rad_free(&packet);
+			continue;
+		}
 #endif
 
 		if (strncmp(p, "attribute ", 10) == 0) {
