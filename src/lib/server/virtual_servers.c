@@ -2087,7 +2087,7 @@ int virtual_servers_instantiate(void)
 	}
 
 	/*
-	 *	The listeners and the transports have now parsed every subsection, check for mis-spellings.
+	 *	The listeners and the transports have now parsed every subsection, check for misspellings.
 	 */
 	for (i = 0; i < server_cnt; i++) {
 		CONF_SECTION *server_cs = virtual_servers[i]->server_cs;

@@ -44,7 +44,7 @@
  *  that the cluster map need to be bootstrapped.
  *
  *  At runtime the function #fr_redis_async_cmd_start is used to enqueue a set of
- *  commands, and the statis it returns should be checked with the macro
+ *  commands, and the status it returns should be checked with the macro
  *  REDIS_ASYNC_START_RCODE_PROCESS to initiate the cluster bootstrap or get
  *  an updated map if needed.
  *

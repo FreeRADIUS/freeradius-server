@@ -630,7 +630,7 @@ static xlat_action_t redis_lua_func_xlat(TALLOC_CTX *ctx, UNUSED fr_dcursor_t *o
 					     cmds, func->read_only, NULL);
 
 	REDIS_ASYNC_START_RCODE_PROCESS(ret, thread->rtcluster, thread->cw, inst->coord_pair_reg,
-					"Failed enqueing lua command", XLAT_ACTION_FAIL);
+					"Failed enqueuing lua command", XLAT_ACTION_FAIL);
 
 	return unlang_xlat_yield(request, redis_lua_func_resume, redis_lua_cancel, FR_SIGNAL_ALLOW(FR_SIGNAL_CANCEL), rctx);
 }

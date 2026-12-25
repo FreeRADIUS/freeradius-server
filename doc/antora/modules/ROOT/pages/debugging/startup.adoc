@@ -604,7 +604,7 @@ Loaded module rlm_files
 
 The server loads a large number of modules, so we will omit them here.
 
-Finally, it is done loading all modules, and calls the boostrapping
+Finally, it is done loading all modules, and calls the bootsrapping
 procedure for each of them.
 
 ----

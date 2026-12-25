@@ -332,7 +332,7 @@ send when more fragments follow.
 
 https://tools.ietf.org/html/rfc3748[RFC 3748] says that the EAP MTU is
 at least 1020 bytes. A malicious supplicant could send many small
-fragments. That's at least abd behavior, if not an attack.
+fragments. That's at least odd behavior, if not an attack.
 
 Allowed values are 500..1020
 

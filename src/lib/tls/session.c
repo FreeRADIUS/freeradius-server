@@ -1241,7 +1241,7 @@ bool fr_tls_session_is_init_finished(fr_tls_session_t *tls_session)
 	 *	If we're not a server, then we're a client, and we need to receive a ticket.  For TLS 1.3, the
 	 *	TLS handshake is finished, and then we might fet a ticket (stateless or stateful).
 	 *
-	 *	We can either wait for a ticket (with timeout), or notice that receiption of application data
+	 *	We can either wait for a ticket (with timeout), or notice that reception of application data
 	 *	means that the ticket was sent (or not).
 	 */
 	if (!SSL_is_server(tls_session->ssl)) {
@@ -1565,7 +1565,7 @@ int fr_tls_session_alert(request_t *request, fr_tls_session_t *session, uint8_t 
 	 *	We don't want to over-ride an existing OpenSSL alert.  If we fail for some other reason,
 	 *	there's no OpenSSL API to send an alert after we start encrypting the data.
 	 *
-	 *	We still generate the alert internall, so ``fail session { ... }` can report on the error.
+	 *	We still generate the alert internally, so ``fail session { ... }` can report on the error.
 	 *	But we can't send the alert to the peer.
 	 */
 	if (session->openssl_alert_sent) {
@@ -2643,7 +2643,7 @@ static int fr_tls_session_client_hello_cb(SSL *ssl, int *al, UNUSED void *arg)
 		 *
 		 *	Overall, stateless session tickets are poorly tested with TLS 1.2, even outside of EAP.
 		 *
-		 *	All of the above menas that We allow stateless session tickets only when TLS 1.3 has
+		 *	All of the above means that We allow stateless session tickets only when TLS 1.3 has
 		 *	been negotiated.  In `auto` mode with TLS 1.2, we forced the use of stateful session
 		 *	IDs.
 		 */

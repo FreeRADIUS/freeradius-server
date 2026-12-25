@@ -11,7 +11,7 @@ In some cases, a home server does not delay
 `link:https://freeradius.org/rfc/rfc2865.html#Access-Reject[Access-Reject]`
 packets. Badly behaved end-user devices may then try to authenticate
 many hundreds of times a second.  This behaviour is effectively a
-denial of service (DoS) attack on the RADIUS infastructure.
+denial of service (DoS) attack on the RADIUS infrastructure.
 
 == Behaviour
 
