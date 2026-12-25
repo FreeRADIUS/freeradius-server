@@ -82,7 +82,7 @@ int fb_error(rlm_sql_firebird_conn_t *conn)
 
 		/*
 		 *	pstatus is a pointer into the status array which is
-		 *	advanced by isc_interpret. It's initialised to the
+		 *	advanced by isc_interprete. It's initialised to the
 		 *	first element of the status array.
 		 */
 		pstatus = &conn->status[0];
@@ -94,10 +94,10 @@ int fb_error(rlm_sql_firebird_conn_t *conn)
 		 *	allows us to maintain compatibility with the interbase
 		 *	API.
 		 */
-		isc_interpret(&error[0], &pstatus);
+		isc_interprete(&error[0], &pstatus);
 		conn->error = talloc_typed_asprintf(conn, "%s. ", &error[0]);
 
-		while (isc_interpret(&error[0], &pstatus)) {
+		while (isc_interprete(&error[0], &pstatus)) {
 			conn->error = talloc_asprintf_append(conn->error, "%s. ", &error[0]);
 		}
 
