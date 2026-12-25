@@ -3,30 +3,22 @@ FROM ${from} AS build
 
 ARG DEBIAN_FRONTEND=noninteractive
 
-#
-#  Install add-apt-repository
-#
-RUN apt-get update && \
-ifelse(D_NAME, `debian13', `dnl
-    apt-get install -y gnupg2 procps && \
-', `dnl
-    apt-get install -y software-properties-common gnupg2 procps && \
-')dnl
-    apt-get clean && \
-    rm -r /var/lib/apt/lists/*
-
 define(`CLANG_PKGS', `llvm clang lldb')dnl
 ifelse(D_NAME, `debian10', `dnl
 define(`CLANG_VER', `8')dnl
 define(`CLANG_PKGS', `llvm-CLANG_VER clang-CLANG_VER lldb-CLANG_VER')dnl
-#  For clang
-RUN add-apt-repository -y "deb http://apt.llvm.org/OS_CODENAME/ llvm-toolchain-OS_CODENAME-CLANG_VER main" && \
-    apt-key adv --fetch-keys http://apt.llvm.org/llvm-snapshot.gpg.key
+#  For clang.  apt reads an ASCII-armored key when its name ends in .asc
+RUN apt-get update && \
+    apt-get install -y ca-certificates curl && \
+    apt-get clean && \
+    rm -r /var/lib/apt/lists/* && \
+    curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key > /usr/share/keyrings/llvm.asc && \
+    printf "Types: deb\nURIs: https://apt.llvm.org/OS_CODENAME/\nSuites: llvm-toolchain-OS_CODENAME-CLANG_VER\nComponents: main\nSigned-By: /usr/share/keyrings/llvm.asc\n" > /etc/apt/sources.list.d/llvm.sources
 ')dnl
 
 RUN apt-get update && \
 #  Development utilities
-    apt-get install -y devscripts equivs git quilt rsync fakeroot curl && \
+    apt-get install -y devscripts equivs git quilt rsync fakeroot curl procps && \
 #  Compilers
     apt-get install -y g++ CLANG_PKGS && \
 #  eapol_test dependencies
