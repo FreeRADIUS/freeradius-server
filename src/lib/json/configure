@@ -4278,6 +4278,47 @@ fi
 	if test "x$have_json" = "xyes"; then
 				LDFLAGS="$SMART_LIBS"
 
+		{ printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking whether json_tokener_get_parse_end is declared and linkable" >&5
+printf %s "checking whether json_tokener_get_parse_end is declared and linkable... " >&6; }
+		cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+/* end confdefs.h.  */
+
+#  if defined(HAVE_JSONMC_JSON_H)
+#    include <json-c/json.h>
+#  else
+#    include <json/json.h>
+#  endif
+
+int
+main (void)
+{
+
+			struct json_tokener *tok = 0;
+			return (int)json_tokener_get_parse_end(tok);
+
+  ;
+  return 0;
+}
+_ACEOF
+if ac_fn_c_try_link "$LINENO"
+then :
+
+
+printf '%s\n' "#define HAVE_JSON_TOKENER_GET_PARSE_END 1" >>confdefs.h
+
+			{ printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: yes" >&5
+printf '%s\n' "yes" >&6; }
+
+else case e in #(
+  e)
+			{ printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: no" >&5
+printf '%s\n' "no" >&6; }
+		 ;;
+esac
+fi
+rm -f core conftest.err conftest.$ac_objext conftest.beam \
+    conftest$ac_exeext conftest.$ac_ext
+
 				ac_fn_c_check_func "$LINENO" "json_c_version" "ac_cv_func_json_c_version"
 if test "x$ac_cv_func_json_c_version" = xyes
 then :
