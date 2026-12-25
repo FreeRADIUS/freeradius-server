@@ -229,10 +229,13 @@ static rlm_rcode_t CC_HINT(nonnull(1,2)) attr_filter_common(void *instance, REQU
 			 */
 			if (check_item->op == T_OP_SET ) {
 				vp = fr_pair_copy(packet, check_item);
-				if (!vp) {
-					goto error;
+				if (!vp) goto error;
+
+				if (radius_xlat_do(request, vp) < 0) {
+					RWARN("Failed parsing expanded value for item, skipping entry: %s", fr_strerror());
+					talloc_free(vp);
+					continue;
 				}
-				radius_xlat_do(request, vp);
 				fr_cursor_insert(&out, vp);
 			}
 		}
