@@ -6,6 +6,7 @@ FR_INIT_MODULE([rlm_sql_firebird], [Firebird database support])
 
 SMART_LIBS=
 SMART_CLFAGS=
+firebird_cflags=
 
 FR_MODULE_START_TESTS
 
@@ -71,10 +72,23 @@ if test "x$ac_cv_header_ibase_h" != xyes; then
 	FR_MODULE_FAIL([ibase.h])
 fi
 
+AC_MSG_CHECKING([whether fb_interpret is declared and linkable])
+AC_LINK_IFELSE([AC_LANG_PROGRAM([[#include <ibase.h>]], [[
+	/* fb_interpret() rejects buffers smaller than 50 bytes. */
+	ISC_SCHAR buffer[50];
+	ISC_STATUS const *status = 0;
+	return fb_interpret(buffer, sizeof(buffer), &status);
+]])], [
+	firebird_cflags="-DHAVE_FB_INTERPRET"
+	AC_MSG_RESULT([yes])
+], [
+	AC_MSG_RESULT([no])
+])
+
 FR_MODULE_END_TESTS
 
 mod_ldflags="$SMART_LIBS"
-mod_cflags="$SMART_CPPFLAGS"
+mod_cflags="$SMART_CPPFLAGS $firebird_cflags"
 
 AC_SUBST(mod_ldflags)
 AC_SUBST(mod_cflags)
