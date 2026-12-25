@@ -535,7 +535,14 @@ static unlang_action_t mod_map_proc(unlang_result_t *p_result, map_ctx_t const *
 	}
 	to_eval.root = json_tokener_parse_ex(tok, json_str, (int)(talloc_strlen(json_str)));
 	if (!to_eval.root) {
-		REMARKER(json_str, tok->char_offset, "%s", json_tokener_error_desc(json_tokener_get_error(tok)));
+		ssize_t parse_end;
+
+#ifdef HAVE_JSON_TOKENER_GET_PARSE_END
+		parse_end = (ssize_t)json_tokener_get_parse_end(tok);
+#else
+		parse_end = (ssize_t)tok->char_offset;
+#endif
+		REMARKER(json_str, parse_end, "%s", json_tokener_error_desc(json_tokener_get_error(tok)));
 		rcode = RLM_MODULE_FAIL;
 		goto finish;
 	}
