@@ -820,7 +820,7 @@ char const *fr_perror_to_str(char const *line_sep, char const *fmt, ...)
  *
  * @hidecallergraph
  *
- * @param[in] prefix	fixed string at the sart of the line.
+ * @param[in] prefix	fixed string at the start of the line.
  * @param[in] line_sep	to insert between the log messages.
  * @return
  *	- A thread local string buffer containing the concatenated messages.

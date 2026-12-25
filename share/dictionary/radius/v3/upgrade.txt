@@ -5293,7 +5293,7 @@ USR-Connect-Time-Limit                  	Vendor-Specific.USR.Connect-Time-Limit
 USR-DNIS-ReAuthentication               	Vendor-Specific.USR.DNIS-ReAuthentication
 USR-DS0                                 	Vendor-Specific.USR.DS0
 USR-DS0s                                	Vendor-Specific.USR.DS0s
-USR-DTE-Data-Idle-Timout                	Vendor-Specific.USR.DTE-Data-Idle-Timout
+USR-DTE-Data-Idle-Timeout                	Vendor-Specific.USR.DTE-Data-Idle-Timeout
 USR-DTE-Ring-No-Answer-Limit            	Vendor-Specific.USR.DTE-Ring-No-Answer-Limit
 USR-DTR-False-Timeout                   	Vendor-Specific.USR.DTR-False-Timeout
 USR-DTR-True-Timeout                    	Vendor-Specific.USR.DTR-True-Timeout
@@ -5445,7 +5445,7 @@ USR-Primary_DNS_Server                  	Vendor-Specific.USR.Primary_DNS_Server
 USR-Primary_NBNS_Server                 	Vendor-Specific.USR.Primary_NBNS_Server
 USR-Q931-Call-Reference-Value           	Vendor-Specific.USR.Q931-Call-Reference-Value
 USR-QNC1-Service-Destination            	Vendor-Specific.USR.QNC1-Service-Destination
-USR-QoS-Queuing-Mehtod                  	Vendor-Specific.USR.QoS-Queuing-Mehtod
+USR-QoS-Queuing-Method                  	Vendor-Specific.USR.QoS-Queuing-Method
 USR-RMMIE-Firmware-Build-Date           	Vendor-Specific.USR.RMMIE-Firmware-Build-Date
 USR-RMMIE-Firmware-Version              	Vendor-Specific.USR.RMMIE-Firmware-Version
 USR-RMMIE-Last-Update-Event             	Vendor-Specific.USR.RMMIE-Last-Update-Event

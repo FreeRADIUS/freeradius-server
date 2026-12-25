@@ -681,7 +681,7 @@ static inline size_t _fr_dbuff_extend_lowat(fr_dbuff_extend_status_t *status, fr
 	}
 
 	/*
-	 *	If we can't extend the buffer, return that it's not extendible.
+	 *	If we can't extend the buffer, return that it's not extendable.
 	 */
 	extended = in->extend(in, lowat - remaining);
 	if (!extended) goto not_extendable;

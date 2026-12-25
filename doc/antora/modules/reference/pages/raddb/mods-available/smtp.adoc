@@ -198,12 +198,12 @@ be used.
 
 to:: Set the body `TO` header.
 
-If `recepients` is not set, then messages will be sent to the `TO`
+If `recipients` is not set, then messages will be sent to the `TO`
 address.
 
 cc:: Set the body `CC` header.
 
-If `recepients` is not set, then messages will also be sent to the
+If `recipients` is not set, then messages will also be sent to the
 `CC` addresses.
 
 bcc:: Set the `BCC` recipients.
@@ -214,7 +214,7 @@ The local part may contain commas, the domain may not
 Therefore, the first comma after the @ represents a new address, and
 is not listed in the header of the email.
 
-If `recepients` is not set, then messages will also be sent to the
+If `recipients` is not set, then messages will also be sent to the
 `CCC` addresses.
 
 set_date:: Adds a Date: to the header, set to the time the request is

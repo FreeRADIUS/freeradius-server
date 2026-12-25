@@ -41,7 +41,7 @@ The FreeRADIUS EAP module implements the following RFCs and standards.
 | Port-Based Network Access Control
 
 | https://datatracker.ietf.org/doc/rfc9427/[RFC 9427]
-| TLS-Based Extemsible Autentication Protocol
+| TLS-Based Extemsible Authentication Protocol
 
 |===
 

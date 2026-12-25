@@ -472,7 +472,7 @@ fr_redis_pipeline_status_t fr_redis_command_argv_add(fr_redis_command_set_t *cmd
  * @param[in] cmd_str	A fully formatted command to send to redis.
  *			Must be static, or have the same lifetime as the
  *			command set (allocated with the command set as the parent).
- * @param[in] cmd_len	The length of cmd_str (as returned by redisCommandForamt)
+ * @param[in] cmd_len	The length of cmd_str (as returned by redisCommandFormat)
  * @param[in] complete	Callback to run when this command completes
  * @param[in] rctx	to pass to `complete`
  * @return

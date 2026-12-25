@@ -468,7 +468,7 @@ static void fr_network_suspend(fr_network_t *nr)
  *  again.  Any transport which has buffered data MUST call fr_event_fd_mark_readable().
  *
  *  The event loop keeps the FD marked while reads are suspended.  Once the network is unsuspended, reads will
- *  then be resumed automatially.
+ *  then be resumed automatically.
  */
 static void fr_network_unsuspend(fr_network_t *nr)
 {
