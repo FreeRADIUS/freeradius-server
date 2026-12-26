@@ -16,6 +16,11 @@ operators
 	Framed-IP-Address > 192.168.0.0,
 	Calling-Station-Id <= "jim"
 
+cisco
+	Vendor-Specific.Cisco.AVPair =* ANY,
+	Reply-Message =* ANY,
+	Fall-Through = Yes
+
 DEFAULT
 	EAP-Message =* ANY,
 	State =* ANY,

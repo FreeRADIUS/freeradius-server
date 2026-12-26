@@ -111,6 +111,94 @@ static void check_pair(request_t *request, fr_pair_t *check_item, fr_pair_t *rep
 	return;
 }
 
+/** Move the pairs which pass the filter from one list to another
+ *
+ * The check list is flat, and holds leaf attributes such as `Vendor-Specific.Cisco.AVPair`.
+ * The input list is nested.  When no rule names a structural pair, the children of the
+ * structural pair are filtered instead.  The allowed children are moved to a pair of the
+ * same attribute in the output list.
+ *
+ * Pairs which are not allowed stay in the input list, so that a later entry which is
+ * reached via `Fall-Through` can still allow them.
+ *
+ * @param[in] request		The current request.
+ * @param[in] check_list	The rules for the matched entry.
+ * @param[in] in		The pairs to filter.
+ * @param[in] out_ctx		The talloc parent of pairs moved to "out".
+ * @param[in] out		Where allowed pairs are moved to.
+ * @param[in] relax_filter	Allow pairs which no rule names.
+ */
+static void attr_filter_move(request_t *request, fr_pair_list_t *check_list, fr_pair_list_t *in,
+			     TALLOC_CTX *out_ctx, fr_pair_list_t *out, bool relax_filter)
+{
+	fr_pair_t	*input_item, *next;
+
+	for (input_item = fr_pair_list_head(in); input_item; input_item = next) {
+		fr_pair_t	*check_item;
+		int		pass = 0, fail = 0;
+
+		next = fr_pair_list_next(in, input_item);
+
+		for (check_item = fr_pair_list_head(check_list);
+		     check_item;
+		     check_item = fr_pair_list_next(check_list, check_item)) {
+			/*
+			 *	Vendor-Specific is special, and matches any VSA if the
+			 *	comparison is always true.
+			 */
+			if ((check_item->da == attr_vendor_specific) &&
+			    (fr_dict_vendor_num_by_da(input_item->da) != 0) &&
+			    (check_item->op == T_OP_CMP_TRUE)) {
+				pass++;
+				continue;
+			}
+
+			if (input_item->da == check_item->da) {
+				check_pair(request, check_item, input_item, &pass, &fail);
+			}
+		}
+
+		/*
+		 *	Members of a struct are positional, so moving only
+		 *	some of them would change the meaning of the others.
+		 */
+		if (!pass && !fail && fr_type_is_structural(input_item->vp_type) &&
+		    (input_item->vp_type != FR_TYPE_STRUCT)) {
+			fr_pair_t *out_parent;
+
+			/*
+			 *	An earlier entry may have already created the parent.
+			 */
+			out_parent = fr_pair_find_by_da(out, NULL, input_item->da);
+			if (!out_parent) {
+				MEM(out_parent = fr_pair_afrom_da(out_ctx, input_item->da));
+				fr_pair_append(out, out_parent);
+			}
+
+			attr_filter_move(request, check_list, &input_item->vp_group,
+					 out_parent, &out_parent->vp_group, relax_filter);
+
+			if (fr_pair_list_empty(&out_parent->vp_group)) fr_pair_delete(out, out_parent);
+			if (fr_pair_list_empty(&input_item->vp_group)) fr_pair_delete(in, input_item);
+			continue;
+		}
+
+		RDEBUG3("Attribute \"%s\" allowed by %i rules, disallowed by %i rules",
+			input_item->da->name, pass, fail);
+
+		/*
+		 *	Only move attribute if it passed all rules, or if the config says that we should copy
+		 *	unmatched attributes ('relaxed' mode).
+		 */
+		if (fail || (!pass && !relax_filter)) continue;
+
+		if (!pass) RDEBUG3("Attribute \"%s\" allowed by relaxed mode", input_item->da->name);
+
+		fr_pair_remove(in, input_item);
+		fr_pair_steal_append(out_ctx, out, input_item);
+	}
+}
+
 static int attr_filter_getfile(TALLOC_CTX *ctx, module_inst_ctx_t const *mctx, char const *filename, PAIR_LIST_LIST *pair_list)
 {
 	int rcode;
@@ -148,7 +236,14 @@ static int attr_filter_getfile(TALLOC_CTX *ctx, module_inst_ctx_t const *mctx, c
 				return -1;
 			}
 
-			if (fr_assignment_op[map->op]) {
+			/*
+			 *	Fall-Through and Relax-Filter are settings for the entry,
+			 *	not filter rules, so they are set with '='.
+			 */
+			if (fr_assignment_op[map->op] &&
+			    !((map->op == T_OP_EQ) &&
+			      ((tmpl_attr_tail_da(map->lhs) == attr_fall_through) ||
+			       (tmpl_attr_tail_da(map->lhs) == attr_relax_filter)))) {
 				ERROR("%s[%d] Filter %s contains invalid operator '%s'",
 				      filename, entry->lineno, map->lhs->name, fr_tokens[map->op]);
 				return -1;
@@ -206,7 +301,6 @@ static unlang_action_t CC_HINT(nonnull) attr_filter_common(TALLOC_CTX *ctx, unla
 	fr_pair_list_t	output;
 	PAIR_LIST	*pl = NULL;
 	int		found = 0;
-	int		pass, fail = 0;
 	char const	*keyname = NULL;
 
 	/* The key expanded to nothing - use DEFAULT */
@@ -229,7 +323,7 @@ static unlang_action_t CC_HINT(nonnull) attr_filter_common(TALLOC_CTX *ctx, unla
 		int relax_filter = inst->relaxed;
 		map_t *map = NULL;
 		fr_pair_list_t tmp_list;
-		fr_pair_t *check_item, *input_item;
+		fr_pair_t *check_item;
 		fr_pair_list_t check_list;
 
 		fr_pair_list_init(&tmp_list);
@@ -284,7 +378,7 @@ static unlang_action_t CC_HINT(nonnull) attr_filter_common(TALLOC_CTX *ctx, unla
 
 			check_item = fr_pair_list_head(&tmp_list);
 		     	if (check_item->da == attr_fall_through) {
-				if (check_item->vp_uint32 == 1) {
+				if (check_item->vp_bool) {
 					fall_through = 1;
 					fr_pair_list_free(&tmp_list);
 					continue;
@@ -322,51 +416,7 @@ static unlang_action_t CC_HINT(nonnull) attr_filter_common(TALLOC_CTX *ctx, unla
 		 *	only if it matches all rules that describe an
 		 *	Idle-Timeout.
 		 */
-		for (input_item = fr_pair_list_head(list);
-		     input_item;
-		     input_item = fr_pair_list_next(list, input_item)) {
-			pass = fail = 0; /* reset the pass,fail vars for each reply item */
-
-			/*
-			 *  Reset the check_item pointer to beginning of the list
-			 */
-			for (check_item = fr_pair_list_head(&check_list);
-			     check_item;
-			     check_item = fr_pair_list_next(&check_list, check_item)) {
-				/*
-				 *  Vendor-Specific is special, and matches any VSA if the
-				 *  comparison is always true.
-				 */
-				if ((check_item->da == attr_vendor_specific) &&
-				    (fr_dict_vendor_num_by_da(input_item->da) != 0) &&
-				    (check_item->op == T_OP_CMP_TRUE)) {
-					pass++;
-					continue;
-				}
-
-				if (input_item->da == check_item->da) {
-					check_pair(request, check_item, input_item, &pass, &fail);
-				}
-			}
-
-			RDEBUG3("Attribute \"%s\" allowed by %i rules, disallowed by %i rules",
-				input_item->da->name, pass, fail);
-			/*
-			 *  Only move attribute if it passed all rules, or if the config says we
-			 *  should copy unmatched attributes ('relaxed' mode).
-			 */
-			if (fail == 0 && (pass > 0 || relax_filter)) {
-				fr_pair_t *prev = fr_pair_list_prev(list, input_item);
-
-				if (!pass) {
-					RDEBUG3("Attribute \"%s\" allowed by relaxed mode", input_item->da->name);
-				}
-				fr_pair_remove(list, input_item);
-				fr_assert(input_item != NULL);
-				fr_pair_append(&output, input_item);
-				input_item = prev; /* Set input_item to previous in the list for outer loop */
-			}
-		}
+		attr_filter_move(request, &check_list, list, ctx, &output, relax_filter);
 
 		/* If we shouldn't fall through, break */
 		if (!fall_through) {
