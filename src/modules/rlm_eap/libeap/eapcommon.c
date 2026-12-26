@@ -63,6 +63,13 @@ RCSID("$Id$")
 #include <freeradius-devel/rad_assert.h>
 #include "eap_types.h"
 
+#ifndef TLS_LENGTH_INCLUDED
+#define TLS_LENGTH_INCLUDED(x) 	(((x) & 0x80) != 0)
+#endif
+#ifndef TLS_OUTER_TLV_INCLUDED
+#define TLS_OUTER_TLV_INCLUDED(x) (((x) & 0x10) != 0)
+#endif
+
 const FR_NAME_NUMBER eap_rcode_table[] = {
 	{ "notfound",		EAP_NOTFOUND		},
 	{ "found",		EAP_OK			},
@@ -300,6 +307,7 @@ eap_packet_raw_t *eap_vp2packet(TALLOC_CTX *ctx, VALUE_PAIR *vps)
 	eap_packet_raw_t *eap_packet;
 	unsigned char *ptr;
 	uint16_t len;
+	size_t data_len;
 	int total_len;
 	vp_cursor_t cursor;
 
@@ -377,6 +385,99 @@ eap_packet_raw_t *eap_vp2packet(TALLOC_CTX *ctx, VALUE_PAIR *vps)
 	while ((i = fr_cursor_next_by_num(&cursor, PW_EAP_MESSAGE, 0, TAG_ANY))) {
 		memcpy(ptr, i->vp_strvalue, i->vp_length);
 		ptr += i->vp_length;
+	}
+
+	/*
+	 *	EAP-Success and EAP-Failure have no type, so there
+	 *	is nothing more to check.
+	 */
+	if (len <= EAP_HEADER_LEN) return eap_packet;
+
+	/*
+	 *	Do additional sanity check for TLS-based EAP types, so
+	 *	that we don't have to do any of that later.
+	 */
+	switch (eap_packet->data[0]) {
+	/*
+	 *    0                   1                   2                   3
+	 *    0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
+	 *   +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+	 *   |     Code      |   Identifier  |            Length             |
+	 *   +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+	 *   |     Type      |   Flags | Ver |        Message Length         :
+	 *   +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+	 *   :         Message Length        |
+	 *
+	 *	Flags are:
+	 *
+	 *       7 6 5 4 3 2 1 0
+	 *      +-+-+-+-+-+-+-+-+
+	 *      |L M S O R R R R|
+	 *      +-+-+-+-+-+-+-+-+
+	 *
+	 *      L = Length included
+	 *      M = More fragments
+	 *      S = EAP-TLS start
+	 *	O = outer TLV length included (4 octets, only for TEAP)
+	 *      R = Reserved
+	 */
+	case PW_EAP_TLS:
+	case PW_EAP_TTLS:
+	case PW_EAP_PEAP:
+	case PW_EAP_FAST:
+		/*
+		 *	len includes the EAP header, but all of the
+		 *	offsets below are into eap_packet->data.
+		 */
+		data_len = len - EAP_HEADER_LEN;	/* len > EAP_HEADER_LEN, checked above */
+
+		if (data_len < 2) {
+			fr_strerror_printf("Malformed EAP packet - packet is too small to contain TLS flags");
+			talloc_free(eap_packet);
+			return NULL;
+		}
+
+		/*
+		 *	Only TEAP uses the O bit, and this version
+		 *	does not support TEAP.
+		 */
+		if (TLS_OUTER_TLV_INCLUDED(eap_packet->data[1])) {
+			fr_strerror_printf("Malformed EAP packet - TLS 'O' bit is set, but EAP method does not use it");
+			talloc_free(eap_packet);
+			return NULL;
+		}
+
+		/*
+		 *	L bit set means we have 4 octets of Length
+		 *	following the flags field.
+		 */
+		if (TLS_LENGTH_INCLUDED(eap_packet->data[1])) {
+			uint32_t tls_len;
+
+			if (data_len < (2 + 4)) {
+				fr_strerror_printf("Malformed EAP packet - TLS 'L' bit is set, but packet is too small to contain 'length' field");
+				talloc_free(eap_packet);
+				return NULL;
+			}
+
+			/*
+			 *	This is arguably wrong... a single TLS
+			 *	record is max 16K in length.  But a
+			 *	TLS message may span multiple TLS
+			 *	records.
+			 */
+			memcpy(&tls_len, eap_packet->data + 2, 4);
+			tls_len = ntohl(tls_len);
+			if (tls_len > 16384) {
+				fr_strerror_printf("Malformed EAP packet - TLS reassembled data length %u (%08x) (will be greater than the TLS maximum record size of 16384 bytes", tls_len, tls_len);
+				talloc_free(eap_packet);
+				return NULL;
+			}
+		}
+		break;
+
+	default:
+		break;
 	}
 
 	return eap_packet;
