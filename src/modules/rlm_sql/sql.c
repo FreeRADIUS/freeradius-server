@@ -271,6 +271,16 @@ unlang_action_t rlm_sql_trunk_query(unlang_result_t *p_result, request_t *reques
 	}
 
 	/*
+	 *	Every query reaches the database through this function.  A query
+	 *	is marked "safe_for" the driver only when its literal text came from
+	 *	the configuration, and every value interpolated into it was escaped.
+	 */
+	if (!fr_value_box_is_safe_for(query_ctx->query, query_ctx->inst->driver)) {
+		if (request) REDEBUG("Refusing to run SQL query which has not been escaped - %pV", query_ctx->query);
+		RETURN_UNLANG_INVALID;
+	}
+
+	/*
 	 *	If the query already has a treq, and that is not in the "init" state
 	 *	then this is part of an ongoing transaction and needs requeuing
 	 *	to submit on the same connection.
