@@ -104,7 +104,12 @@ bool map_cast_from_hex(vp_map_t *map, FR_TOKEN rhs_type, char const *rhs)
 	rlen = data2vp(NULL, NULL, NULL, NULL, da, ptr, len, len, &vp);
 	talloc_free(ptr);
 
-	if (rlen < 0) return false;
+	/*
+	 *	data2vp() can return 0 for empty data, or a positive
+	 *	length for a TLV whose children are all empty.  In
+	 *	both cases it may not create a VP.
+	 */
+	if ((rlen < 0) || !vp) return false;	
 
 	if ((size_t) rlen < len) {
 	free_vp:
