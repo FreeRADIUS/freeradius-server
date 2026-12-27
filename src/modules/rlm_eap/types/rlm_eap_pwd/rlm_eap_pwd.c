@@ -113,8 +113,8 @@ static BN_CTX *pwd_get_bnctx(void)
  * Can we avoid implementing them all? Only if they are provided as hash by some
  * other module, e.g. in SQL or statically in password database.
  *
- * Therefore we select the preprocessing mode by the type of password given if
- * in automatic mode:
+ * Because another module can provide the hash, the server selects the
+ * preprocessing mode by the type of password that the password lookup returns:
  * a) Cleartext-Password or User-Password: None.
  *    If the client only supports a hash (e.g. on Windows it might only have an
  *    NT-Password), do not provide a Cleartext-Password attribute but instead
@@ -127,35 +127,18 @@ static BN_CTX *pwd_get_bnctx(void)
  *                            (RFC 8146)
  *    EAP-Pwd-Password-Prep - constant to transmit to client in prep field
  *
- * Though, there is one issue left. The method needs to be selected in
- * EAP-PWD-ID/Request, that is the first message from server and thus before
- * the client sent its peer-id. This is feasable using the EAP-Identity frame
- * (outer identity); EAP-PWD does transmit its peer-id in plaintext anyway.
- * So we need a toggle for this, in case anybody needs rlm_eap_pwd to use
- * only the peer_id (inner identity). This toogle is an integer to also support
- * setting currently unknown nor not implemented preprocessing methods.
+ * The server sends the preprocessing mode in the EAP-PWD-ID/Request.  The
+ * EAP-PWD-ID/Request is the first message from the server, and the client
+ * has not yet sent its peer_id.  Because the peer_id is not yet available,
+ * the server looks up the password using the EAP-Identity.  rlm_eap has
+ * already checked that the EAP-Identity is the same as the User-Name.  When
+ * the EAP-PWD-ID/Response arrives, the server rejects a peer_id which is not
+ * the same as the User-Name.
  *
- * The toogle is named "prep", is a module configuration item, and accepts the
- * following values:
- *   prep | meaning
- * -------+--------------------------------------------------------------------
- * -1     | [automatic] discover using method described above from EAP-Identity
- *        |             as User-Name before EAP-PWD-Id/Request
- * 0..255 | [static]    Fixed password preprocessing method. Expects virtual
- *        |             server to provide matching password given EAP-PWD
- *        |             peer-id as User-Name. The virtual server is provided
- *        |             with EAP-Pwd-Password-Prep containing the configured
- *        |             prep value.
- * else   | reserved/invalid
- *
- * Attributes to provide Password/Password-Hash and possibly salt.
- *   prep | accepted attributes
- * -------+--------------------------------------------------------------------
- * -1     | see above for automatic discovery
- * 0      | Use Cleartext-Password or give cleartext in EAP-Pwd-Password-Hash
- * 1      | Use NT-Password, Cleartext-Password, User-Password or
- *        | give hashed NT-Password hash in EAP-Pwd-Password-Hash
- * 2..255 | Use EAP-Pwd-Password-Hash and possibly EAP-Pwd-Pasword-Salt.
+ * The peer_id is the identity of the user.  EAP-PWD does not have the
+ * separate anonymous identity of TTLS, PEAP, or TEAP.  When EAP-PWD runs
+ * inside TTLS, PEAP, or TEAP, any anonymous identity is in the outer layer
+ * of the tunnel method.
  *
  * To be able to pass EAP-Pwd-Password-Hash and EAP-Pwd-Password-Salt als hex
  * string, they are decoded as hex if module config option unhex=1 (default).
@@ -167,7 +150,6 @@ static CONF_PARSER pwd_module_config[] = {
 	{ "fragment_size", FR_CONF_OFFSET(PW_TYPE_INTEGER, eap_pwd_t, fragment_size), "1020" },
 	{ "server_id", FR_CONF_OFFSET(PW_TYPE_STRING, eap_pwd_t, server_id), NULL },
 	{ "virtual_server", FR_CONF_OFFSET(PW_TYPE_STRING, eap_pwd_t, virtual_server), NULL },
-	{ "prep", FR_CONF_OFFSET(PW_TYPE_SIGNED, eap_pwd_t, prep), "0" },
 	{ "unhex", FR_CONF_OFFSET(PW_TYPE_SIGNED, eap_pwd_t, unhex), "1" },
 	CONF_PARSER_TERMINATOR
 };
@@ -185,11 +167,6 @@ static int mod_instantiate (CONF_SECTION *cs, void **instance)
 
 	if (inst->fragment_size < 100) {
 		cf_log_err_cs(cs, "Fragment size is too small");
-		return -1;
-	}
-
-	if (inst->prep < -1 || inst->prep > 255) {
-		cf_log_err_cs(cs, "Invalid value for password preparation method: %d", inst->prep);
 		return -1;
 	}
 
@@ -312,7 +289,6 @@ static int fetch_and_process_password(pwd_session_t *session, REQUEST *request, 
 	VALUE_PAIR *vp, *pw;
 	const char *pwbuf;
 	int pw_len;
-	uint8_t nthash[MD4_DIGEST_LENGTH];
 	uint8_t nthashash[MD4_DIGEST_LENGTH];
 	int ret = -1;
 	eap_type_t old_eap_type = 0;
@@ -329,13 +305,6 @@ static int fetch_and_process_password(pwd_session_t *session, REQUEST *request, 
 	fr_pair_value_bstrncpy(fake->username, session->peer_id, session->peer_id_len);
 	fr_pair_add(&fake->packet->vps, fake->username);
 
-	if (inst->prep >= 0) {
-		vp = fr_pair_afrom_num(fake->packet, PW_EAP_PWD_PASSWORD_PREP, 0);
-		rad_assert(vp != NULL);
-		vp->vp_byte = inst->prep;
-		fr_pair_add(&fake->packet->vps, vp);
-	}
-
 	if ((vp = fr_pair_find_by_num(request->config, PW_VIRTUAL_SERVER, 0, TAG_ANY)) != NULL) {
 		fake->server = vp->vp_strvalue;
 	} else if (inst->virtual_server) {
@@ -343,11 +312,15 @@ static int fetch_and_process_password(pwd_session_t *session, REQUEST *request, 
 	} /* else fake->server == request->server */
 
 	if ((vp = fr_pair_find_by_num(request->packet->vps, PW_EAP_TYPE, 0, TAG_ANY)) != NULL) {
-		/* EAP-Type = NAK here if inst->prep == -1.
-		 * But this does not help the virtual server to differentiate
-		 * based on which EAP method was selected, that is to properly
-		 * prepare session-state: for PWD.
-		 * So fake EAP-Type = PWD here for the time of the inner request.
+		/*
+		 * The password lookup runs when the session starts, before
+		 * the client sends any EAP-PWD packet.  EAP-Type then holds
+		 * the type of the EAP response that started the session
+		 * (Identity or NAK), not PWD.  Because EAP-Type does not show
+		 * that the client selected EAP-PWD, the virtual server cannot
+		 * prepare session-state: for EAP-PWD.  The module sets
+		 * EAP-Type = PWD for the password lookup, and restores the
+		 * original value after the password lookup.
 		 */
 		old_eap_type = vp->vp_integer;
 		vp->vp_integer = PW_EAP_PWD;
@@ -391,7 +364,7 @@ static int fetch_and_process_password(pwd_session_t *session, REQUEST *request, 
 		pw = fr_pair_find_by_num(fake->config, PW_USER_PASSWORD, 0, TAG_ANY);
 	}
 
-	if (pw && (inst->prep < 0 || inst->prep == EAP_PWD_PREP_NONE)) {
+	if (pw) {
 		VERIFY_VP(pw);
 		session->prep = EAP_PWD_PREP_NONE;
 
@@ -406,7 +379,7 @@ static int fetch_and_process_password(pwd_session_t *session, REQUEST *request, 
 
 	pw = fr_pair_find_by_num(fake->config, PW_NT_PASSWORD, 0, TAG_ANY);
 
-	if (pw && (inst->prep < 0 || inst->prep == EAP_PWD_PREP_MS)) {
+	if (pw) {
 		VERIFY_VP(pw);
 		session->prep = EAP_PWD_PREP_MS;
 
@@ -425,52 +398,17 @@ static int fetch_and_process_password(pwd_session_t *session, REQUEST *request, 
 		goto success;
 	}
 
-	pw = fr_pair_find_by_num(fake->config, PW_CLEARTEXT_PASSWORD, 0, TAG_ANY);
-	if (!pw) {
-		pw = fr_pair_find_by_num(fake->config, PW_USER_PASSWORD, 0, TAG_ANY);
-	}
-
-	if (pw && inst->prep == EAP_PWD_PREP_MS) {
-		VERIFY_VP(pw);
-		session->prep = EAP_PWD_PREP_NONE;
-
-		RDEBUG("Use Cleartext-Password or User-Password as NT-Password for %s to do pwd authentication",
-			session->peer_id);
-
-		// compute NT-Hash from Cleartext-Password
-		ssize_t len;
-		uint8_t ucs2_password[512];
-		len = fr_utf8_to_ucs2(ucs2_password, sizeof(ucs2_password), pw->vp_strvalue, pw->vp_length);
-		if (len < 0) {
-			ERROR("rlm_eap_pwd: Error converting password to UCS2");
-			goto out;
-		}
-		fr_md4_calc(nthash, ucs2_password, len);
-
-		fr_md4_calc(nthashash, nthash, MD4_DIGEST_LENGTH);
-		pwbuf = (const char*) nthashash;
-		pw_len = MD4_DIGEST_LENGTH;
-
-		goto success;
-	}
-
 	vp = fr_pair_find_by_num(fake->config, PW_EAP_PWD_PASSWORD_PREP, 0, TAG_ANY);
-	if (vp) {
-		VERIFY_VP(vp);
-	}
-	if (vp && inst->prep < 0) {
-		RDEBUG("Use EAP-Pwd-Password-Prep %u for %s to do pwd authentication",
-			vp->vp_byte, session->peer_id);
-		session->prep = vp->vp_byte;
-	} else if (vp && inst->prep != vp->vp_byte) {
-		RDEBUG2("Mismatch of configured password preparation method and provided EAP-Pwd-Password-Prep attribute type for %s",
-			session->peer_id);
-		goto out;
-	} else if (inst->prep < 0) {
+	if (!vp) {
 		RDEBUG2("Missing EAP-Pwd-Password-Prep for %s",
 			session->peer_id);
 		goto out;
 	}
+	VERIFY_VP(vp);
+
+	RDEBUG("Use EAP-Pwd-Password-Prep %u for %s to do pwd authentication",
+		vp->vp_byte, session->peer_id);
+	session->prep = vp->vp_byte;
 
 	pw = fr_pair_find_by_num(fake->config, PW_EAP_PWD_PASSWORD_SALT, 0, TAG_ANY);
 	if (pw) {
@@ -625,27 +563,23 @@ static int mod_session_init (void *instance, eap_handler_t *handler)
 	handler->opaque = session;
 
 	session->token = fr_rand();
-	if (inst->prep < 0) {
-		RDEBUG2("using outer identity %s to configure EAP-PWD", handler->identity);
-		session->peer_id_len = strlen(handler->identity);
-		if (session->peer_id_len >= sizeof(session->peer_id)) {
-			RDEBUG("identity is malformed");
-			return 0;
-		}
-		memcpy(session->peer_id, handler->identity, session->peer_id_len);
-		session->peer_id[session->peer_id_len] = '\0';
+	RDEBUG2("using EAP-Identity %s to configure EAP-PWD", handler->identity);
+	session->peer_id_len = strlen(handler->identity);
+	if (session->peer_id_len >= sizeof(session->peer_id)) {
+		RDEBUG("identity is malformed");
+		return 0;
+	}
+	memcpy(session->peer_id, handler->identity, session->peer_id_len);
+	session->peer_id[session->peer_id_len] = '\0';
 
-		/*
-		 * make fake request to get the password for the usable ID
-		 * in order to identity prep
-		 */
-		if (fetch_and_process_password(session, handler->request, inst, bnctx) < 0) {
-			RDEBUG("failed to find password for %s to do pwd authentication (init)",
-				session->peer_id);
-			return 0;
-		}
-	} else {
-		session->prep = inst->prep;
+	/*
+	 * make fake request to get the password for the usable ID
+	 * in order to identity prep
+	 */
+	if (fetch_and_process_password(session, handler->request, inst, bnctx) < 0) {
+		RDEBUG("failed to find password for %s to do pwd authentication (init)",
+			session->peer_id);
+		return 0;
 	}
 
 	/*
@@ -675,6 +609,7 @@ static int mod_process(void *arg, eap_handler_t *handler)
 	pwd_hdr *hdr;
 	pwd_id_packet_t *packet;
 	REQUEST *request;
+	VALUE_PAIR *vp;
 	eap_packet_t *response;
 	EAP_DS *eap_ds;
 	size_t in_len, peer_id_len;
@@ -838,33 +773,19 @@ static int mod_process(void *arg, eap_handler_t *handler)
 		}
 		peer_id = packet->identity;
 
-		if (inst->prep >= 0) {
-			/*
-			 * make fake request to get the password for the usable ID
-			 */
-
-			session->peer_id_len = peer_id_len;
-			memcpy(session->peer_id, peer_id, peer_id_len);
-			session->peer_id[peer_id_len] = '\0';
-
-			if (fetch_and_process_password(session, request, inst, bnctx) < 0) {
-				RDEBUG2("failed to find password for %s to do pwd authentication",
-				session->peer_id);
-				return 0;
-			}
-		} else {
-			/* verify inner identity == outer identity */
-			if (session->peer_id_len != peer_id_len ||
-			    memcmp(session->peer_id, peer_id, peer_id_len) != 0) {
-				char buf[sizeof(session->peer_id)];
-				memcpy(buf, peer_id, peer_id_len);
-				buf[peer_id_len] = '\0';
-
-				RDEBUG2("inner identity(peer_id) %s does not match outer identity %s",
-				buf, session->peer_id);
-				return 0;
-			}
-			RDEBUG2("inner identity matched for %s", session->peer_id);
+		/*
+		 *	The server looked up the password with the
+		 *	EAP-Identity, and rlm_eap has already checked
+		 *	that the EAP-Identity is the same as the
+		 *	User-Name.  Reject a peer_id which is not the
+		 *	same as the User-Name.
+		 */
+		vp = fr_pair_find_by_num(request->packet->vps, PW_USER_NAME, 0, TAG_ANY);
+		if (!vp || (vp->vp_length != peer_id_len) ||
+		    (memcmp(vp->vp_strvalue, peer_id, peer_id_len) != 0)) {
+			REDEBUG("Rejecting EAP-PWD-ID/Response, peer_id does not match User-Name %s",
+				vp ? vp->vp_strvalue : "");
+			return 0;
 		}
 
 		/*
