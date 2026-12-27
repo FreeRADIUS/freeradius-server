@@ -228,7 +228,7 @@ static ssize_t xlat_a(void *instance, REQUEST *request, char const *fmt, char *o
 	int async_id;
 
 	/* This has to be on the heap, because threads. */
-	ubres = talloc(inst, struct ub_result *);
+	ubres = talloc(NULL, struct ub_result *);
 
 	/* Used and thus impossible value from heap to designate incomplete */
 	*ubres = (void *)instance;
@@ -270,7 +270,7 @@ static ssize_t xlat_aaaa(void *instance, REQUEST *request, char const *fmt, char
 	int async_id;
 
 	/* This has to be on the heap, because threads. */
-	ubres = talloc(inst, struct ub_result *);
+	ubres = talloc(NULL, struct ub_result *);
 
 	/* Used and thus impossible value from heap to designate incomplete */
 	*ubres = (void *)instance;
@@ -310,7 +310,7 @@ static ssize_t xlat_ptr(void *instance, REQUEST *request, char const *fmt, char 
 	int async_id;
 
 	/* This has to be on the heap, because threads. */
-	ubres = talloc(inst, struct ub_result *);
+	ubres = talloc(NULL, struct ub_result *);
 
 	/* Used and thus impossible value from heap to designate incomplete */
 	*ubres = (void *)instance;
