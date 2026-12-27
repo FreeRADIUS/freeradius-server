@@ -30,6 +30,8 @@ RCSID("$Id$")
 #include <freeradius-devel/rfc3580.h>
 #include <freeradius-devel/rad_assert.h>
 
+#include <sys/stat.h>
+
 #include <openssl/ssl.h>
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
@@ -252,27 +254,41 @@ static rlm_rcode_t CC_HINT(nonnull) mod_authorize(void * instance, REQUEST *requ
 	return RLM_MODULE_OK;
 }
 
-static rlm_dpsk_cache_t *dpsk_cache_find(REQUEST *request, rlm_dpsk_t const *inst, uint8_t *buffer, size_t buflen, VALUE_PAIR *ssid, uint8_t const *mac)
+/*
+ *	The mutex protects the tree, the list, and the memory of all
+ *	entries.  Another thread can delete an entry as soon as the
+ *	mutex is released, so the caller gets a copy.
+ */
+static rlm_dpsk_cache_t *dpsk_cache_find(REQUEST *request, rlm_dpsk_t *inst, uint8_t *buffer, size_t buflen, VALUE_PAIR *ssid, uint8_t const *mac)
 {
-	rlm_dpsk_cache_t *entry, my_entry;
+	rlm_dpsk_cache_t *entry, *copy = NULL, my_entry;
 
 	memcpy(my_entry.mac, mac, sizeof(my_entry.mac));
 	memcpy(&my_entry.ssid, &ssid->vp_octets, sizeof(my_entry.ssid)); /* const issues */
 	my_entry.ssid_len = ssid->vp_length;
 
+	PTHREAD_MUTEX_LOCK(&inst->mutex);
 	entry = rbtree_finddata(inst->cache, &my_entry);
-	if (entry) {
-		if (entry->expires > request->timestamp) {
-			RDEBUG3("Cache entry found");
-			memcpy(buffer, entry->pmk, buflen);
-			return entry;
-		}
-
+	if (entry && (entry->expires <= request->timestamp)) {
 		RDEBUG3("Cache entry has expired");
 		rbtree_deletebydata(inst->cache, entry);
+		entry = NULL;
 	}
 
-	return NULL;
+	if (entry) {
+		RDEBUG3("Cache entry found");
+		memcpy(buffer, entry->pmk, buflen);
+
+		MEM(copy = talloc_zero(request, rlm_dpsk_cache_t));
+		MEM(copy->identity = talloc_strdup(copy, entry->identity));
+		MEM(copy->psk = talloc_memdup(copy, entry->psk, entry->psk_len));
+		copy->psk_len = entry->psk_len;
+		copy->have_vlan = entry->have_vlan;
+		copy->vlan_id = entry->vlan_id;
+	}
+	PTHREAD_MUTEX_UNLOCK(&inst->mutex);
+
+	return copy;
 }
 
 
@@ -453,6 +469,16 @@ static rlm_rcode_t CC_HINT(nonnull) mod_authenticate(void *instance, REQUEST *re
 		return RLM_MODULE_FAIL;
 	}
 
+	/*
+	 *	fr_hex2bin() stops after 12 characters, and ignores the
+	 *	rest of the string.  The User-Name can be used in a
+	 *	dynamic filename, so it must be only the MAC address.
+	 */
+	if (vp->vp_length != 12) {
+		RDEBUG("&User-Name is not a recognizable hex MAC address");
+		return RLM_MODULE_FAIL;
+	}
+
 	len = fr_hex2bin(s_mac, sizeof(s_mac), vp->vp_strvalue, vp->vp_length);
 	if (len != 6) {
 		RDEBUG("&User-Name is not a recognizable hex MAC address");
@@ -524,8 +550,22 @@ static rlm_rcode_t CC_HINT(nonnull) mod_authenticate(void *instance, REQUEST *re
 	 *	PMK calculation in many situations, as that can be
 	 *	expensive.
 	 */
-	if (inst->cache) {
+	if (inst->cache && !fr_pair_find_by_num(request->config, PW_PAIRWISE_MASTER_KEY, 0, TAG_ANY)) {
 		entry = dpsk_cache_find(request, inst, pmk, sizeof(pmk), vp_ssid, s_mac);
+
+		/*
+		 *	The database has the current PSK.  If it is
+		 *	not the cached one, then that was changed.
+		 */
+		vp_psk = fr_pair_find_by_num(request->config, PW_PRE_SHARED_KEY, 0, TAG_ANY);
+		if (entry && vp_psk &&
+		    ((entry->psk_len != vp_psk->vp_length) ||
+		     (memcmp(entry->psk, vp_psk->vp_strvalue, entry->psk_len) != 0))) {
+			RDEBUG("Cached PSK is not &control:Pre-Shared-Key - ignoring it");
+			TALLOC_FREE(entry);
+		}
+		vp_psk = NULL;
+
 		if (entry) {
 			psk_identity = entry->identity;
 			psk = entry->psk;
@@ -604,6 +644,7 @@ stage2:
 		char token_mac[256];
 		char token_vlan[64];
 		char buffer[1024];
+		struct stat file_stat;
 
 		if (inst->dynamic) {
 			if (radius_xlat(filename_buffer, sizeof(filename_buffer),
@@ -612,11 +653,6 @@ stage2:
 			}
 
 			filename = filename_buffer;
-
-			if (!cf_file_check(inst->cs, filename, true)) {
-				RDEBUG("Cannot open %s", filename);
-				return RLM_MODULE_FAIL;
-			}
 
 		} else {
 			fr_assert(filename == inst->filename);
@@ -628,6 +664,29 @@ stage2:
 		if (!fp) {
 			REDEBUG("Failed opening %s - %s", filename, fr_syserror(errno));
 			return RLM_MODULE_FAIL;
+		}
+
+		/*
+		 *	Don't use cf_file_check() for a dynamic filename.
+		 *	It adds the file to a list which is shared by all
+		 *	threads, and keeps a pointer to our filename buffer.
+		 *	Check the open file, so that the file can't be
+		 *	changed between the check and the open.
+		 */
+		if (inst->dynamic) {
+			if (fstat(fileno(fp), &file_stat) < 0) {
+				REDEBUG("Failed checking %s - %s", filename, fr_syserror(errno));
+				fclose(fp);
+				return RLM_MODULE_FAIL;
+			}
+
+#ifdef S_IWOTH
+			if ((file_stat.st_mode & S_IWOTH) != 0) {
+				REDEBUG("File %s is globally writable.  Refusing to use it", filename);
+				fclose(fp);
+				return RLM_MODULE_FAIL;
+			}
+#endif
 		}
 
 stage2a:
@@ -777,12 +836,12 @@ make_digest:
 
 		/*
 		 *	Found a cached entry, but it didn't match.  Go
-		 *	check external PMK / PSK.
+		 *	check external PMK / PSK.  The entry stays in
+		 *	the cache until another PSK has been verified.
 		 */
 		if (stage == 0) {
 			fr_assert(entry != NULL);
-			rbtree_deletebydata(inst->cache, entry); /* locks and unlinks the entry */
-			entry = NULL;
+			TALLOC_FREE(entry);
 			goto stage1;
 		}
 
@@ -838,84 +897,79 @@ make_digest:
 
 	/*
 	 *	Extend the lifetime of the cache entry, or add the
-	 *	cache entry if necessary.  We only add / update the
-	 *	cache entry if the PSK was not found in a VP.
+	 *	cache entry if necessary.
 	 *
 	 *	If the caller gave us only a PMK, then don't cache anything.
 	 */
 	if (inst->cache && psk && psk_identity) {
-		rlm_dpsk_cache_t my_entry;
+		rlm_dpsk_cache_t my_entry, *cached;
 
-		/*
-		 *	We've found an entry. Just update it.
-		 */
-		if (entry) goto update_entry;
-
-		/*
-		 *	No cached entry, or the PSK in the cached
-		 *	entry didn't match.  We need to create one.
-		 */
 		memcpy(my_entry.mac, s_mac, sizeof(my_entry.mac));
 		memcpy(&my_entry.ssid, &vp_ssid->vp_octets, sizeof(my_entry.ssid)); /* const ptr issues */
 		my_entry.ssid_len = vp_ssid->vp_length;
 
-		entry = rbtree_finddata(inst->cache, &my_entry);
-		if (!entry) {
+		PTHREAD_MUTEX_LOCK(&inst->mutex);
+		cached = rbtree_finddata(inst->cache, &my_entry);
+
+		/*
+		 *	The PSK of this device was changed.
+		 */
+		if (cached &&
+		    ((cached->psk_len != psk_len) || (memcmp(cached->psk, psk, psk_len) != 0) ||
+		     (strcmp(cached->identity, psk_identity) != 0))) {
+			rbtree_deletebydata(inst->cache, cached); /* unlinks the entry */
+			cached = NULL;
+		}
+
+		if (!cached) {
 			/*
-			 *	Maybe there are oo many entries in the
+			 *	Maybe there are too many entries in the
 			 *	cache.  If so, delete the oldest one.
 			 */
-			if (rbtree_num_elements(inst->cache) > inst->cache_size) {
-				PTHREAD_MUTEX_LOCK(&inst->mutex);
-				entry = fr_dlist_head(&inst->head);
-				PTHREAD_MUTEX_UNLOCK(&inst->mutex);
-
-				rbtree_deletebydata(inst->cache, entry); /* locks and unlinks the entry */
+			if (rbtree_num_elements(inst->cache) >= inst->cache_size) {
+				cached = fr_dlist_head(&inst->head);
+				if (cached) rbtree_deletebydata(inst->cache, cached); /* unlinks the entry */
 			}
 
-			MEM(entry = talloc_zero(inst->cache, rlm_dpsk_cache_t));
+			MEM(cached = talloc_zero(inst->cache, rlm_dpsk_cache_t));
 
-			memcpy(entry->mac, s_mac, sizeof(entry->mac));
-			memcpy(entry->pmk, pmk, sizeof(entry->pmk));
+			memcpy(cached->mac, s_mac, sizeof(cached->mac));
+			memcpy(cached->pmk, pmk, sizeof(cached->pmk));
 
-			fr_dlist_entry_init(&entry->dlist);
-			entry->inst = inst;
+			fr_dlist_entry_init(&cached->dlist);
+			cached->inst = inst;
 
 			/*
 			 *	Save the SSID, PSK, and PSK identity in the cache entry.
 			 */
-			MEM(entry->ssid = talloc_memdup(entry, vp_ssid->vp_octets, vp_ssid->vp_length));
-			entry->ssid_len = vp_ssid->vp_length;
+			MEM(cached->ssid = talloc_memdup(cached, vp_ssid->vp_octets, vp_ssid->vp_length));
+			cached->ssid_len = vp_ssid->vp_length;
 
-			MEM(entry->psk = talloc_memdup(entry, psk, psk_len));
-			entry->psk_len = psk_len;
-			entry->have_vlan = have_vlan;
-			entry->vlan_id = vlan_id;
+			MEM(cached->psk = talloc_memdup(cached, psk, psk_len));
+			cached->psk_len = psk_len;
+			cached->have_vlan = have_vlan;
+			cached->vlan_id = vlan_id;
 
-			entry->identity_len = strlen(psk_identity);
-			MEM(entry->identity = talloc_memdup(entry, psk_identity, entry->identity_len));
+			MEM(cached->identity = talloc_strdup(cached, psk_identity));
+			cached->identity_len = strlen(psk_identity);
 
-			/*
-			 *	Cache it.
-			 */
-			if (!rbtree_insert(inst->cache, entry)) {
-				TALLOC_FREE(entry);
-				goto update_attributes;
+			if (!rbtree_insert(inst->cache, cached)) {
+				TALLOC_FREE(cached);
+			} else {
+				RDEBUG3("Cache entry saved");
 			}
-			RDEBUG3("Cache entry saved");
 		}
 
-	update_entry:
-		PTHREAD_MUTEX_LOCK(&inst->mutex);
-		have_vlan = entry->have_vlan;
-		vlan_id = entry->vlan_id;
-		entry->expires = request->timestamp + inst->cache_lifetime;
-		fr_dlist_entry_unlink(&entry->dlist);
-		fr_dlist_insert_tail(&inst->head, &entry->dlist);
+		if (cached) {
+			have_vlan = cached->have_vlan;
+			vlan_id = cached->vlan_id;
+			cached->expires = request->timestamp + inst->cache_lifetime;
+			fr_dlist_entry_unlink(&cached->dlist);
+			fr_dlist_insert_tail(&inst->head, &cached->dlist);
+		}
 		PTHREAD_MUTEX_UNLOCK(&inst->mutex);
 	}
 
-update_attributes:
 	/*
 	 *	Always add the various attributes to the reply.
 	 */
@@ -1071,9 +1125,8 @@ static void free_cache_entry(void *data)
 {
 	rlm_dpsk_cache_t *entry = (rlm_dpsk_cache_t *) data;
 
-	PTHREAD_MUTEX_LOCK(&entry->inst->mutex);
+	/* the caller has locked the mutex */
 	fr_dlist_entry_unlink(&entry->dlist);
-	PTHREAD_MUTEX_UNLOCK(&entry->inst->mutex);
 
 	talloc_free(entry);
 }
@@ -1094,7 +1147,7 @@ static int mod_instantiate(CONF_SECTION *conf, void *instance)
 	FR_INTEGER_BOUND_CHECK("cache_lifetime", inst->cache_lifetime, <=, (7 * 86400));
 	FR_INTEGER_BOUND_CHECK("cache_lifetime", inst->cache_lifetime, >=, 3600);
 
-	inst->cache = rbtree_create(inst, cmp_cache_entry, free_cache_entry, RBTREE_FLAG_LOCK);
+	inst->cache = rbtree_create(inst, cmp_cache_entry, free_cache_entry, 0);
 	if (!inst->cache) {
 		cf_log_err_cs(conf, "Failed creating internal cache");
 		return -1;
