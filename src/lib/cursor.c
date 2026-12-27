@@ -162,6 +162,7 @@ VALUE_PAIR *fr_cursor_next_by_num(vp_cursor_t *cursor, unsigned int attr, unsign
 	     i = i->next) {
 		VERIFY_VP(i);
 		if ((i->da->attr == attr) && (i->da->vendor == vendor) &&
+		    !i->da->flags.is_unknown &&
 		    (!i->da->flags.has_tag || TAG_EQ(tag, i->tag))) {
 			break;
 		}

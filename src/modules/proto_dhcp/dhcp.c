@@ -1197,7 +1197,7 @@ int fr_dhcp_decode(RADIUS_PACKET *packet)
 		 *	DHCP-Message-Type is request
 		 */
 		vp = fr_pair_find_by_num(head, 53, DHCP_MAGIC_VENDOR, TAG_ANY);
-		if (vp && (vp->da->type == PW_TYPE_BYTE) && (vp->vp_byte == 3)) {
+		if (vp && (vp->vp_byte == 3)) {
 			/*
 			 *	Vendor is "MSFT 98"
 			 */
@@ -1234,18 +1234,13 @@ int fr_dhcp_decode(RADIUS_PACKET *packet)
 
 	/*
 	 *	First look for Relay-Link-Selection - option 82, suboption 5
-	 *
-	 *	"raw" options keep the same number, but use the 'octets' data type.
 	 */
 	netaddr = fr_pair_find_by_num(head, (82 | (5 << 8)), DHCP_MAGIC_VENDOR, TAG_ANY);
-	if (netaddr && (netaddr->da->type != PW_TYPE_IPV4_ADDR)) netaddr = NULL;
-
 	if (!netaddr) {
 		/*
 		 *	Next try Subnet-Selection-Option - option 118
 		 */
 		netaddr = fr_pair_find_by_num(head, 118, DHCP_MAGIC_VENDOR, TAG_ANY);
-		if (netaddr && (netaddr->da->type != PW_TYPE_IPV4_ADDR)) netaddr = NULL;
 	}
 	if (!netaddr) {
 		if (giaddr != htonl(INADDR_ANY)) {
@@ -1286,13 +1281,6 @@ int fr_dhcp_decode(RADIUS_PACKET *packet)
 	 */
 	maxms = fr_pair_find_by_num(packet->vps, 57, DHCP_MAGIC_VENDOR, TAG_ANY);
 	mtu = fr_pair_find_by_num(packet->vps, 26, DHCP_MAGIC_VENDOR, TAG_ANY);
-
-	/*
-	 *	Options with the wrong length are "raw" octets.  Their
-	 *	value is a pointer, and not a number.
-	 */
-	if (maxms && (maxms->da->type != PW_TYPE_SHORT)) maxms = NULL;
-	if (mtu && (mtu->da->type != PW_TYPE_SHORT)) mtu = NULL;
 
 	if (mtu && (mtu->vp_short < DEFAULT_PACKET_SIZE)) {
 		fr_strerror_printf("DHCP Fatal: Client says MTU is smaller than minimum permitted by the specification");

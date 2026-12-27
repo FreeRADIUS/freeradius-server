@@ -225,6 +225,8 @@ static rlm_rcode_t CC_HINT(nonnull) mod_accounting(void *instance, REQUEST *requ
 	for (vp = fr_cursor_init(&cursor, &request->packet->vps);
 	     vp;
 	     vp = fr_cursor_next(&cursor)) {
+		if (vp->da->flags.is_unknown) continue; /* ignore raw attributes */
+
 		if (!vp->da->vendor) switch (vp->da->attr) {
 		case PW_LOGIN_IP_HOST:
 		case PW_FRAMED_IP_ADDRESS:
