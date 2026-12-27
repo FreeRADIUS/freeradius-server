@@ -356,6 +356,25 @@ static VALUE_PAIR *diameter2vp(REQUEST *request, REQUEST *fake, SSL *ssl,
 		da = dict_attrbyvalue(attr, vendor);
 		if (!da) goto raw;
 
+		/*
+		 *	A VP must never have a "combo" type.  Pick the
+		 *	IPv4 or IPv6 variant by the length, as data2vp()
+		 *	does.
+		 */
+		if (da->type == PW_TYPE_COMBO_IP_ADDR) {
+			if (size == 4) {
+				da = dict_attrbytype(attr, vendor, PW_TYPE_IPV4_ADDR);
+			} else if (size == 16) {
+				da = dict_attrbytype(attr, vendor, PW_TYPE_IPV6_ADDR);
+			} else {
+				goto raw;
+			}
+			if (!da) goto raw;
+
+		} else if (da->type == PW_TYPE_COMBO_IP_PREFIX) {
+			goto raw;
+		}
+
 		vp = fr_pair_afrom_da(packet, da);
 		if (!vp) {
 			RDEBUG2("Failure in creating VP");
