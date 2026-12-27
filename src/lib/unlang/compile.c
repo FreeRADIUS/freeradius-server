@@ -1449,8 +1449,15 @@ unlang_t *unlang_compile_children(unlang_group_t *g, unlang_compile_ctx_t *unlan
 		 *	conditions.
 		 */
 		switch (single->type) {
-		case UNLANG_TYPE_ELSIF:
 		case UNLANG_TYPE_IF:
+			/*
+			 *	An "if" or "elsif" which is always taken is omitted, and therefore cannot
+			 *	have a trailing "elsif" of "else".
+			 */
+			skip_else = NULL;
+			FALL_THROUGH;
+
+		case UNLANG_TYPE_ELSIF:
 			was_if = true;
 
 			{
@@ -1466,19 +1473,13 @@ unlang_t *unlang_compile_children(unlang_group_t *g, unlang_compile_ctx_t *unlan
 				if (gext->is_truthy) {
 					if (gext->value) {
 						skip_else = single->debug_name;
-					} else {
+
+					} else if (single->type == UNLANG_TYPE_ELSIF) {
 						/*
-						 *	If this came from compile_single, then it will already
-						 *	have a number and be in the tree.
+						 *	Omit an "elsif" which never matches, and remove it
+						 *	from the instruction tree if it was added by compile_single().
 						 */
 						if (single->number) fr_rb_remove(NULL, unlang_instruction_tree, single);
-
-						/*
-						 *	The condition never
-						 *	matches, so we can
-						 *	avoid putting it into
-						 *	the unlang tree.
-						 */
 						talloc_free(single);
 						continue;
 					}

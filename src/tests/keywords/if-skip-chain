@@ -1,0 +1,82 @@
+#
+# PRE: if if-else if-elsif if-skip
+#
+#  A condition which is always "true" skips only the "elsif" and "else"
+#  of its own chain.  A new "if" starts a new chain.
+#
+#  A condition which is always "false" is still the head of its chain, so
+#  its "elsif" and "else" are not attached to an earlier "if".
+#
+string result
+
+result := ""
+
+#
+#  The line above clears any "skip" state, so this block checks only that
+#  the "else" stays with the "if" which is never taken.
+#
+#  An "if" which is taken at run time, followed by an "if" which is never taken.
+#
+if (User-Name == "bob") {
+	result += "a"
+}
+
+if (false) {
+	test_fail
+} else {
+	result += "b"
+}
+
+#
+#  An "if" which is always taken, followed by a new chain.
+#
+if (true) {
+	result += "c"
+}
+
+if (User-Name == "alice") {
+	test_fail
+} else {
+	result += "d"
+}
+
+#
+#  An "if" which is always taken, followed by an "if" which is never taken.
+#
+if (true) {
+	result += "e"
+}
+
+if (false) {
+	test_fail
+} else {
+	result += "f"
+}
+
+#
+#  An "elsif" which is never taken is removed, and the "else" stays with its "if".
+#
+if (User-Name == "alice") {
+	test_fail
+} elsif (false) {
+	test_fail
+} else {
+	result += "g"
+}
+
+#
+#  An "if" which is never taken, followed by an "elsif" which is taken at run time.
+#
+if (false) {
+	test_fail
+} elsif (User-Name == "bob") {
+	result += "h"
+} else {
+	test_fail
+}
+
+if (result != "abcdefgh") {
+	test_fail
+}
+
+success
