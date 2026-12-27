@@ -183,7 +183,7 @@ static int CC_HINT(nonnull) rad_check_password(REQUEST *request)
 	    !request->password->da->vendor && (request->password->da->attr == PW_USER_PASSWORD) &&
 	    (request->password->vp_length > 0) &&
 	    (strlen(request->password->vp_strvalue) != request->password->length)) {
-		rad_authlog("Login incorrect - password has embedded NUL bytes (zero) in it.",
+		rad_authlog("Login incorrect - User-Password has embedded NUL bytes (zero) in it.",
 			    request, 0);
 		return -2;
 	}
@@ -455,6 +455,15 @@ int rad_authenticate(REQUEST *request)
 	int		result;
 	char		autz_retry = 0;
 	int		autz_type = 0;
+
+	if (request->username &&
+	    !request->username->da->vendor && (request->username->da->attr == PW_USER_NAME) &&
+	    (request->username->vp_length > 0) &&
+	    (strlen(request->username->vp_strvalue) != request->username->length)) {
+		rad_authlog("Login incorrect - User-Name has embedded NUL bytes (zero) in it.",
+			    request, 0);
+		return -2;
+	}
 
 #ifdef WITH_PROXY
 	/*
