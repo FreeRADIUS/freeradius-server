@@ -1169,9 +1169,11 @@ int dict_addattr(char const *name, int attr, unsigned int vendor, PW_TYPE type,
 
 		memcpy(v4, n, sizeof(*v4) + namelen);
 		v4->type = PW_TYPE_IPV4_ADDR;
+		v4->flags.length = 4;
 
 		memcpy(v6, n, sizeof(*v6) + namelen);
 		v6->type = PW_TYPE_IPV6_ADDR;
+		v6->flags.length = 16;
 		if (!fr_hash_table_replace(attributes_combo, v4)) {
 			fr_strerror_printf("Failed inserting attribute name %s - IPv4", name);
 			return -1;
