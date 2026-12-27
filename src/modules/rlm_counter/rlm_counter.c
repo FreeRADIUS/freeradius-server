@@ -168,7 +168,9 @@ static int counter_cmp(void *instance, UNUSED REQUEST *req, VALUE_PAIR *request,
 	ASSIGN(key_datum.dptr,key_vp->vp_strvalue);
 	key_datum.dsize = key_vp->vp_length;
 
+	pthread_mutex_lock(&inst->mutex);
 	count_datum = gdbm_fetch(inst->gdbm, key_datum);
+	pthread_mutex_unlock(&inst->mutex);
 
 	if (!count_datum.dptr) {
 		return -1;
@@ -559,16 +561,18 @@ static rlm_rcode_t CC_HINT(nonnull) mod_accounting(void *instance, REQUEST *requ
 	 *	Before doing anything else, see if we have to reset
 	 *	the counters.
 	 */
+	pthread_mutex_lock(&inst->mutex);
 	if (inst->reset_time && (inst->reset_time <= request->timestamp)) {
 		RDEBUG("Time to reset the database");
 		inst->last_reset = inst->reset_time;
 		find_next_reset(inst,request->timestamp);
-		pthread_mutex_lock(&inst->mutex);
 		rcode = reset_db(inst);
-		pthread_mutex_unlock(&inst->mutex);
-		if (rcode != RLM_MODULE_OK)
+		if (rcode != RLM_MODULE_OK) {
+			pthread_mutex_unlock(&inst->mutex);
 			return rcode;
+		}
 	}
+	pthread_mutex_unlock(&inst->mutex);
 	/*
 	 * Check if we need to watch out for a specific service-type. If yes then check it
 	 */
@@ -711,18 +715,19 @@ static rlm_rcode_t CC_HINT(nonnull) mod_authorize(void *instance, REQUEST *reque
 	 *	Before doing anything else, see if we have to reset
 	 *	the counters.
 	 */
+	pthread_mutex_lock(&inst->mutex);
 	if (inst->reset_time && (inst->reset_time <= request->timestamp)) {
 		rlm_rcode_t rcode2;
 
 		inst->last_reset = inst->reset_time;
 		find_next_reset(inst,request->timestamp);
-		pthread_mutex_lock(&inst->mutex);
 		rcode2 = reset_db(inst);
-		pthread_mutex_unlock(&inst->mutex);
 		if (rcode2 != RLM_MODULE_OK) {
+			pthread_mutex_unlock(&inst->mutex);
 			return rcode2;
 		}
 	}
+	pthread_mutex_unlock(&inst->mutex);
 
 
 	/*
