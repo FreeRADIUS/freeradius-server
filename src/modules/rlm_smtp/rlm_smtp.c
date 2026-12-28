@@ -792,12 +792,12 @@ static unlang_action_t CC_HINT(nonnull(1,2)) mod_authenticate(unlang_result_t *p
 		RETURN_UNLANG_INVALID;
 	}
 
-	if (env_data->username.type != FR_TYPE_STRING || (env_data->username.vb_length == 0)) {
+	if (!fr_value_box_is_safe_for_c(&env_data->username)) {
 		RWARN("\"%s\" is required for authentication", env_data->username_tmpl->name);
 		RETURN_UNLANG_INVALID;
 	}
 
-	if (env_data->password.type != FR_TYPE_STRING || (env_data->password.vb_length == 0)) {
+	if (!fr_value_box_is_safe_for_c(&env_data->password)) {
 		RWARN("\"%s\" is required for authentication", env_data->password_tmpl->name);
 		RETURN_UNLANG_INVALID;
 	}

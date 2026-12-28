@@ -257,6 +257,15 @@ int rad_filename_box_escape(fr_value_box_t *vb, UNUSED void *uxtc)
 
 	if (vb->vb_length == 0) return 0;
 
+	/*
+	 *	rad_filename_escape() stops at the first NUL, and the rest of
+	 *	the string would be silently dropped from the file name.
+	 */
+	if ((vb->type == FR_TYPE_STRING) && !fr_value_box_is_safe_for_c(vb)) {
+		fr_strerror_const("File name contains a NUL byte");
+		return -1;
+	}
+
 	fr_assert(!fr_value_box_is_safe_for(vb, rad_filename_box_escape));
 
 	/*

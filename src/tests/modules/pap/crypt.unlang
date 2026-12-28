@@ -1,0 +1,15 @@
+#
+#  Check that crypt() supports this hash, so that the crypt_nul test
+#  fails for the right reason.  The hash is crypt("a", "ab").
+#
+if (User-Name == 'test') {
+	User-Password := 'a'
+	control.Password.Crypt := 'abxxB7HlIeckU'
+
+	pap.authenticate
+	if (!ok) {
+		test_fail
+	} else {
+		test_pass
+	}
+}

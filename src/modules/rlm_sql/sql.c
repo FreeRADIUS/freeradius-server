@@ -265,8 +265,8 @@ unlang_action_t rlm_sql_trunk_query(unlang_result_t *p_result, request_t *reques
 	fr_assert(query_ctx->trunk);
 
 	/* There's no query to run, return an error */
-	if (query_ctx->query->vb_length == 0) {
-		if (request) REDEBUG("Zero length query");
+	if (!fr_value_box_is_safe_for_c(query_ctx->query)) {
+		if (request) REDEBUG("Query is empty or contains a NUL byte");
 		RETURN_UNLANG_INVALID;
 	}
 

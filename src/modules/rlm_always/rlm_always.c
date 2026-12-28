@@ -90,7 +90,7 @@ static xlat_action_t always_xlat(TALLOC_CTX *ctx, fr_dcursor_t *out,
 		p = fr_table_str_by_value(rcode_table, mi->rcode, "<invalid>");
 	}
 
-	if (!in_head || in_head->vb_length == 0) goto done;
+	if (!in_head || !fr_value_box_is_safe_for_c(in_head)) goto done;
 	status = in_head->vb_strvalue;
 
 	/*

@@ -51,7 +51,7 @@ if (Module-Failure-Message != "Invalid / unsupported DNS query type") {
 result_string := ''
 result_string := %dns(%{result_string}, 'A')
 
-if (Module-Failure-Message != "Can't resolve zero length host") {
+if (Module-Failure-Message != "Can't resolve a host name which is empty or contains a NUL byte") {
 	test_fail
 }
 

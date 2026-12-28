@@ -1005,8 +1005,8 @@ static xlat_action_t ldap_group_xlat(TALLOC_CTX *ctx, fr_dcursor_t *out, xlat_ct
 
 	RDEBUG2("Searching for user in group \"%pV\"", group_vb);
 
-	if (group_vb->vb_length == 0) {
-		REDEBUG("Cannot do comparison (group name is empty)");
+	if (!fr_value_box_is_safe_for_c(group_vb)) {
+		REDEBUG("Cannot do comparison (group name is empty or contains a NUL byte)");
 		return XLAT_ACTION_FAIL;
 	}
 

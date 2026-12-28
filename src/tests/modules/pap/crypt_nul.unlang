@@ -1,0 +1,25 @@
+#
+#  crypt() stops at the first NUL byte, so "a\0b" would match the hash of "a".
+#  rlm_pap has to refuse the password instead.  The hash is crypt("a", "ab").
+#
+if (User-Name == 'test') {
+	User-Password := %cast('string', 0x610062)
+	control.Password.Crypt := 'abxxB7HlIeckU'
+
+	if (%length(User-Password) != 3) {
+		test_fail
+	}
+
+	pap.authenticate {
+		invalid = 1
+	}
+	#
+	#  The "invalid" result would otherwise reject the request.
+	#
+	if (invalid) {
+		ok
+		test_pass
+	} else {
+		test_fail
+	}
+}

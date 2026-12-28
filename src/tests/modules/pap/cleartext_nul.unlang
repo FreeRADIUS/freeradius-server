@@ -1,0 +1,19 @@
+#
+#  A cleartext password may contain a NUL byte.  The comparison uses the
+#  length of the password, so the whole password is checked.
+#
+if (User-Name == 'test') {
+	User-Password := %cast('string', 0x610062)
+	control.Password.Cleartext := %cast('string', 0x610062)
+
+	if (%length(User-Password) != 3) {
+		test_fail
+	}
+
+	pap.authenticate
+	if (!ok) {
+		test_fail
+	} else {
+		test_pass
+	}
+}

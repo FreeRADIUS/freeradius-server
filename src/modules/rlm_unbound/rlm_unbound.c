@@ -353,8 +353,8 @@ static xlat_action_t xlat_unbound(TALLOC_CTX *ctx, fr_dcursor_t *out,
 	fr_value_box_t			*count_vb = fr_value_box_list_next(in, query_vb);
 	unbound_request_t		*ur;
 
-	if (host_vb->vb_length == 0) {
-		REDEBUG("Can't resolve zero length host");
+	if (!fr_value_box_is_safe_for_c(host_vb)) {
+		REDEBUG("Can't resolve a host name which is empty or contains a NUL byte");
 		return XLAT_ACTION_FAIL;
 	}
 

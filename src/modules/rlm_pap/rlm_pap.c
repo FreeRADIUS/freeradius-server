@@ -194,7 +194,17 @@ static unlang_action_t CC_HINT(nonnull) pap_auth_crypt(unlang_result_t *p_result
 
 #ifdef HAVE_CRYPT_R
 	struct crypt_data crypt_data = { .initialized = 0 };
+#endif
 
+	/*
+	 *	crypt() stops at the first NUL, so it would only check the start of the password.
+	 */
+	if (!fr_value_box_is_safe_for_c(password)) {
+		REDEBUG("Password contains a NUL byte, and cannot be checked with crypt()");
+		RETURN_UNLANG_INVALID;
+	}
+
+#ifdef HAVE_CRYPT_R
 	crypt_out = crypt_r(password->vb_strvalue, known_good->vp_strvalue, &crypt_data);
 	if (crypt_out) cmp = strcmp(known_good->vp_strvalue, crypt_out);
 #else

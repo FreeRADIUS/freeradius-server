@@ -327,8 +327,8 @@ static unlang_action_t CC_HINT(nonnull) mod_authenticate(unlang_result_t *p_resu
 	/*
 	 *	Make sure the supplied password isn't empty
 	 */
-	if (password->vp_length == 0) {
-		REDEBUG("User-Password must not be empty");
+	if (!fr_value_box_is_safe_for_c(&password->data)) {
+		REDEBUG("User-Password must not be empty or contain a NUL byte");
 		RETURN_UNLANG_INVALID;
 	}
 

@@ -89,8 +89,8 @@ static unlang_action_t CC_HINT(nonnull) mod_authenticate(unlang_result_t *p_resu
 
 	if (fr_type_is_null(user_password->type)) RETURN_UNLANG_NOOP;
 
-	if (user_password->vb_length == 0) {
-		RWARN("TOTP.From-User is empty");
+	if (!fr_value_box_is_safe_for_c(user_password)) {
+		RWARN("TOTP.From-User is empty or contains a NUL byte");
 		RETURN_UNLANG_FAIL;
 	}
 
