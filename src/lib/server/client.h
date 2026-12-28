@@ -89,6 +89,33 @@ struct fr_client_s {
 
 	char const		*secret;		//!< Secret PSK.
 
+	bool			dynamic;		//!< Whether the client was dynamically defined.
+	bool			active;			//!< for dynamic clients
+	bool			use_connected;		//!< do we use connected sockets for this client
+
+#ifdef WITH_TLS
+	bool			tls_required;		//!< whether TLS encryption is required.
+#endif
+
+	char const		*nas_type;		//!< Type of client (arbitrary).
+
+	char const 		*server;		//!< Name of the virtual server client is associated with.
+	CONF_SECTION		*server_cs;		//!< Virtual server that the client is associated with
+
+	int			number;			//!< Unique client number.
+
+	CONF_SECTION	 	*cs;			//!< CONF_SECTION that was parsed to generate the client.
+
+	fr_time_delta_t		response_window;	//!< How long the client has to respond.
+
+	int			proto;			//!< Protocol number.
+	fr_socket_limit_t	limit;			//!< Connections per client (TCP clients only).
+
+	/** @name RADIUS specific fields
+	 *
+	 * Every field above this group is protocol independent.
+	 * @{
+	 */
 	/** Require RADIUS message authenticator for incoming packets
 	 */
 	fr_radius_require_ma_t	require_message_authenticator;
@@ -110,36 +137,16 @@ struct fr_client_s {
 
 	bool			blastradius_complaint;	//!< whether we already did a BlastRADIUS complaint
 	bool			protocol_error;		//!< Whether the client supports Protocol-Error
-	bool			dynamic;		//!< Whether the client was dynamically defined.
-	bool			active;			//!< for dynamic clients
-	bool			use_connected;		//!< do we use connected sockets for this client
-
-#ifdef WITH_TLS
-	bool			tls_required;		//!< whether TLS encryption is required.
-#endif
 
 #ifdef NAS_VIOLATES_RFC
 	bool			allow_vulnerable_clients; //!< for vendors who violate the RFCs.
 #endif
 
-	char const		*nas_type;		//!< Type of client (arbitrary).
-
-	char const 		*server;		//!< Name of the virtual server client is associated with.
-	CONF_SECTION		*server_cs;		//!< Virtual server that the client is associated with
-
-	int			number;			//!< Unique client number.
-
-	CONF_SECTION	 	*cs;			//!< CONF_SECTION that was parsed to generate the client.
-
 #ifdef WITH_STATS
 	fr_stats_t		auth;			//!< Authentication stats.
 	fr_stats_t		acct;			//!< Accounting stats.
 #endif
-
-	fr_time_delta_t		response_window;	//!< How long the client has to respond.
-
-	int			proto;			//!< Protocol number.
-	fr_socket_limit_t	limit;			//!< Connections per client (TCP clients only).
+	/** @} */
 };
 
 fr_client_list_t	*client_list_init(CONF_SECTION *cs);
