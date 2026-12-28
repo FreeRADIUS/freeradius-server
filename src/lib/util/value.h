@@ -1130,6 +1130,17 @@ void		fr_value_box_mark_unsafe(fr_value_box_t *box)
 #define		fr_value_box_is_safe_for(_box, _safe_for) (((_box)->vb_safefor == (fr_value_box_safe_for_t)_safe_for) || ((_box)->vb_safefor == FR_VALUE_BOX_SAFE_FOR_ANY))
 #define		fr_value_box_is_safe_for_only(_box, _safe_for) ((_box)->vb_safefor == (fr_value_box_safe_for_t)_safe_for)
 
+/** Is the value-box safe for a C function?
+ *
+ *  Where strings are NUL terminated?
+ */
+static inline bool fr_value_box_is_safe_for_c(fr_value_box_t const *vb)
+{
+	if (vb->type != FR_TYPE_STRING) return false;
+
+	return vb->vb_strvalue && (vb->vb_length > 0) && (strlen(vb->vb_strvalue) == vb->vb_length);
+}
+
 void		fr_value_box_list_mark_safe_for(fr_value_box_list_t *list, fr_value_box_safe_for_t safe_for);
 
 void		fr_value_box_safety_copy(fr_value_box_t *out, fr_value_box_t const *in) CC_HINT(nonnull);
