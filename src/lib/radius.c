@@ -4307,6 +4307,18 @@ ssize_t data2vp(TALLOC_CTX *ctx,
 	VP_TRACE("data2vp: type %u\n", da->type);
 	switch (da->type) {
 	case PW_TYPE_STRING:
+		if (da->vendor) break;
+
+		/*
+		 *	Embedded NULs in User-Name or un-encrypted User-Password cause them to be decoded as
+		 *	"raw" attributes, because many things in the server see them as C strings.
+		 */
+		if ((da->attr == PW_USER_NAME) ||
+		    (!secret && (da->attr == PW_USER_PASSWORD))) {
+			if (memchr(data, '\0', datalen) != NULL) goto raw;
+		}
+		break;
+
 	case PW_TYPE_OCTETS:
 		break;
 

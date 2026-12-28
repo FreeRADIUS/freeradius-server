@@ -84,6 +84,36 @@ decode 01 05 62 6f 62
 data User-Name = "bob"
 
 #
+#  User-Name with an embedded NUL is decoded as a raw attribute.
+#  Much of the server treats User-Name as a C string.
+#
+decode 01 09 62 6f 62 00 65 76 65
+data Attr-1 = 0x626f6200657665
+
+decode 01 05 00 62 6f
+data Attr-1 = 0x00626f
+
+decode 01 05 62 6f 00
+data Attr-1 = 0x626f00
+
+#
+#  User-Password is encrypted, so the check for an embedded
+#  NUL is in the authentication code, not the decoder.  A
+#  User-Password with an embedded NUL is still a User-Password.
+#
+encode User-Password = "bob\000eve"
+data 02 12 f4 81 6b ca 11 8b 1f 1a 10 46 07 24 00 14 82 8b
+
+decode -
+data User-Password = "bob\000eve"
+
+#
+#  A vendor-specific string attribute can hold an embedded NUL.
+#
+decode 1a 0e 00 00 00 09 01 08 61 00 62 3d 63 64
+data Cisco-AVPair = "a\000b=cd"
+
+#
 #  The Type/Length is OK, but the attribute data is of the wrong size.
 #
 decode 04 04 ab cd
