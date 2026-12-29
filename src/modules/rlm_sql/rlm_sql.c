@@ -1643,8 +1643,8 @@ static rlm_rcode_t mod_checksimul(void *instance, REQUEST * request)
 	}
 
 	if (radius_axlat(&expanded, request, inst->config->simul_count_query, inst->sql_escape_func, handle) < 0) {
-		sql_unset_user(inst, request);
-		return RLM_MODULE_FAIL;
+		rcode = RLM_MODULE_FAIL;
+		goto release;
 	}
 
 	if (rlm_sql_select_query(inst, request, &handle, expanded) != RLM_SQL_OK) {
