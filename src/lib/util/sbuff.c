@@ -574,14 +574,15 @@ static inline CC_HINT(always_inline) void fr_sbuff_terminal_idx_init(size_t *nee
  * @param[in] idx		Fastpath index, populated by
  *				fr_sbuff_terminal_idx_init.
  * @param[in] term		terminals to search in.
- * @param[in] needle_len	Length of the longest needle.
+ * @param[in] needle_len	Length of the longest needle.  Terminals which are
+ *				longer than needle_len are not matched.
  * @return
  *      - true if found.
  *	- false if not.
  */
 static inline bool fr_sbuff_terminal_search(fr_sbuff_t *in, char const *p,
 					    uint8_t idx[static SBUFF_CHAR_CLASS],
-					    fr_sbuff_term_t const *term, UNUSED size_t needle_len)
+					    fr_sbuff_term_t const *term, size_t needle_len)
 {
 	uint8_t 	term_idx;
 	size_t		i;
@@ -624,6 +625,8 @@ static inline bool fr_sbuff_terminal_search(fr_sbuff_t *in, char const *p,
 		fr_sbuff_term_elem_t const *elem = &term->elem[i - 1];
 
 		if (elem->str[0] != *p) break;		/* End of the run */
+
+		if (elem->len > needle_len) continue;	/* Caller only wants shorter terminals */
 
 		if ((elem->len <= remaining) && (memcmp(p, elem->str, elem->len) == 0)) return true;
 	}

@@ -2456,6 +2456,35 @@ static void test_unescape_hex_strict(void)
 	TEST_CHECK((len == 0) || (out[0] != 0x05));
 }
 
+static void test_adv_past_allowed_multi_terminal(void)
+{
+	fr_sbuff_t	sbuff;
+	bool		allowed[SBUFF_CHAR_CLASS] = {
+				SBUFF_CHAR_CLASS_ALPHA_NUM,
+				['-'] = true,
+				['='] = true
+			};
+	fr_sbuff_term_t	tt = FR_SBUFF_TERMS(
+				L("-=")
+			);
+	fr_sbuff_term_t	tt_single = FR_SBUFF_TERMS(
+				L("-"),
+				L("-=")
+			);
+
+	TEST_CASE("The scan stops at an allowed character which starts a multi-character terminal");
+	fr_sbuff_init_in(&sbuff, "Framed-=User", 12);
+	TEST_CHECK_LEN(fr_sbuff_adv_past_allowed(&sbuff, SIZE_MAX, allowed, &tt), 6);
+
+	TEST_CASE("The scan continues past an allowed character which is not part of a terminal");
+	fr_sbuff_init_in(&sbuff, "Framed-User", 11);
+	TEST_CHECK_LEN(fr_sbuff_adv_past_allowed(&sbuff, SIZE_MAX, allowed, &tt), 11);
+
+	TEST_CASE("An allowed character which is also a one-character terminal is consumed");
+	fr_sbuff_init_in(&sbuff, "Framed-=User", 12);
+	TEST_CHECK_LEN(fr_sbuff_adv_past_allowed(&sbuff, SIZE_MAX, allowed, &tt_single), 12);
+}
+
 TEST_LIST = {
 	/*
 	 *	Basic tests
@@ -2526,6 +2555,7 @@ TEST_LIST = {
 	{ "fr_sbuff_unsigned_negative_space",	test_unsigned_negative_after_space },
 	{ "fr_sbuff_file_extend_full",		test_file_extend_full },
 	{ "fr_sbuff_unescape_hex_strict",	test_unescape_hex_strict },
+	{ "fr_sbuff_adv_past_allowed_multi",	test_adv_past_allowed_multi_terminal },
 
 	TEST_TERMINATOR
 };
