@@ -1328,6 +1328,34 @@ static void test_dbuff_producer_consumer_extend_no_write(void)
 	fr_dbuff_free_talloc(&consumer);
 }
 
+static void test_dbuff_out_memcpy_dbuff_short(void)
+{
+	uint8_t const		in_buff[] = { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08 };
+	uint8_t			out_buff[8];
+	fr_dbuff_t		in, out;
+	fr_dbuff_marker_t	m;
+
+	memset(out_buff, 0xff, sizeof(out_buff));
+	fr_dbuff_init(&in, in_buff, sizeof(in_buff));
+	fr_dbuff_init(&out, out_buff, 2);			/* The bytes after the first 2 must not change */
+
+	TEST_CASE("A copy larger than the output dbuff fails, and returns the bytes needed");
+	TEST_CHECK_SLEN(fr_dbuff_out_memcpy(&out, &in, 6), -4);
+	TEST_CHECK(out_buff[2] == 0xff);
+	TEST_CHECK_LEN(fr_dbuff_used(&in), 0);
+
+	TEST_CASE("A copy larger than the space after an output marker fails");
+	fr_dbuff_marker(&m, &out);
+	fr_dbuff_advance(&m, 1);
+	TEST_CHECK_SLEN(fr_dbuff_out_memcpy(&m, &in, 2), -1);
+	TEST_CHECK(out_buff[2] == 0xff);
+	fr_dbuff_marker_release(&m);
+
+	TEST_CASE("A copy which fits the output dbuff succeeds");
+	TEST_CHECK_SLEN(fr_dbuff_out_memcpy(&out, &in, 2), 2);
+	TEST_CHECK(out_buff[0] == 0x01 && out_buff[1] == 0x02 && out_buff[2] == 0xff);
+}
+
 TEST_LIST = {
 	/*
 	 *	Basic tests
@@ -1368,6 +1396,7 @@ TEST_LIST = {
 	{ "fr_dbuff_producer_consumer_fixed",		test_dbuff_producer_consumer_fixed },
 	{ "fr_dbuff_producer_consumer_extend_no_write",	test_dbuff_producer_consumer_extend_no_write },
 	{ "fr_dbuff_init_zero_length",			test_dbuff_init_zero_length },
+	{ "fr_dbuff_out_memcpy_dbuff_short",		test_dbuff_out_memcpy_dbuff_short },
 
 	TEST_TERMINATOR
 };

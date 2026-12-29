@@ -1758,7 +1758,11 @@ static inline ssize_t _fr_dbuff_out_memcpy(uint8_t *out, uint8_t **pos_p, fr_dbu
  */
 static inline ssize_t _fr_dbuff_out_memcpy_dbuff(uint8_t **out_p, fr_dbuff_t *out, uint8_t **pos_p, fr_dbuff_t *in, size_t outlen)
 {
-	if (outlen == SIZE_MAX) outlen = _fr_dbuff_extend_lowat(NULL, out, fr_dbuff_end(out) - (*out_p), outlen);
+	if (outlen == SIZE_MAX) {
+		outlen = _fr_dbuff_extend_lowat(NULL, out, fr_dbuff_end(out) - (*out_p), outlen);
+	} else {
+		_FR_DBUFF_EXTEND_LOWAT_POS_OR_RETURN(out_p, out, outlen);
+	}
 
 	return _fr_dbuff_out_memcpy((*out_p), pos_p, in, outlen);
 }
