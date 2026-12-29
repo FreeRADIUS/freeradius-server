@@ -274,11 +274,25 @@ static void strerror_printf_nested(void)
 	TEST_CHECK_STRCMP(second, "Pushed 1");
 }
 
+/** The string check evaluates each of its arguments once
+ *
+ */
+static void strerror_check_strcmp_once(void)
+{
+	fr_strerror_const("A");
+	fr_strerror_const_push("B");
+
+	TEST_CASE("Each pop in a string check removes one message");
+	TEST_CHECK_STRCMP(fr_strerror_pop(), "A");
+	TEST_CHECK_STRCMP(fr_strerror_pop(), "B");
+}
+
 TEST_LIST = {
 	{ "strerror_uninit",			strerror_uninit },
 	{ "strerror_pop_uninit",		strerror_pop_uninit },
 	{ "strerror_perror_null",		strerror_perror_null },
 	{ "strerror_printf_nested",		strerror_printf_nested },
+	{ "strerror_check_strcmp_once",		strerror_check_strcmp_once },
 
 	{ "strerror_printf",			strerror_printf },
 	{ "strerror_printf_push_pop", 		strerror_printf_push_pop },

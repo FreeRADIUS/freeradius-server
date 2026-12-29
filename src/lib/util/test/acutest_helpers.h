@@ -65,8 +65,9 @@ do { \
 #define TEST_CHECK_STRCMP(_got, _exp) \
 do { \
 	char const *_our_got = (_got); \
-	TEST_CHECK_(((_exp) != NULL) && ((_got) != NULL) && (strcmp(_exp, _our_got) == 0), "%s", #_got); \
-	TEST_MSG("Expected : \"%s\"", _exp); \
+	char const *_our_exp = (_exp); \
+	TEST_CHECK_((_our_exp != NULL) && (_our_got != NULL) && (strcmp(_our_exp, _our_got) == 0), "%s", #_got); \
+	TEST_MSG("Expected : \"%s\"", _our_exp); \
 	TEST_MSG("Got      : \"%s\"", _our_got); \
 } while(0)
 
