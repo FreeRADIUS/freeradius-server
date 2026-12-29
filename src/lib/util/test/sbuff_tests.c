@@ -2537,6 +2537,27 @@ static void test_talloc_extend_max(void)
 	talloc_free(sbuff.buff);
 }
 
+static void test_abs_children(void)
+{
+	fr_sbuff_t	sbuff, child;
+
+	fr_sbuff_init_in(&sbuff, "abcdef", 6);
+	TEST_CHECK_LEN(fr_sbuff_advance(&sbuff, 2), 2);
+
+	TEST_CASE("An absolute child starts at the start of its parent, and does not move its parent");
+	child = FR_SBUFF_ABS(&sbuff);
+	TEST_CHECK(fr_sbuff_start(&child) == fr_sbuff_start(&sbuff));
+	TEST_CHECK(fr_sbuff_current(&child) == fr_sbuff_current(&sbuff));
+	TEST_CHECK_LEN(fr_sbuff_advance(&child, 2), 2);
+	TEST_CHECK_LEN(fr_sbuff_used(&sbuff), 2);
+
+	TEST_CASE("A bound absolute child starts at the start of its parent, and moves its parent");
+	child = FR_SBUFF_BIND_CURRENT_ABS(&sbuff);
+	TEST_CHECK(fr_sbuff_start(&child) == fr_sbuff_start(&sbuff));
+	TEST_CHECK_LEN(fr_sbuff_advance(&child, 2), 2);
+	TEST_CHECK_LEN(fr_sbuff_used(&sbuff), 4);
+}
+
 TEST_LIST = {
 	/*
 	 *	Basic tests
@@ -2610,6 +2631,7 @@ TEST_LIST = {
 	{ "fr_sbuff_adv_past_allowed_multi",	test_adv_past_allowed_multi_terminal },
 	{ "fr_sbuff_marker_release_dropped",	test_marker_release_dropped },
 	{ "fr_sbuff_talloc_extend_max",		test_talloc_extend_max },
+	{ "fr_sbuff_abs_children",		test_abs_children },
 
 	TEST_TERMINATOR
 };

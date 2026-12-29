@@ -521,6 +521,7 @@ do { \
 						 fr_sbuff_current(_sbuff_or_marker), \
 						 fr_sbuff_end(_sbuff_or_marker), \
 						 fr_sbuff_ptr(_sbuff_or_marker)->extend, \
+						 fr_sbuff_ptr(_sbuff_or_marker)->eof, \
 						 0x00)
 
 /** Create a new sbuff pointing to the same underlying buffer
@@ -565,7 +566,7 @@ do { \
  *
  * @param[in] _sbuff_or_marker	to make an ephemeral copy of.
  */
-#define FR_SBUFF_BIND_CURRENT_ABS(_sbuff_or_marker) FR_SBUFF_ABS(_sbuff_or_marker, \
+#define FR_SBUFF_BIND_CURRENT_ABS(_sbuff_or_marker) _FR_SBUFF(_sbuff_or_marker, \
 								 fr_sbuff_start(_sbuff_or_marker), \
 								 fr_sbuff_current(_sbuff_or_marker), \
 								 fr_sbuff_end(_sbuff_or_marker), \
