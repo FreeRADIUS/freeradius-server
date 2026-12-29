@@ -477,23 +477,20 @@ static int mod_process(void *arg, eap_handler_t *handler)
 	 *	an EAP-TLS-Success packet here.
 	 */
 	case FR_TLS_SUCCESS:
-		if (t && t->authenticated) {
-			if (t->accept_vps) {
-				RDEBUG2("Using saved attributes from the original Access-Accept");
-				rdebug_pair_list(L_DBG_LVL_2, request, t->accept_vps, NULL);
-				fr_pair_list_mcopy_by_num(handler->request->reply,
-					   &handler->request->reply->vps,
-					   &t->accept_vps, 0, 0, TAG_ANY);
-			} else if (t->use_tunneled_reply) {
-				RDEBUG2("No saved attributes in the original Access-Accept");
-			}
-
-		do_keys:
-			/*
-			 *	Success: Automatically return MPPE keys.
-			 */
-			ret = eaptls_success(handler, 0);
-			goto done;
+		/*
+		 *	tls_ack_handler() returns FR_TLS_SUCCESS for the first
+		 *	empty message after the handshake, even if tunnel data
+		 *	has been exchanged.  TEAP never ends on an empty
+		 *	message.  Only eap_teap_process() ends the session,
+		 *	after every identity has been authenticated, and the
+		 *	peer has sent its Crypto-Binding and Result TLVs.
+		 *
+		 *	In the handshake stage, eap_teap_process() expects
+		 *	the empty message, and sends the first TLVs.
+		 */
+		if (t && (t->stage != TLS_SESSION_HANDSHAKE)) {
+			REDEBUG("Phase 2: Peer sent an empty message instead of TEAP TLVs - rejecting the session");
+			goto fail;
 		}
 		goto phase2;
 
@@ -572,7 +569,8 @@ phase2:
 		 *	Success: Automatically return MPPE keys.
 		 */
 	case PW_CODE_ACCESS_ACCEPT:
-		goto do_keys;
+		ret = eaptls_success(handler, 0);
+		goto done;
 
 	default:
 		break;
