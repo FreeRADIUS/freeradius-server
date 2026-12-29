@@ -1155,17 +1155,19 @@ static inline ssize_t _fr_dbuff_advance_extend(uint8_t **pos_p, fr_dbuff_t *dbuf
 	uint8_t *p = *pos_p + len;
 
 	if (p > dbuff->end) {
-		size_t rel = p - dbuff->start;				/* Get relative position to the start */
-
-		if (!dbuff->extend) {
-		oos:
-			return -((dbuff->start + rel) - dbuff->end);
-		}
+		if (!dbuff->extend) return -(p - dbuff->end);
 
 	 	dbuff->extend(dbuff, p - dbuff->end);			/* Try and extend by the number of bytes over */
-	 	if ((dbuff->start + rel) > dbuff->end) goto oos;
 
-	 	*pos_p = dbuff->start + rel;				/* Update pos_p */
+		/*
+		 *	An extension may reallocate the buffer, or shift the data towards the start of the
+		 *	buffer.  Both update the position, but a shift does not move `start` with the data,
+		 *	so the target is computed again from the updated position.
+		 */
+		p = *pos_p + len;
+		if (p > dbuff->end) return -(p - dbuff->end);
+
+		*pos_p = p;
 	} else {
 		*pos_p += len;
 	}

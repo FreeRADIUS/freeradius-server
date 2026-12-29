@@ -494,6 +494,30 @@ static void test_dbuff_fd_int64v_extend(void)
 	test_dbuff_fd_shell(int64v_extend_body, data, sizeof(data), buff, 4, 24);
 }
 
+static void advance_extend_body(fr_dbuff_t *dbuff, uint8_t const data[])
+{
+	uint8_t		byte = 0;
+
+	TEST_CASE("Fill the buffer, and advance part way through it");
+	TEST_CHECK(fr_dbuff_extend_lowat(NULL, dbuff, 8) >= 8);
+	TEST_CHECK_SLEN(fr_dbuff_advance(dbuff, 6), 6);
+
+	TEST_CASE("An advance past the end of the buffer shifts, reads more, and lands on the right byte");
+	TEST_CHECK_SLEN(fr_dbuff_advance_extend(dbuff, 4), 4);
+	TEST_CHECK_SLEN(fr_dbuff_out(&byte, dbuff), 1);
+	TEST_CHECK(byte == data[10]);
+	TEST_MSG("byte = 0x%02x, expected 0x%02x", byte, data[10]);
+}
+
+static void test_dbuff_fd_advance_extend(void)
+{
+	uint8_t const		data[] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+					   0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f };
+	uint8_t			buff[8];
+
+	test_dbuff_fd_shell(advance_extend_body, data, sizeof(data), buff, sizeof(buff), 24);
+}
+
 static void test_dbuff_fd_max(void)
 {
 	uint8_t const		data[] = {0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
@@ -1512,6 +1536,7 @@ TEST_LIST = {
 	{ "fr_dbuff_fd_max",				test_dbuff_fd_max },
 	{ "fr_dbuff_fd_child_extend",			test_dbuff_fd_child_extend },
 	{ "fr_dbuff_fd_int64v_extend",			test_dbuff_fd_int64v_extend },
+	{ "fr_dbuff_fd_advance_extend",			test_dbuff_fd_advance_extend },
 	{ "fr_dbuff_out",				test_dbuff_out },
 
 	/*
