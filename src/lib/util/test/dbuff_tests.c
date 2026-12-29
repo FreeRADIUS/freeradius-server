@@ -1624,6 +1624,23 @@ static void test_dbuff_shift_short_child(void)
 	TEST_CHECK(memcmp(out, (uint8_t const []){ 0x02, 0x03, 0x04, 0x05, 0x06, 0x07 }, 6) == 0);
 }
 
+static void test_dbuff_extend_status_fixed(void)
+{
+	uint8_t				buff[4] = { 0 };
+	fr_dbuff_t			dbuff;
+	fr_dbuff_extend_status_t	status = FR_DBUFF_EXTENDABLE_EXTENDED;
+
+	fr_dbuff_init(&dbuff, buff, sizeof(buff));
+
+	TEST_CASE("A fixed dbuff reports that it cannot be extended, whatever the status was");
+	TEST_CHECK_LEN(fr_dbuff_extend_lowat(&status, &dbuff, 2), 4);
+	TEST_CHECK(status == FR_DBUFF_NOT_EXTENDABLE);
+
+	status = FR_DBUFF_EXTENDABLE_EXTENDED;
+	TEST_CHECK_LEN(fr_dbuff_extend_lowat(&status, &dbuff, 8), 4);
+	TEST_CHECK(status == FR_DBUFF_NOT_EXTENDABLE);
+}
+
 TEST_LIST = {
 	/*
 	 *	Basic tests
@@ -1676,6 +1693,7 @@ TEST_LIST = {
 	{ "fr_dbuff_max_large",				test_dbuff_max_large },
 	{ "fr_dbuff_extend_status_at_max",		test_dbuff_extend_status_at_max },
 	{ "fr_dbuff_shift_short_child",			test_dbuff_shift_short_child },
+	{ "fr_dbuff_extend_status_fixed",		test_dbuff_extend_status_fixed },
 
 	TEST_TERMINATOR
 };
