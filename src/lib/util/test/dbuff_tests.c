@@ -470,6 +470,30 @@ static void test_dbuff_fd_child_extend(void)
 	test_dbuff_fd_shell(child_extend_body, data, sizeof(data), buff, sizeof(buff), 24);
 }
 
+static void int64v_extend_body(fr_dbuff_t *dbuff, uint8_t const data[])
+{
+	uint8_t		output[4];
+	int64_t		num = 0;
+
+	TEST_CASE("Read the whole buffer, so the position is at the end of the buffer");
+	TEST_CHECK_SLEN(fr_dbuff_out_memcpy(output, dbuff, 4), 4);
+	TEST_CHECK(memcmp(output, data, 4) == 0);
+
+	TEST_CASE("A positive value read after an extension is not sign extended");
+	TEST_CHECK_SLEN(fr_dbuff_out_int64v(&num, dbuff, 2), 2);
+	TEST_CHECK(num == 0x0102);
+	TEST_MSG("num = %" PRId64 ", expected 258", num);
+}
+
+static void test_dbuff_fd_int64v_extend(void)
+{
+	uint8_t const		data[] = { 0x01, 0x23, 0x45, 0x67, 0x01, 0x02 };
+	uint8_t			buff[5];
+
+	buff[4] = 0xff;		/* Past the end of the dbuff, a byte with the sign bit set */
+	test_dbuff_fd_shell(int64v_extend_body, data, sizeof(data), buff, 4, 24);
+}
+
 static void test_dbuff_fd_max(void)
 {
 	uint8_t const		data[] = {0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
@@ -1453,6 +1477,7 @@ TEST_LIST = {
 	{ "fr_dbuff_fd",				test_dbuff_fd },
 	{ "fr_dbuff_fd_max",				test_dbuff_fd_max },
 	{ "fr_dbuff_fd_child_extend",			test_dbuff_fd_child_extend },
+	{ "fr_dbuff_fd_int64v_extend",			test_dbuff_fd_int64v_extend },
 	{ "fr_dbuff_out",				test_dbuff_out },
 
 	/*

@@ -1920,7 +1920,6 @@ static inline ssize_t _fr_dbuff_out_uint64v(uint64_t *num, uint8_t **pos_p, fr_d
 static inline ssize_t _fr_dbuff_out_int64v(int64_t *num, uint8_t **pos_p, fr_dbuff_t *dbuff, size_t length)
 {
 	ssize_t		slen;
-	uint8_t		msb = **pos_p;
 
 	fr_assert(length > 0 && length <= sizeof(uint64_t));
 
@@ -1928,7 +1927,11 @@ static inline ssize_t _fr_dbuff_out_int64v(int64_t *num, uint8_t **pos_p, fr_dbu
 	slen = _fr_dbuff_out_memcpy(((uint8_t *) num) + (8 - length), pos_p, dbuff, length);
 	if (slen <= 0) return slen;
 
-	if (msb & 0x80) memset(((uint8_t *)num), 0xff, sizeof(*num) - length);
+	/*
+	 *	The sign comes from the first byte which was copied.  Before the copy, the position may be
+	 *	at the end of the buffer, and an extension may move the data.
+	 */
+	if (((uint8_t *) num)[8 - length] & 0x80) memset(((uint8_t *)num), 0xff, sizeof(*num) - length);
 	*num = fr_nbo_to_int64((uint8_t const *)num);
 
 	return length;
