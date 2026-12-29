@@ -260,6 +260,11 @@ static void strerror_printf_nested(void)
 	fr_strerror_const("First");
 	fr_strerror_printf_push("Second %pV", &box);
 
+	TEST_CASE("A value which cannot be printed is replaced with a placeholder");
+	fr_strerror_printf("Value %pV here", &box);
+	first = fr_strerror();
+	TEST_CHECK_STRCMP(first, "Value ? here");
+
 	TEST_CASE("The error buffer still works afterwards");
 	fr_strerror_const("After");
 	fr_strerror_printf_push("Pushed %d", 1);

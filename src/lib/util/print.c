@@ -691,8 +691,14 @@ static char *fr_vasprintf_internal(TALLOC_CTX *ctx, char const *fmt, va_list ap,
 				} else if (in) {
 					/*
 					 *	Value boxes get escaped as double-quoted strings.
+					 *
+					 *	A value which cannot be printed is replaced with a
+					 *	placeholder, so that the rest of the message is still
+					 *	printed.
 					 */
-					fr_value_box_aprint(NULL, &subst, in, &fr_value_escape_double);
+					if (fr_value_box_aprint(NULL, &subst, in, &fr_value_escape_double) < 0) {
+						subst = talloc_strdup(NULL, "?");
+					}
 
 				} else {
 					subst = talloc_strdup(NULL, "(null)");
