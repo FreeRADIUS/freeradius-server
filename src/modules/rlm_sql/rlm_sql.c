@@ -1664,6 +1664,12 @@ static rlm_rcode_t mod_checksimul(void *instance, REQUEST * request)
 		goto finish;
 	}
 
+	if (!row[0]) {
+		RDEBUG("NULL value in first column of result");
+		rcode = RLM_MODULE_FAIL;
+		goto finish;
+	}
+
 	request->simul_count = atoi(row[0]);
 
 	(inst->module->sql_finish_select_query)(handle, inst->config);
