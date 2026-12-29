@@ -1687,7 +1687,7 @@ static rlm_rcode_t mod_checksimul(void *instance, REQUEST * request)
 	if (radius_axlat(&expanded, request, inst->config->simul_verify_query, inst->sql_escape_func, handle) < 0) {
 		rcode = RLM_MODULE_FAIL;
 
-		goto finish;
+		goto release;	/* count query already finished, skip finish label */
 	}
 
 	if (rlm_sql_select_query(inst, request, &handle, expanded) != RLM_SQL_OK) goto release;
