@@ -183,6 +183,8 @@ static void eap_teap_tlv_append(REQUEST *request, tls_session_t *tls_session, in
 	uint16_t hdr[2];
 	char buf[1024];
 
+	buf[0] = '\0';		/* an empty TLV prints nothing in the loop below */
+
 	hdr[0] = htons(tlv | (mandatory ? EAP_TEAP_TLV_MANDATORY : 0));
 	hdr[1] = htons(length);
 
