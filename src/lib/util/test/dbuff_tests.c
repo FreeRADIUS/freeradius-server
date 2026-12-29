@@ -1556,6 +1556,35 @@ static void test_dbuff_marker_release_dropped(void)
 	TEST_CHECK(dbuff.m == NULL);
 }
 
+static void test_dbuff_max_large(void)
+{
+	uint8_t			buff[8] = { 0 };
+	fr_dbuff_t		dbuff, child;
+	fr_dbuff_marker_t	m;
+
+	fr_dbuff_init(&dbuff, buff, sizeof(buff));
+	fr_dbuff_advance(&dbuff, 2);
+
+	TEST_CASE("A maximum larger than the buffer is limited to the bytes remaining");
+	child = FR_DBUFF_MAX(&dbuff, SIZE_MAX);
+	TEST_CHECK(fr_dbuff_end(&child) == fr_dbuff_end(&dbuff));
+	TEST_CHECK_LEN(fr_dbuff_remaining(&child), 6);
+
+	child = FR_DBUFF_MAX(&dbuff, 100);
+	TEST_CHECK_LEN(fr_dbuff_remaining(&child), 6);
+
+	TEST_CASE("A maximum smaller than the bytes remaining limits the child");
+	child = FR_DBUFF_MAX(&dbuff, 3);
+	TEST_CHECK_LEN(fr_dbuff_remaining(&child), 3);
+
+	TEST_CASE("The same limits apply through a marker");
+	fr_dbuff_marker(&m, &dbuff);
+	fr_dbuff_advance(&m, 1);
+	child = FR_DBUFF_MAX(&m, SIZE_MAX);
+	TEST_CHECK_LEN(fr_dbuff_remaining(&child), 5);
+	fr_dbuff_marker_release(&m);
+}
+
 TEST_LIST = {
 	/*
 	 *	Basic tests
@@ -1605,6 +1634,7 @@ TEST_LIST = {
 	{ "fr_dbuff_out_short_no_consume",		test_dbuff_out_short_no_consume },
 	{ "fr_dbuff_error_offset",			test_dbuff_error_offset },
 	{ "fr_dbuff_marker_release_dropped",		test_dbuff_marker_release_dropped },
+	{ "fr_dbuff_max_large",				test_dbuff_max_large },
 
 	TEST_TERMINATOR
 };

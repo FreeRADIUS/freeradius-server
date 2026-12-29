@@ -305,7 +305,7 @@ static inline fr_dbuff_t _fr_dbuff_bind_end_abs(fr_dbuff_t child, fr_dbuff_t *pa
 ((fr_dbuff_t){ \
 	.buff		= fr_dbuff_buff(_dbuff_or_marker), \
 	.start		= fr_dbuff_current(_dbuff_or_marker), \
-	.end		= (((fr_dbuff_end(_dbuff_or_marker) - (_max) < fr_dbuff_current(_dbuff_or_marker))) ? fr_dbuff_end(_dbuff_or_marker) : (fr_dbuff_current(_dbuff_or_marker) + (_max))), \
+	.end		= ((fr_dbuff_remaining(_dbuff_or_marker) < (size_t)(_max)) ? fr_dbuff_end(_dbuff_or_marker) : (fr_dbuff_current(_dbuff_or_marker) + (_max))), \
 	.p		= fr_dbuff_current(_dbuff_or_marker), \
 	.is_const	= fr_dbuff_ptr(_dbuff_or_marker)->is_const, \
 	.adv_parent	= _adv_parent, \
