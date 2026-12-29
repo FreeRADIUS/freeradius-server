@@ -444,9 +444,12 @@ size_t fr_sbuff_extend_talloc(fr_sbuff_extend_status_t *status, fr_sbuff_t *sbuf
  * @param[in] len	Length to trim to.  Passing SIZE_MAX will
  *			result in the buffer being trimmed to the
  *			length of the content.
+ *
+ * Markers which point past the new end of the buffer are moved to the new end.
+ *
  * @return
  *	- 0 on success.
- *	- -1 on failure - markers present pointing past the end of string data.
+ *	- -1 on failure - the buffer could not be reallocated.
  */
 int fr_sbuff_trim_talloc(fr_sbuff_t *sbuff, size_t len)
 {
@@ -478,10 +481,12 @@ int fr_sbuff_trim_talloc(fr_sbuff_t *sbuff, size_t len)
 
 /** Reset a talloced buffer to its initial length, clearing any data stored
  *
+ * Any markers are removed from the sbuff.
+ *
  * @param[in] sbuff to reset.
  * @return
  *	- 0 on success.
- *	- -1 on failure - markers present pointing past the end of string data.
+ *	- -1 on failure - the buffer could not be reallocated.
  */
 int fr_sbuff_reset_talloc(fr_sbuff_t *sbuff)
 {

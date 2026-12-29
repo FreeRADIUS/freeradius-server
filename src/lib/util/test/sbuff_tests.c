@@ -2558,6 +2558,27 @@ static void test_abs_children(void)
 	TEST_CHECK_LEN(fr_sbuff_used(&sbuff), 4);
 }
 
+static void test_talloc_trim_reset_markers(void)
+{
+	fr_sbuff_t		sbuff;
+	fr_sbuff_uctx_talloc_t	tctx;
+	fr_sbuff_marker_t	m;
+
+	TEST_CHECK(fr_sbuff_init_talloc(NULL, &sbuff, &tctx, 4, 64) == &sbuff);
+	TEST_CHECK_SLEN(fr_sbuff_in_strcpy(&sbuff, "0123456789"), 10);
+
+	TEST_CASE("Trimming moves a marker which is past the new end to the new end");
+	fr_sbuff_marker(&m, &sbuff);
+	TEST_CHECK(fr_sbuff_trim_talloc(&sbuff, 4) == 0);
+	TEST_CHECK(fr_sbuff_current(&m) == fr_sbuff_end(&sbuff));
+	TEST_CHECK_LEN(fr_sbuff_end(&sbuff) - fr_sbuff_start(&sbuff), 4);
+
+	TEST_CASE("Resetting removes every marker");
+	TEST_CHECK(fr_sbuff_reset_talloc(&sbuff) == 0);
+	TEST_CHECK(sbuff.m == NULL);
+	talloc_free(sbuff.buff);
+}
+
 TEST_LIST = {
 	/*
 	 *	Basic tests
@@ -2632,6 +2653,7 @@ TEST_LIST = {
 	{ "fr_sbuff_marker_release_dropped",	test_marker_release_dropped },
 	{ "fr_sbuff_talloc_extend_max",		test_talloc_extend_max },
 	{ "fr_sbuff_abs_children",		test_abs_children },
+	{ "fr_sbuff_talloc_trim_reset_markers",	test_talloc_trim_reset_markers },
 
 	TEST_TERMINATOR
 };
