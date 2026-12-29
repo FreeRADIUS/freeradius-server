@@ -189,11 +189,15 @@ do { \
 
 /** Generic wrapper to return an error and an offset from encoding.
  *
- *  Some encoders return PAIR_ENCODE_FATAL_ERROR.  Subtracting an
- *  offset from that values means it wraps be be a positive number
- *  near INT64_MAX.  This macro ensures that doesn't happen.
+ *  Subtracts the offset from a negative return value, so that the error
+ *  is reported relative to the start of the outer buffer.
+ *
+ *  Some encoders and decoders return special values near SSIZE_MIN, such
+ *  as PAIR_ENCODE_FATAL_ERROR.  Subtracting an offset from one of those
+ *  values would wrap to a positive number near INT64_MAX.  This macro
+ *  returns any value below -INT32_MAX unchanged.
  */
-#define FR_DBUFF_ERROR_OFFSET(_slen, _offset) ((_slen < INT32_MAX) ? _slen : _slen - (ssize_t) _offset)
+#define FR_DBUFF_ERROR_OFFSET(_slen, _offset) ((_slen < -INT32_MAX) ? _slen : _slen - (ssize_t) _offset)
 
 /** @name Initialisers
  * @{

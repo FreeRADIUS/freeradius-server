@@ -1520,6 +1520,18 @@ static void test_dbuff_out_short_no_consume(void)
 	TEST_CHECK(memcmp(out, buff, 3) == 0);
 }
 
+static void test_dbuff_error_offset(void)
+{
+	TEST_CASE("An error is reported relative to the outer buffer");
+	TEST_CHECK_SLEN(FR_DBUFF_ERROR_OFFSET((ssize_t) -5, 10), -15);
+	TEST_CHECK_SLEN(FR_DBUFF_ERROR_OFFSET((ssize_t) 0, 10), -10);
+	TEST_CHECK_SLEN(FR_DBUFF_ERROR_OFFSET((ssize_t) -5, 0), -5);
+
+	TEST_CASE("Special values near SSIZE_MIN are returned unchanged");
+	TEST_CHECK_SLEN(FR_DBUFF_ERROR_OFFSET((ssize_t) SSIZE_MIN, 10), SSIZE_MIN);
+	TEST_CHECK_SLEN(FR_DBUFF_ERROR_OFFSET((ssize_t) (SSIZE_MIN + 1), 10), SSIZE_MIN + 1);
+}
+
 TEST_LIST = {
 	/*
 	 *	Basic tests
@@ -1567,6 +1579,7 @@ TEST_LIST = {
 	{ "fr_dbuff_trim_talloc_empty",			test_dbuff_trim_talloc_empty },
 	{ "fr_dbuff_out_marker_position",		test_dbuff_out_marker_position },
 	{ "fr_dbuff_out_short_no_consume",		test_dbuff_out_short_no_consume },
+	{ "fr_dbuff_error_offset",			test_dbuff_error_offset },
 
 	TEST_TERMINATOR
 };
