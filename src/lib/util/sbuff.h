@@ -1354,13 +1354,26 @@ static inline char *fr_sbuff_marker_update_end(fr_sbuff_marker_t *m, size_t max)
  * Pointers should be released in the inverse order to allocation.
  *
  * Alternatively the oldest pointer can be released, resulting in any newer pointer
- * also being removed from the list.
+ * also being removed from the list.  Releasing a pointer which was already removed,
+ * because an older pointer was released, does nothing.
  *
  * @param[in] m		to release.
  */
 static inline void fr_sbuff_marker_release(fr_sbuff_marker_t *m)
 {
-	m->parent->m = m->next;
+	fr_sbuff_marker_t *m_i;
+
+	/*
+	 *	The list runs from the newest marker to the oldest.  Only cut the list if the marker is
+	 *	still in the list.  Otherwise a second release would link the markers which were added
+	 *	before the marker, and which may already be released, back into the list.
+	 */
+	for (m_i = m->parent->m; m_i; m_i = m_i->next) {
+		if (m_i == m) {
+			m->parent->m = m->next;
+			break;
+		}
+	}
 
 #ifndef NDEBUG
 	memset(m, 0, sizeof(*m));	/* Use after release */

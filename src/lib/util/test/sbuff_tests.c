@@ -2485,6 +2485,29 @@ static void test_adv_past_allowed_multi_terminal(void)
 	TEST_CHECK_LEN(fr_sbuff_adv_past_allowed(&sbuff, SIZE_MAX, allowed, &tt_single), 12);
 }
 
+static void test_marker_release_dropped(void)
+{
+	fr_sbuff_t		sbuff;
+	fr_sbuff_marker_t	a, b, c;
+
+	fr_sbuff_init_in(&sbuff, "abcdefgh", 8);
+
+	TEST_CASE("Releasing a marker also releases the markers added after it");
+	fr_sbuff_marker(&a, &sbuff);
+	fr_sbuff_marker(&b, &sbuff);
+	fr_sbuff_marker(&c, &sbuff);
+	fr_sbuff_marker_release(&b);
+	TEST_CHECK(sbuff.m == &a);
+
+	TEST_CASE("Releasing a marker which was already released does not relink it");
+	fr_sbuff_marker_release(&c);
+	TEST_CHECK(sbuff.m == &a);
+
+	TEST_CASE("The oldest marker can be released after the others");
+	fr_sbuff_marker_release(&a);
+	TEST_CHECK(sbuff.m == NULL);
+}
+
 TEST_LIST = {
 	/*
 	 *	Basic tests
@@ -2556,6 +2579,7 @@ TEST_LIST = {
 	{ "fr_sbuff_file_extend_full",		test_file_extend_full },
 	{ "fr_sbuff_unescape_hex_strict",	test_unescape_hex_strict },
 	{ "fr_sbuff_adv_past_allowed_multi",	test_adv_past_allowed_multi_terminal },
+	{ "fr_sbuff_marker_release_dropped",	test_marker_release_dropped },
 
 	TEST_TERMINATOR
 };
