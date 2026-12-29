@@ -243,13 +243,23 @@ size_t _fr_dbuff_extend_fd(fr_dbuff_t *dbuff, size_t extension)
 
 	/*
 	 *	The bytes which read() added are in the buffer which the dbuff shares with its ancestors.
-	 *	Because the end of an ancestor marks the end of the data in that buffer, every ancestor
-	 *	must see the new data, as with a talloc extension.  Otherwise an ancestor's position can
-	 *	move past the ancestor's end, and a later shift moves that end before the buffer.
+	 *	Because the end of an ancestor marks the end of the data in that buffer, each ancestor
+	 *	must see the new data.  Otherwise an ancestor's position can move past the ancestor's
+	 *	end, and a later shift moves that end before the start of the buffer.
+	 *
+	 *	As in _fr_dbuff_extend_talloc(), the walk stops after a dbuff which is bound with
+	 *	FR_DBUFF_ADV_PARENT_END.  The end of that dbuff's parent follows the position of the
+	 *	producer, not the data which was read.
 	 */
 	dbuff->end += bytes_read;	/* Advance end, which increases fr_dbuff_remaining() */
-	fr_dbuff_foreach_parent(dbuff->parent, dbuff_i) {
-		if (dbuff_i->end < dbuff->end) dbuff_i->end = dbuff->end;
+	{
+		fr_dbuff_t *dbuff_i;
+
+		for (dbuff_i = dbuff;
+		     dbuff_i->parent && !(dbuff_i->adv_parent & FR_DBUFF_ADV_PARENT_END);
+		     dbuff_i = dbuff_i->parent) {
+			if (dbuff_i->parent->end < dbuff->end) dbuff_i->parent->end = dbuff->end;
+		}
 	}
 
 	return bytes_read;

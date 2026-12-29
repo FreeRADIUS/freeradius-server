@@ -570,6 +570,29 @@ static void test_dbuff_fd_eof_max(void)
 	test_dbuff_fd_shell(eof_max_body, data, sizeof(data), buff, sizeof(buff), 4);
 }
 
+static void producer_extend_body(fr_dbuff_t *dbuff, UNUSED uint8_t const data[])
+{
+	fr_dbuff_t		producer;
+
+	producer = FR_DBUFF_BIND_END_ABS(dbuff);
+
+	TEST_CASE("Data which a file producer reads is not visible to the consumer");
+	TEST_CHECK(fr_dbuff_extend_lowat(NULL, &producer, 4) >= 4);
+	TEST_CHECK_LEN(fr_dbuff_remaining(dbuff), 0);
+
+	TEST_CASE("The consumer sees the data once the producer advances");
+	TEST_CHECK_SLEN(fr_dbuff_advance(&producer, 2), 2);
+	TEST_CHECK_LEN(fr_dbuff_remaining(dbuff), 2);
+}
+
+static void test_dbuff_fd_producer_extend(void)
+{
+	uint8_t const		data[] = { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06 };
+	uint8_t			buff[8];
+
+	test_dbuff_fd_shell(producer_extend_body, data, sizeof(data), buff, sizeof(buff), 24);
+}
+
 static void test_dbuff_fd_max(void)
 {
 	uint8_t const		data[] = {0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
@@ -1713,6 +1736,7 @@ TEST_LIST = {
 	{ "fr_dbuff_fd_advance_extend",			test_dbuff_fd_advance_extend },
 	{ "fr_dbuff_fd_eof",				test_dbuff_fd_eof },
 	{ "fr_dbuff_fd_eof_max",			test_dbuff_fd_eof_max },
+	{ "fr_dbuff_fd_producer_extend",		test_dbuff_fd_producer_extend },
 	{ "fr_dbuff_out",				test_dbuff_out },
 
 	/*
