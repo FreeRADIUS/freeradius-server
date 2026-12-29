@@ -647,7 +647,12 @@ static unlang_action_t tls_connection_error(request_t *request, fr_tls_connectio
 	 *	as fr_tls_session_fail_session() may push a child.  That runs
 	 *	`fail session { ... }`, and then the `clear session`
 	 *	code.
+	 *
+	 *	The connection should stay open while `fail session { ... }` runs.  Setting
+	 *	TLS_CONNECTION_TICKET makes fr_tls_connection_failed() wake the request but not the connction.
+	 *	tls_connection_check() then leaves the connection alone.
 	 */
+	conn->state = TLS_CONNECTION_TICKET;
 	TLS_CONNECTION_FUNC_SET(conn, tls_connection_connected);
 
 	ua = fr_tls_session_fail_session(request, conn->tls_session, tls_connection_should_clear(conn));
