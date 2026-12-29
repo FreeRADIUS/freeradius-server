@@ -630,6 +630,14 @@ update_count:
 		}
 
 		/*
+		 *	Reject a password response without a password request.
+		 */
+		if (!t->sent_basic_password && ((present & (1 << EAP_TEAP_TLV_BASIC_PASSWORD_AUTH_RESP)) != 0)) {
+			REDEBUG("Phase 2: Received Basic-Password-Auth-Resp, but we did not send Basic-Password-Auth-Req");
+			return RLM_MODULE_REJECT;
+		}
+
+		/*
 		 *	If we have Identity-Type, the packet must also
 		 *	contain either EAP-Payload or
 		 *	Basic-Password-Auth-Resp.
