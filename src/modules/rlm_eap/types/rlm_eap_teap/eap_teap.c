@@ -166,15 +166,10 @@ static void eap_teap_derive_imck(REQUEST *request, tls_session_t *tls_session,
 	}
 
 	/*
-	 *	RFC 9930 section 6.2.2 is silent on the situation when there's no MSK and no EMSK.
-	 *	wpa_supplicant uses the new CMK[j] for the Compound MAC, but keeps S-IMCK[j-1] as the key for
-	 *	the session keys.  We do the same for compatability.
+	 *	A round with no MSK and no EMSK (e.g. Basic-Password-Auth) still advances S-IMCK[j],
+	 *	using an IMSK of all zeroes.  RFC 9930 sections 6.2.1 and 6.2.2, and wpa_supplicant,
+	 *	both do this.
 	 */
-	if (!msklen && !emsklen) {
-		memcpy(imck_msk.simck, t->imck_msk.simck, sizeof(imck_msk.simck));
-		memcpy(imck_emsk.simck, t->imck_emsk.simck, sizeof(imck_emsk.simck));
-	}
-
 	memcpy(&t->imck_msk, &imck_msk, sizeof(imck_msk));
 }
 
