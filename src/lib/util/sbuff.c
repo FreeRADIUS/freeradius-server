@@ -411,17 +411,18 @@ size_t fr_sbuff_extend_talloc(fr_sbuff_extend_status_t *status, fr_sbuff_t *sbuf
 
 	/*
 	 *	Check we don't exceed the maximum buffer
-	 *	length, including the NUL byte.
+	 *	length.  The buffer holds max bytes of data,
+	 *	and the NUL byte.  A max of 0 or SIZE_MAX
+	 *	means there is no limit.
 	 */
-	if (tctx->max && ((clen + elen + 1) > tctx->max)) {
-		elen = tctx->max - clen;
-		if (elen == 0) {
+	if (tctx->max && (tctx->max < SIZE_MAX) && ((clen + elen) > (tctx->max + 1))) {
+		if (clen >= (tctx->max + 1)) {
 			fr_strerror_printf("Failed extending buffer by %zu bytes to "
 					   "%zu bytes, max is %zu bytes",
 					   extension, clen + extension, tctx->max);
 			return 0;
 		}
-		elen += 1;			/* add \0 */
+		elen = (tctx->max + 1) - clen;
 	}
 	nlen = clen + elen;
 

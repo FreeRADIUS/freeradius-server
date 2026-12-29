@@ -2508,6 +2508,35 @@ static void test_marker_release_dropped(void)
 	TEST_CHECK(sbuff.m == NULL);
 }
 
+static void test_talloc_extend_max(void)
+{
+	fr_sbuff_t		sbuff;
+	fr_sbuff_uctx_talloc_t	tctx;
+
+	TEST_CHECK(fr_sbuff_init_talloc(NULL, &sbuff, &tctx, 4, 8) == &sbuff);
+
+	TEST_CASE("A talloc sbuff holds max bytes of data");
+	TEST_CHECK_SLEN(fr_sbuff_in_strcpy(&sbuff, "01234567"), 8);
+	TEST_CHECK_LEN(talloc_array_length(sbuff.buff), 9);
+
+	TEST_CASE("Writing past max fails, and says why");
+	fr_strerror_clear();
+	TEST_CHECK(fr_sbuff_in_strcpy(&sbuff, "8") < 0);
+	TEST_CHECK(fr_strerror_peek()[0] != '\0');
+	TEST_CHECK_STRCMP(sbuff.start, "01234567");
+	talloc_free(sbuff.buff);
+
+	TEST_CASE("A talloc sbuff whose size is one less than max can still grow by one byte");
+	TEST_CHECK(fr_sbuff_init_talloc(NULL, &sbuff, &tctx, 7, 8) == &sbuff);
+	TEST_CHECK_SLEN(fr_sbuff_in_strcpy(&sbuff, "01234567"), 8);
+	talloc_free(sbuff.buff);
+
+	TEST_CASE("A talloc sbuff with a max of SIZE_MAX can grow");
+	TEST_CHECK(fr_sbuff_init_talloc(NULL, &sbuff, &tctx, 4, SIZE_MAX) == &sbuff);
+	TEST_CHECK_SLEN(fr_sbuff_in_strcpy(&sbuff, "0123456789"), 10);
+	talloc_free(sbuff.buff);
+}
+
 TEST_LIST = {
 	/*
 	 *	Basic tests
@@ -2580,6 +2609,7 @@ TEST_LIST = {
 	{ "fr_sbuff_unescape_hex_strict",	test_unescape_hex_strict },
 	{ "fr_sbuff_adv_past_allowed_multi",	test_adv_past_allowed_multi_terminal },
 	{ "fr_sbuff_marker_release_dropped",	test_marker_release_dropped },
+	{ "fr_sbuff_talloc_extend_max",		test_talloc_extend_max },
 
 	TEST_TERMINATOR
 };
