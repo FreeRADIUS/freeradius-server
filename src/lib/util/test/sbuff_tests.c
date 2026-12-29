@@ -2297,6 +2297,43 @@ static void test_next_unless_char(void)
 	TEST_CHECK_STRCMP(sbuff.p, "");
 }
 
+static void test_is_terminal_shared_prefix(void)
+{
+	fr_sbuff_t	sbuff;
+	fr_sbuff_term_t	tt = FR_SBUFF_TERMS(
+				L("a"),
+				L("ab")
+			);
+	fr_sbuff_term_t	tt_cmp = FR_SBUFF_TERMS(
+				L("<"),
+				L("<="),
+				L("="),
+				L("=="),
+				L(">"),
+				L(">=")
+			);
+
+	TEST_CASE("A terminal is found when a longer terminal shares its first byte");
+	fr_sbuff_init_in(&sbuff, "ac", 2);
+	TEST_CHECK(fr_sbuff_is_terminal(&sbuff, &tt) == true);
+
+	fr_sbuff_init_in(&sbuff, "ab", 2);
+	TEST_CHECK(fr_sbuff_is_terminal(&sbuff, &tt) == true);
+
+	fr_sbuff_init_in(&sbuff, "b", 1);
+	TEST_CHECK(fr_sbuff_is_terminal(&sbuff, &tt) == false);
+
+	TEST_CASE("Comparison operators are found before any following character");
+	fr_sbuff_init_in(&sbuff, "<a", 2);
+	TEST_CHECK(fr_sbuff_is_terminal(&sbuff, &tt_cmp) == true);
+
+	fr_sbuff_init_in(&sbuff, ">a", 2);
+	TEST_CHECK(fr_sbuff_is_terminal(&sbuff, &tt_cmp) == true);
+
+	fr_sbuff_init_in(&sbuff, "=a", 2);
+	TEST_CHECK(fr_sbuff_is_terminal(&sbuff, &tt_cmp) == true);
+}
+
 TEST_LIST = {
 	/*
 	 *	Basic tests
@@ -2362,6 +2399,7 @@ TEST_LIST = {
 	 */
 	{ "fr_sbuff_next_if_char",		test_next_if_char },
 	{ "fr_sbuff_next_unless_char", 		test_next_unless_char },
+	{ "fr_sbuff_is_terminal_shared_prefix",	test_is_terminal_shared_prefix },
 
 	TEST_TERMINATOR
 };

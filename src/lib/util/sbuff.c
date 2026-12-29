@@ -574,10 +574,7 @@ static inline bool fr_sbuff_terminal_search(fr_sbuff_t *in, char const *p,
 					    fr_sbuff_term_t const *term, UNUSED size_t needle_len)
 {
 	uint8_t 	term_idx;
-
-	ssize_t		start = 0;
-	ssize_t		end;
-	ssize_t		mid;
+	size_t		i;
 
 	size_t		remaining;
 
@@ -606,38 +603,19 @@ static inline bool fr_sbuff_terminal_search(fr_sbuff_t *in, char const *p,
 	term_idx = idx[(uint8_t)*p];			/* Fast path */
 	if (!term_idx) return false;
 
-	end = term->len - 1;
-	mid = term_idx - 1;				/* Inform the mid point from the index */
+	/*
+	 *	The terminals are sorted, so every terminal which starts with this byte is in one run, and
+	 *	the index points to the last terminal in that run.  The input matches a terminal when the
+	 *	terminal is a prefix of the input.  A binary search cannot find every prefix, because a
+	 *	longer terminal which does not match can send the search away from a shorter terminal
+	 *	which does.  So we check each terminal in the run, from the longest prefix down.
+	 */
+	for (i = term_idx; i > 0; i--) {
+		fr_sbuff_term_elem_t const *elem = &term->elem[i - 1];
 
-	while (start <= end) {
-		fr_sbuff_term_elem_t const 	*elem;
-		size_t				tlen;
-		int				ret;
+		if (elem->str[0] != *p) break;		/* End of the run */
 
-		elem = &term->elem[mid];
-		tlen = elem->len;
-
-		ret = memcmp(p, elem->str, tlen < (size_t)remaining ? tlen : (size_t)remaining);
-		if (ret == 0) {
-			/*
-			 *	If we have more text than the table element, that's fine
-			 */
-			if (remaining >= tlen) return true;
-
-			/*
-			 *	If input was shorter than the table element we need to
-			 *	keep searching.
-			 */
-			ret = -1;
-		}
-
-		if (ret < 0) {
-			end = mid - 1;
-		} else {
-			start = mid + 1;
-		}
-
-		mid = start + ((end - start) / 2);	/* Avoid overflow */
+		if ((elem->len <= remaining) && (memcmp(p, elem->str, elem->len) == 0)) return true;
 	}
 
 	return false;
