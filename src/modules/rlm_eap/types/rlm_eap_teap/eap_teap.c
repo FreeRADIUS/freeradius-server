@@ -1198,7 +1198,6 @@ static rlm_rcode_t CC_HINT(nonnull) process_reply(eap_handler_t *eap_session,
 
 				vp = fr_pair_afrom_num(reply, PW_EAP_TEAP_TLV_BASIC_PASSWORD_AUTH_REQ, VENDORPEC_FREERADIUS);
 				if (vp) {
-					RDEBUG("Phase 2: Sending Basic-Password-Auth-Req");
 					fr_pair_add(&reply->vps, vp);
 					t->sent_basic_password = true;
 				} else {
@@ -1285,10 +1284,16 @@ challenge:
 		 */
 		rcode = reply->code == PW_CODE_ACCESS_CHALLENGE ? RLM_MODULE_HANDLED : RLM_MODULE_OK;
 
-		if (!doing_eap && !sent_identity_type) {
+		/*
+		 *	The next identity in an auto-chain may use a
+		 *	password.  The request has to go out with the
+		 *	Identity-Type, and sent_basic_password has to stay
+		 *	set, or eap_teap_verify() rejects the response.
+		 */
+		if (!doing_eap) {
 			vp = fr_pair_find_by_num(reply->vps, PW_EAP_TEAP_TLV_BASIC_PASSWORD_AUTH_REQ, VENDORPEC_FREERADIUS, TAG_ANY);
 			if (!vp) {
-				RWDEBUG("Phase 2: Not configured to use EAP or passwords.  Authentication will likely fail.");
+				if (!sent_identity_type) RWDEBUG("Phase 2: Not configured to use EAP or passwords.  Authentication will likely fail.");
 				break;
 			}
 
