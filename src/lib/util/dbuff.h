@@ -1816,7 +1816,7 @@ static inline ssize_t _fr_dbuff_out_memcpy_dbuff(uint8_t **out_p, fr_dbuff_t *ou
 static inline ssize_t _fr_dbuff_out_##_type(_type##_t *out, uint8_t **pos_p, fr_dbuff_t *in) \
 { \
 	fr_assert(out); \
-	FR_DBUFF_EXTEND_LOWAT_OR_RETURN(in, sizeof(_type##_t)); \
+	_FR_DBUFF_EXTEND_LOWAT_POS_OR_RETURN(pos_p, in, sizeof(_type##_t)); \
 	*out = fr_nbo_to_##_type((*pos_p)); \
 	return _fr_dbuff_set(pos_p, in, (*pos_p) + sizeof(_type##_t)); \
 }
@@ -1832,7 +1832,7 @@ FR_DBUFF_OUT_DEF(int64)
 static inline ssize_t _fr_dbuff_out_##_type(_type##_t *out, uint8_t **pos_p, fr_dbuff_t *in) \
 { \
 	fr_assert(out); \
-	FR_DBUFF_EXTEND_LOWAT_OR_RETURN(in, sizeof(_type##_t)); \
+	_FR_DBUFF_EXTEND_LOWAT_POS_OR_RETURN(pos_p, in, sizeof(_type##_t)); \
 	*out = **pos_p; \
 	return _fr_dbuff_set(pos_p, in, (*pos_p) + sizeof(_type##_t)); \
 }

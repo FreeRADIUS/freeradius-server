@@ -1411,6 +1411,33 @@ static void test_dbuff_trim_talloc_empty(void)
 	talloc_free(ctx);
 }
 
+static void test_dbuff_out_marker_position(void)
+{
+	uint8_t const		buff[] = { 0x11, 0x22, 0x33, 0x44, 0x55 };
+	fr_dbuff_t		dbuff;
+	fr_dbuff_marker_t	m;
+	uint16_t		u16 = 0;
+	uint8_t			u8 = 0;
+
+	fr_dbuff_init(&dbuff, buff, 4);			/* The last byte is outside the dbuff */
+
+	TEST_CASE("A read through a marker ahead of the dbuff does not read past the end");
+	fr_dbuff_marker(&m, &dbuff);
+	fr_dbuff_advance(&m, 3);
+	TEST_CHECK_SLEN(fr_dbuff_out(&u16, &m), -1);
+	TEST_CHECK(u16 == 0);
+	TEST_CHECK_SLEN(fr_dbuff_out(&u8, &m), 1);
+	TEST_CHECK(u8 == 0x44);
+	TEST_CHECK_SLEN(fr_dbuff_out(&u8, &m), -1);
+
+	TEST_CASE("A read through a marker behind the dbuff reads the data at the marker");
+	fr_dbuff_set_to_start(&m);
+	fr_dbuff_advance(&dbuff, 3);
+	TEST_CHECK_SLEN(fr_dbuff_out(&u16, &m), 2);
+	TEST_CHECK(u16 == 0x1122);
+	fr_dbuff_marker_release(&m);
+}
+
 TEST_LIST = {
 	/*
 	 *	Basic tests
@@ -1454,6 +1481,7 @@ TEST_LIST = {
 	{ "fr_dbuff_init_zero_length",			test_dbuff_init_zero_length },
 	{ "fr_dbuff_out_memcpy_dbuff_short",		test_dbuff_out_memcpy_dbuff_short },
 	{ "fr_dbuff_trim_talloc_empty",			test_dbuff_trim_talloc_empty },
+	{ "fr_dbuff_out_marker_position",		test_dbuff_out_marker_position },
 
 	TEST_TERMINATOR
 };
