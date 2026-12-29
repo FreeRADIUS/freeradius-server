@@ -225,8 +225,16 @@ size_t _fr_dbuff_extend_fd(fr_dbuff_t *dbuff, size_t extension)
 		return 0;
 	}
 
-	/* Question: should extensible ancestors have their ends adjusted? */
+	/*
+	 *	The bytes which read() added are in the buffer which the dbuff shares with its ancestors.
+	 *	Because the end of an ancestor marks the end of the data in that buffer, every ancestor
+	 *	must see the new data, as with a talloc extension.  Otherwise an ancestor's position can
+	 *	move past the ancestor's end, and a later shift moves that end before the buffer.
+	 */
 	dbuff->end += bytes_read;	/* Advance end, which increases fr_dbuff_remaining() */
+	fr_dbuff_foreach_parent(dbuff->parent, dbuff_i) {
+		if (dbuff_i->end < dbuff->end) dbuff_i->end = dbuff->end;
+	}
 
 	return bytes_read;
 }

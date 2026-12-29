@@ -438,6 +438,38 @@ static void max_body(fr_dbuff_t *dbuff, uint8_t const data[])
 	TEST_CHECK(fr_dbuff_out_memcpy(output, dbuff, 8) == -7);
 }
 
+static void child_extend_body(fr_dbuff_t *dbuff, uint8_t const data[])
+{
+	fr_dbuff_t		child;
+	uint8_t			output[8] = { 0x00 };
+
+	child = FR_DBUFF_BIND_CURRENT(dbuff);
+
+	TEST_CASE("Data which a child reads from the file is visible to the parent");
+	TEST_CHECK(fr_dbuff_extend_lowat(NULL, &child, 4) >= 4);
+	TEST_CHECK_LEN(fr_dbuff_remaining(dbuff), fr_dbuff_remaining(&child));
+
+	TEST_CASE("The parent follows the child, and stays inside the data");
+	TEST_CHECK_LEN(fr_dbuff_advance(&child, 4), 4);
+	TEST_CHECK(fr_dbuff_current(dbuff) <= fr_dbuff_end(dbuff));
+	TEST_CHECK_LEN(fr_dbuff_remaining(dbuff), 4);
+
+	TEST_CASE("The parent reads the rest of the file");
+	TEST_CHECK_SLEN(fr_dbuff_out_memcpy(output, dbuff, 4), 4);
+	TEST_CHECK(memcmp(output, &data[4], 4) == 0);
+	TEST_CHECK_SLEN(fr_dbuff_out_memcpy(output, dbuff, 8), 8);
+	TEST_CHECK(memcmp(output, &data[8], 8) == 0);
+}
+
+static void test_dbuff_fd_child_extend(void)
+{
+	uint8_t const		data[] = {0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
+					  0x10, 0x32, 0x54, 0x76, 0x98, 0xba, 0xdc, 0xfe};
+	uint8_t			buff[8];
+
+	test_dbuff_fd_shell(child_extend_body, data, sizeof(data), buff, sizeof(buff), 24);
+}
+
 static void test_dbuff_fd_max(void)
 {
 	uint8_t const		data[] = {0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
@@ -1370,6 +1402,7 @@ TEST_LIST = {
 	{ "fr_dbuff_talloc_extend_multi_level",		test_dbuff_talloc_extend_multi_level },
 	{ "fr_dbuff_fd",				test_dbuff_fd },
 	{ "fr_dbuff_fd_max",				test_dbuff_fd_max },
+	{ "fr_dbuff_fd_child_extend",			test_dbuff_fd_child_extend },
 	{ "fr_dbuff_out",				test_dbuff_out },
 
 	/*
