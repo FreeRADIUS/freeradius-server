@@ -1607,6 +1607,23 @@ static void test_dbuff_extend_status_at_max(void)
 	talloc_free(ctx);
 }
 
+static void test_dbuff_shift_short_child(void)
+{
+	uint8_t			buff[8] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07 };
+	fr_dbuff_t		dbuff, child;
+	uint8_t			out[8] = {};
+
+	fr_dbuff_init(&dbuff, buff, sizeof(buff));
+	TEST_CHECK_SLEN(fr_dbuff_advance(&dbuff, 2), 2);
+
+	TEST_CASE("Shifting a child which ends before its parent keeps the parent's data");
+	child = FR_DBUFF_MAX(&dbuff, 3);
+	TEST_CHECK_LEN(fr_dbuff_shift(&child, 2), 2);
+	TEST_CHECK_LEN(fr_dbuff_remaining(&dbuff), 6);
+	TEST_CHECK_SLEN(fr_dbuff_out_memcpy(out, &dbuff, 6), 6);
+	TEST_CHECK(memcmp(out, (uint8_t const []){ 0x02, 0x03, 0x04, 0x05, 0x06, 0x07 }, 6) == 0);
+}
+
 TEST_LIST = {
 	/*
 	 *	Basic tests
@@ -1658,6 +1675,7 @@ TEST_LIST = {
 	{ "fr_dbuff_marker_release_dropped",		test_dbuff_marker_release_dropped },
 	{ "fr_dbuff_max_large",				test_dbuff_max_large },
 	{ "fr_dbuff_extend_status_at_max",		test_dbuff_extend_status_at_max },
+	{ "fr_dbuff_shift_short_child",			test_dbuff_shift_short_child },
 
 	TEST_TERMINATOR
 };

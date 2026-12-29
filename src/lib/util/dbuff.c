@@ -132,7 +132,16 @@ size_t fr_dbuff_shift(fr_dbuff_t *dbuff, size_t shift)
 	CHECK_DBUFF_INIT(dbuff);
 
 	buff = dbuff->buff;
+
+	/*
+	 *	The shift moves the pointers of every ancestor, so the data which moves has to include the
+	 *	data of every ancestor.  An ancestor can hold data past the end of this dbuff, e.g. when
+	 *	this dbuff is limited with FR_DBUFF_MAX().
+	 */
 	end = dbuff->end;
+	fr_dbuff_foreach_parent(dbuff->parent, dbuff_i) {
+		if (dbuff_i->end > end) end = dbuff_i->end;
+	}
 
 	/*
 	 *	First pass: find the maximum shift, which is the minimum
