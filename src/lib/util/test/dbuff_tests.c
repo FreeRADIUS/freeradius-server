@@ -518,6 +518,58 @@ static void test_dbuff_fd_advance_extend(void)
 	test_dbuff_fd_shell(advance_extend_body, data, sizeof(data), buff, sizeof(buff), 24);
 }
 
+static void eof_body(fr_dbuff_t *dbuff, uint8_t const data[])
+{
+	fr_dbuff_t			child;
+	fr_dbuff_extend_status_t	status = FR_DBUFF_EXTENDABLE;
+	uint8_t				output[8];
+
+	TEST_CASE("A file dbuff is not at EOF until read() returns no data");
+	TEST_CHECK(dbuff->eof == fr_dbuff_eof_fd);
+	TEST_CHECK(!dbuff->eof(dbuff));
+	TEST_CHECK_LEN(fr_dbuff_extend_lowat(NULL, dbuff, 6), 6);
+	TEST_CHECK(!dbuff->eof(dbuff));
+
+	TEST_CASE("Reading past the end of the file sets EOF, and the dbuff is no longer extendable");
+	TEST_CHECK_LEN(fr_dbuff_extend_lowat(&status, dbuff, 8), 6);
+	TEST_CHECK(dbuff->eof(dbuff));
+	TEST_CHECK(status == FR_DBUFF_NOT_EXTENDABLE);
+
+	TEST_CASE("A child inherits the EOF check");
+	child = FR_DBUFF(dbuff);
+	TEST_CHECK(child.eof == dbuff->eof);
+	TEST_CHECK(child.eof(&child));
+
+	TEST_CASE("At EOF, a short read consumes nothing, and the data can still be read");
+	TEST_CHECK_SLEN(fr_dbuff_out_memcpy(output, dbuff, 8), -2);
+	TEST_CHECK_LEN(fr_dbuff_used(dbuff), 0);
+	TEST_CHECK_SLEN(fr_dbuff_out_memcpy(output, dbuff, 6), 6);
+	TEST_CHECK(memcmp(output, data, 6) == 0);
+}
+
+static void test_dbuff_fd_eof(void)
+{
+	uint8_t const		data[] = { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06 };
+	uint8_t			buff[8];
+
+	test_dbuff_fd_shell(eof_body, data, sizeof(data), buff, sizeof(buff), 24);
+}
+
+static void eof_max_body(fr_dbuff_t *dbuff, UNUSED uint8_t const data[])
+{
+	TEST_CASE("Reading the maximum number of bytes sets EOF");
+	TEST_CHECK_LEN(fr_dbuff_extend_lowat(NULL, dbuff, 4), 4);
+	TEST_CHECK(dbuff->eof(dbuff));
+}
+
+static void test_dbuff_fd_eof_max(void)
+{
+	uint8_t const		data[] = { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06 };
+	uint8_t			buff[8];
+
+	test_dbuff_fd_shell(eof_max_body, data, sizeof(data), buff, sizeof(buff), 4);
+}
+
 static void test_dbuff_fd_max(void)
 {
 	uint8_t const		data[] = {0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
@@ -1229,6 +1281,7 @@ static void test_dbuff_bind_end_abs_extend(void)
 	producer = FR_DBUFF_BIND_END_ABS(&consumer);
 	TEST_CHECK(consumer.is_const == 1);
 	TEST_CHECK(consumer.extend == NULL);
+	TEST_CHECK(consumer.eof == NULL);
 
 	TEST_CASE("the producer keeps what the consumer had");
 	TEST_CHECK(producer.is_const == 0);			/* copied before the bind cleared it */
@@ -1658,6 +1711,8 @@ TEST_LIST = {
 	{ "fr_dbuff_fd_child_extend",			test_dbuff_fd_child_extend },
 	{ "fr_dbuff_fd_int64v_extend",			test_dbuff_fd_int64v_extend },
 	{ "fr_dbuff_fd_advance_extend",			test_dbuff_fd_advance_extend },
+	{ "fr_dbuff_fd_eof",				test_dbuff_fd_eof },
+	{ "fr_dbuff_fd_eof_max",			test_dbuff_fd_eof_max },
 	{ "fr_dbuff_out",				test_dbuff_out },
 
 	/*

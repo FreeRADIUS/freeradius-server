@@ -107,6 +107,18 @@ typedef struct fr_dbuff_marker_s fr_dbuff_marker_t;
  */
 typedef size_t(*fr_dbuff_extend_t)(fr_dbuff_t *dbuff, size_t req_extension);
 
+/** For a given extension function, returns whether it is at EOF
+ *
+ * A dbuff at EOF cannot be extended again.  The data which is already in
+ * the buffer can still be read.
+ *
+ * @param[in] dbuff		to check.
+ * @return
+ *	- true if no more data can be added to the buffer.
+ *	- false if an extension may still add data.
+ */
+typedef bool(*fr_dbuff_eof_t)(fr_dbuff_t *dbuff);
+
 /** A position marker associated with a dbuff
  * @private
  */
@@ -167,6 +179,7 @@ struct fr_dbuff_s {
 
 	fr_dbuff_extend_t	extend;		//!< Function to re-populate or extend
 						///< the buffer.
+	fr_dbuff_eof_t		eof;		//!< Function to determine if the buffer is at EOF.
 	void			*uctx;		//!< Extend uctx data.
 
 	fr_dbuff_t		*parent;	//!< The #fr_dbuff_t this #fr_dbuff_t was
@@ -219,6 +232,7 @@ do { \
 	.adv_parent 	= (_adv_parent), \
 	.shifted	= fr_dbuff_ptr(_dbuff_or_marker)->shifted, \
 	.extend		= fr_dbuff_ptr(_dbuff_or_marker)->extend, \
+	.eof		= fr_dbuff_ptr(_dbuff_or_marker)->eof, \
 	.uctx		= fr_dbuff_ptr(_dbuff_or_marker)->uctx, \
 	.parent 	= fr_dbuff_ptr(_dbuff_or_marker) \
 })
@@ -291,6 +305,7 @@ static inline fr_dbuff_t _fr_dbuff_bind_end_abs(fr_dbuff_t child, fr_dbuff_t *pa
 	parent->end = UNCONST(uint8_t *, child.p);
 	parent->is_const = true;
 	parent->extend = NULL;
+	parent->eof = NULL;
 
 	return child;
 }
@@ -311,6 +326,7 @@ static inline fr_dbuff_t _fr_dbuff_bind_end_abs(fr_dbuff_t child, fr_dbuff_t *pa
 	.adv_parent	= _adv_parent, \
 	.shifted	= fr_dbuff_ptr(_dbuff_or_marker)->shifted, \
 	.extend		= NULL, \
+	.eof		= NULL, \
 	.uctx		= NULL, \
 	.parent		= fr_dbuff_ptr(_dbuff_or_marker) \
 })
@@ -513,7 +529,10 @@ typedef struct {
 	int			fd;			//!< fd of file we're reading from.
 	uint8_t			*buff_end;		//!< The true end of the buffer.
 	size_t			max;			//!< Maximum number of bytes to read.
+	bool			eof;			//!< are we at EOF?
 } fr_dbuff_uctx_fd_t;
+
+bool	fr_dbuff_eof_fd(fr_dbuff_t *dbuff);
 
 
 /** Initialise a special dbuff which automatically reads in more data as the buffer is exhausted
@@ -543,6 +562,7 @@ static inline fr_dbuff_t *fr_dbuff_init_fd(fr_dbuff_t *dbuff, fr_dbuff_uctx_fd_t
 		.p = buff,
 		.end = buff,			//!< Starts with 0 bytes available
 		.extend = _fr_dbuff_extend_fd,
+		.eof = fr_dbuff_eof_fd,
 		.uctx = fctx
 	};
 
@@ -673,7 +693,7 @@ static inline size_t _fr_dbuff_extend_lowat(fr_dbuff_extend_status_t *status, fr
 	 *
 	 *	Return how many bytes remain in the buffer.
 	 */
-	if (in->is_const || !in->extend) {
+	if (in->is_const || !in->extend || (in->eof && in->eof(in))) {
 	not_extendable:
 		if (status) *status = FR_DBUFF_NOT_EXTENDABLE;
 		return remaining;
@@ -1763,14 +1783,14 @@ static inline ssize_t _fr_dbuff_out_memcpy(uint8_t *out, uint8_t **pos_p, fr_dbu
 	size_t	ext_len, to_copy, remaining;
 
 	/*
-	 *	Because a dbuff which cannot be extended already holds all of its data, the length can be
-	 *	checked before the copy, and a failed copy consumes nothing.
+	 *	Because a dbuff which cannot be extended, or which is at EOF, already holds all of its
+	 *	data, the length can be checked before the copy, and a failed copy consumes nothing.
 	 *
 	 *	An extensible dbuff may be smaller than the copy, e.g. a file buffer which is refilled
 	 *	as the copy proceeds.  The copy is then done in chunks, and the chunks which were copied
 	 *	before the data ran out stay consumed.
 	 */
-	if (in->is_const || !in->extend) {
+	if (in->is_const || !in->extend || (in->eof && in->eof(in))) {
 		remaining = fr_dbuff_end(in) - (*pos_p);
 		if (remaining < outlen) return -(outlen - remaining);
 

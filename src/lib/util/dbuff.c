@@ -205,6 +205,7 @@ size_t _fr_dbuff_extend_fd(fr_dbuff_t *dbuff, size_t extension)
 
 	total_read = dbuff->shifted + (dbuff->end - dbuff->buff);
 	if (total_read >= fctx->max) {
+		fctx->eof = true;
 		fr_strerror_printf("Can't satisfy extension request for %zu bytes", extension);
 		return 0;	/* There's no way we could satisfy the extension request */
 	}
@@ -234,6 +235,12 @@ size_t _fr_dbuff_extend_fd(fr_dbuff_t *dbuff, size_t extension)
 		return 0;
 	}
 
+	if (bytes_read == 0) {
+		fctx->eof = true;
+		return 0;
+	}
+	if ((total_read + bytes_read) >= fctx->max) fctx->eof = true;
+
 	/*
 	 *	The bytes which read() added are in the buffer which the dbuff shares with its ancestors.
 	 *	Because the end of an ancestor marks the end of the data in that buffer, every ancestor
@@ -246,6 +253,23 @@ size_t _fr_dbuff_extend_fd(fr_dbuff_t *dbuff, size_t extension)
 	}
 
 	return bytes_read;
+}
+
+/** Return whether a file dbuff is at EOF
+ *
+ * A file dbuff is at EOF once read() has returned no data, or once the
+ * maximum number of bytes has been read from the file.
+ *
+ * @param[in] dbuff	to check.
+ * @return
+ *	- true if no more data can be read into the buffer.
+ *	- false if more data may be read.
+ */
+bool fr_dbuff_eof_fd(fr_dbuff_t *dbuff)
+{
+	fr_dbuff_uctx_fd_t	*fctx = dbuff->uctx;
+
+	return fctx->eof;
 }
 
 /** Reallocate the current buffer
