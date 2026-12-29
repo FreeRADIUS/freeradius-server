@@ -1741,6 +1741,22 @@ static inline ssize_t _fr_dbuff_out_memcpy(uint8_t *out, uint8_t **pos_p, fr_dbu
 {
 	size_t	ext_len, to_copy, remaining;
 
+	/*
+	 *	Because a dbuff which cannot be extended already holds all of its data, the length can be
+	 *	checked before the copy, and a failed copy consumes nothing.
+	 *
+	 *	An extensible dbuff may be smaller than the copy, e.g. a file buffer which is refilled
+	 *	as the copy proceeds.  The copy is then done in chunks, and the chunks which were copied
+	 *	before the data ran out stay consumed.
+	 */
+	if (in->is_const || !in->extend) {
+		remaining = fr_dbuff_end(in) - (*pos_p);
+		if (remaining < outlen) return -(outlen - remaining);
+
+		_fr_dbuff_set(pos_p, in, (*pos_p) + _fr_dbuff_safecpy(out, out + outlen, (*pos_p), (*pos_p) + outlen));
+		return outlen;
+	}
+
 	for (remaining = outlen; remaining > 0; remaining -= to_copy) {
 		to_copy = remaining;
 		ext_len = _fr_dbuff_extend_lowat(NULL, in, fr_dbuff_end(in) - (*pos_p), 1);
@@ -1771,6 +1787,11 @@ static inline ssize_t _fr_dbuff_out_memcpy_dbuff(uint8_t **out_p, fr_dbuff_t *ou
  *
  * If _out is a dbuff and _outlen is greater than the number of bytes
  * available in that dbuff, the copy operation will fail.
+ *
+ * If the input cannot be extended, and holds fewer than _outlen bytes,
+ * the copy fails and nothing is consumed.  If the input can be extended,
+ * the copy is done in chunks.  When the data runs out part way through,
+ * the bytes which were already copied stay consumed.
  *
  * @note _out will not be advanced.  If this is required #fr_dbuff_move should be used.
  *

@@ -1166,9 +1166,13 @@ static void test_dbuff_drain(void)
 	TEST_CHECK(fr_dbuff_used(&src) == 4);
 	TEST_CHECK(memcmp(out, src_buff, 4) == 0);
 
-	TEST_CASE("fr_dbuff_out_memcpy: an over-large request copies, then reports the shortfall");
+	TEST_CASE("fr_dbuff_out_memcpy: an over-large request reports the shortfall, and consumes nothing");
 	TEST_CHECK(fr_dbuff_out_memcpy(out, &src, 8) == -4);	/* 4 octets short */
-	TEST_CHECK(fr_dbuff_remaining(&src) == 0);		/* the 4 which were there moved */
+	TEST_CHECK(fr_dbuff_remaining(&src) == 4);		/* the 4 which are there stay */
+
+	TEST_CASE("fr_dbuff_out_memcpy: the 4 octets which are there can then be read");
+	TEST_CHECK(fr_dbuff_out_memcpy(out, &src, 4) == 4);
+	TEST_CHECK(fr_dbuff_remaining(&src) == 0);
 	TEST_CHECK(memcmp(out, src_buff + 4, 4) == 0);
 }
 
@@ -1462,6 +1466,36 @@ static void test_dbuff_out_marker_position(void)
 	fr_dbuff_marker_release(&m);
 }
 
+static void test_dbuff_out_short_no_consume(void)
+{
+	uint8_t const		buff[] = { 0x01, 0x02, 0x03 };
+	uint8_t			out[8];
+	fr_dbuff_t		dbuff;
+	fr_dbuff_marker_t	m;
+	uint64_t		u64 = 0;
+
+	fr_dbuff_init(&dbuff, buff, sizeof(buff));
+
+	TEST_CASE("A short copy from a fixed dbuff fails, and consumes nothing");
+	TEST_CHECK_SLEN(fr_dbuff_out_memcpy(out, &dbuff, 5), -2);
+	TEST_CHECK_LEN(fr_dbuff_used(&dbuff), 0);
+
+	TEST_CASE("A short variable-length read from a fixed dbuff consumes nothing");
+	TEST_CHECK_SLEN(fr_dbuff_out_uint64v(&u64, &dbuff, 4), -1);
+	TEST_CHECK_LEN(fr_dbuff_used(&dbuff), 0);
+
+	TEST_CASE("A short copy through a marker consumes nothing");
+	fr_dbuff_marker(&m, &dbuff);
+	fr_dbuff_advance(&m, 1);
+	TEST_CHECK_SLEN(fr_dbuff_out_memcpy(out, &m, 3), -1);
+	TEST_CHECK_LEN(fr_dbuff_used(&m), 1);
+	fr_dbuff_marker_release(&m);
+
+	TEST_CASE("A copy which fits still succeeds");
+	TEST_CHECK_SLEN(fr_dbuff_out_memcpy(out, &dbuff, 3), 3);
+	TEST_CHECK(memcmp(out, buff, 3) == 0);
+}
+
 TEST_LIST = {
 	/*
 	 *	Basic tests
@@ -1507,6 +1541,7 @@ TEST_LIST = {
 	{ "fr_dbuff_out_memcpy_dbuff_short",		test_dbuff_out_memcpy_dbuff_short },
 	{ "fr_dbuff_trim_talloc_empty",			test_dbuff_trim_talloc_empty },
 	{ "fr_dbuff_out_marker_position",		test_dbuff_out_marker_position },
+	{ "fr_dbuff_out_short_no_consume",		test_dbuff_out_short_no_consume },
 
 	TEST_TERMINATOR
 };
