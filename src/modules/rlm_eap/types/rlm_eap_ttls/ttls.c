@@ -375,6 +375,30 @@ static VALUE_PAIR *diameter2vp(REQUEST *request, REQUEST *fake, SSL *ssl,
 			goto raw;
 		}
 
+		/*
+		 *	This is a lot more complex than in-line code,
+		 *	but it unifies the case where there can be
+		 *	embedded NULs in the data.
+		 */
+		if (!vendor && ((attr == PW_USER_NAME) || (attr == PW_USER_PASSWORD))) {
+			size_t len = size;
+
+			/*
+			 *	RFC 5281 Section 11.2.5 says that the client
+			 *	SHOULD pad User-Password with NULs to a
+			 *	multiple of 16 octets.
+			 */
+			if (attr == PW_USER_PASSWORD) {
+				while ((len > 0) && (data[len - 1] == '\0')) len--;
+			}
+
+			if (data2vp(packet, NULL, NULL, NULL, da, data, len, len, &vp) < 0) goto raw;
+			if (!vp) goto next_attr;
+
+			fr_cursor_insert(&out, vp);
+			goto next_attr;
+		}
+
 		vp = fr_pair_afrom_da(packet, da);
 		if (!vp) {
 			RDEBUG2("Failure in creating VP");
@@ -1152,12 +1176,23 @@ int eapttls_process(eap_handler_t *handler, tls_session_t *tls_session)
 			    (vp->vp_strvalue[0] == PW_EAP_RESPONSE) &&
 			    (vp->vp_strvalue[EAP_HEADER_LEN] == PW_EAP_IDENTITY) &&
 			    (vp->vp_strvalue[EAP_HEADER_LEN + 1] != 0)) {
-				/*
-				 *	Create & remember a User-Name
-				 */
-				MEM(t->username = fr_pair_make(t, NULL, "User-Name", NULL, T_OP_EQ));
+				VALUE_PAIR *username = NULL;
+				size_t len = vp->vp_length - 5;
 
-				fr_pair_value_bstrncpy(t->username, vp->vp_octets + 5, vp->vp_length - 5);
+				/*
+				 *	Create & remember a User-Name.  data2vp()
+				 *	turns an identity with an embedded NUL
+				 *	into a raw attribute.
+				 */
+				if ((data2vp(t, NULL, NULL, NULL, dict_attrbyvalue(PW_USER_NAME, 0),
+					     vp->vp_octets + 5, len, len, &username) < 0) ||
+				    !username || username->da->flags.is_unknown) {
+					REDEBUG("Rejecting tunneled identity with embedded NUL bytes (zero)");
+					talloc_free(username);
+					talloc_free(fake);
+					return PW_CODE_ACCESS_REJECT;
+				}
+				t->username = username;
 
 				RDEBUG("Got tunneled identity of %s",
 				       t->username->vp_strvalue);

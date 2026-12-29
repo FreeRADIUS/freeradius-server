@@ -297,12 +297,26 @@ static int fetch_and_process_password(pwd_session_t *session, REQUEST *request, 
 		RDEBUG("pwd unable to create fake request!");
 		return ret;
 	}
-	fake->username = fr_pair_afrom_num(fake->packet, PW_USER_NAME, 0);
-	if (!fake->username) {
-		RDEBUG("Failed creating pair for peer id");
+
+	/*
+	 *	This is a lot more complex than in-line code,
+	 *	but it unifies the case where there can be
+	 *	embedded NULs in the data.
+	 */
+	if (data2vp(fake->packet, NULL, NULL, NULL, dict_attrbyvalue(PW_USER_NAME, 0),
+		    (uint8_t const *) session->peer_id, session->peer_id_len, session->peer_id_len,
+		    &fake->username) < 0) {
+		REDEBUG("Failed decoding peer_id: %s", fr_strerror());
 		goto out;
 	}
-	fr_pair_value_bstrncpy(fake->username, session->peer_id, session->peer_id_len);
+	if (!fake->username) {
+		REDEBUG("Rejecting empty peer_id");
+		goto out;
+	}
+	if (fake->username->da->flags.is_unknown) {
+		REDEBUG("Rejecting peer_id with embedded NUL bytes (zero)");
+		goto out;
+	}
 	fr_pair_add(&fake->packet->vps, fake->username);
 
 	if ((vp = fr_pair_find_by_num(request->config, PW_VIRTUAL_SERVER, 0, TAG_ANY)) != NULL) {

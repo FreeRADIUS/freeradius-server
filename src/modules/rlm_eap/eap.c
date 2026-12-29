@@ -1251,6 +1251,16 @@ eap_handler_t *eap_handler(rlm_eap_t *inst, eap_packet_raw_t **eap_packet_p,
 			}
 
 			handler->identity = "";
+
+		} else if (strlen(handler->identity) != (talloc_array_length(handler->identity) - 1)) {
+			/*
+			 *	RFC 3748 Section 5.1 says "The Identity Response field MUST NOT be null
+			 *	terminated."  We extend that to forbid NUL bytes inside of it, too.
+			 *
+			 *	This limitation prevents NULs from being interpreted as C string terminators.
+			 */
+			REDEBUG("Rejecting EAP-Identity with embedded NUL bytes (zero)");
+			goto error2;
 		}
 
 	       vp = fr_pair_find_by_num(request->packet->vps, PW_USER_NAME, 0, TAG_ANY);

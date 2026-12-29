@@ -658,6 +658,41 @@ static void print_tunneled_data(uint8_t const *data, size_t data_len)
 
 
 /*
+ *	Create t->username from the inner EAP-Identity.  Much of the
+ *	server uses User-Name as a C string, and data2vp() turns a
+ *	User-Name with an embedded NUL into a raw attribute.
+ */
+static bool eappeap_username(REQUEST *request, peap_tunnel_t *t, uint8_t const *data, size_t data_len)
+{
+	VALUE_PAIR *vp = NULL;
+
+	if (data2vp(t, NULL, NULL, NULL, dict_attrbyvalue(PW_USER_NAME, 0),
+		    data, data_len, data_len, &vp) < 0) {
+		REDEBUG("Failed decoding inner identity: %s", fr_strerror());
+		return false;
+	}
+
+	if (vp->da->flags.is_unknown) {
+		REDEBUG("Rejecting inner identity with embedded NUL bytes (zero)");
+		talloc_free(vp);
+		return false;
+	}
+
+	/*
+	 *	data2vp() does not create a VP for an empty identity.
+	 *	PEAP_STATUS_PHASE2_INIT rebuilds the inner EAP-Identity
+	 *	from t->username, so we create an empty field here.
+	 */
+	if (!vp) {
+		MEM(vp = fr_pair_afrom_num(t, PW_USER_NAME, 0));
+		fr_pair_value_strcpy(vp, "");
+	}
+
+	t->username = vp;
+	return true;
+}
+
+/*
  *	Process the pseudo-EAP contents of the tunneled data.
  */
 rlm_rcode_t eappeap_process(eap_handler_t *handler, tls_session_t *tls_session, int auth_type_eap)
@@ -722,10 +757,9 @@ rlm_rcode_t eappeap_process(eap_handler_t *handler, tls_session_t *tls_session, 
 		/*
 		 *	Save it for later.
 		 */
-		t->username = fr_pair_make(t, NULL, "User-Name", NULL, T_OP_EQ);
-		rad_assert(t->username != NULL);
-
-		fr_pair_value_bstrncpy(t->username, data + header + 1, data_len - header - 1);
+		if (!eappeap_username(request, t, data + header + 1, data_len - header - 1)) {
+			return RLM_MODULE_REJECT;
+		}
 
 		RDEBUG("Got inner identity '%s'", t->username->vp_strvalue);
 		t->status = PEAP_STATUS_PHASE2_INIT;
@@ -857,10 +891,10 @@ rlm_rcode_t eappeap_process(eap_handler_t *handler, tls_session_t *tls_session, 
 		 *	EAP-Identity packet.
 		 */
 		if ((data[header] == PW_EAP_IDENTITY) && (data_len > (1 + header))) {
-			t->username = fr_pair_make(t, NULL, "User-Name", NULL, T_OP_EQ);
-			rad_assert(t->username != NULL);
-
-			fr_pair_value_bstrncpy(t->username, data + header + 1, data_len - header - 1);
+			if (!eappeap_username(request, t, data + header + 1, data_len - header - 1)) {
+				talloc_free(fake);
+				return RLM_MODULE_REJECT;
+			}
 
 			RDEBUG2("Got tunneled identity of %s", t->username->vp_strvalue);
 

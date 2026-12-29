@@ -203,12 +203,22 @@ static int CC_HINT(nonnull) mod_process(void *instance, eap_handler_t *handler)
 		 */
 		fr_pair_delete_by_num(&request->packet->vps, PW_USER_PASSWORD, 0, TAG_ANY);
 
-		vp = pair_make_request("User-Password", NULL, T_OP_EQ);
-		if (!vp) {
+		/*
+		 *	This is a lot more complex than in-line code,
+		 *	but it unifies the case where there can be
+		 *	embedded NULs in the data.
+		 */
+		vp = NULL;
+		if ((data2vp(request->packet, NULL, NULL, NULL, dict_attrbyvalue(PW_USER_PASSWORD, 0),
+			     eap_ds->response->type.data, eap_ds->response->type.length,
+			     eap_ds->response->type.length, &vp) < 0) ||
+		    !vp || vp->da->flags.is_unknown) {
+			REDEBUG("Rejecting empty password, or password with embedded NUL bytes (zero)");
+			talloc_free(vp);
+			eap_ds->request->code = PW_EAP_FAILURE;
 			return 0;
 		}
-
-		fr_pair_value_bstrncpy(vp, eap_ds->response->type.data, eap_ds->response->type.length);
+		fr_pair_add(&request->packet->vps, vp);
 
 		/*
 		 *	Add the password to the request, and allow
