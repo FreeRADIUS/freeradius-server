@@ -370,14 +370,33 @@ int fr_dbuff_trim_talloc(fr_dbuff_t *dbuff, size_t len)
 		nlen += (dbuff->p - dbuff->start);
 	}
 
-	if (nlen != clen) {
-		new_buff = talloc_realloc(tctx->ctx, dbuff->buff, uint8_t, nlen);
+	if (nlen == clen) return 0;
+
+	/*
+	 *	A talloc dbuff always has a buffer, see fr_dbuff_init_talloc().  talloc_realloc() to zero
+	 *	elements frees the buffer, and returns NULL, so a trim to zero replaces the buffer with a
+	 *	zero-length array instead.
+	 */
+	if (nlen == 0) {
+		uint8_t *old_buff = dbuff->buff;
+
+		new_buff = talloc_zero_array(tctx->ctx, uint8_t, 0);
 		if (!new_buff) {
-			fr_strerror_printf("Failed trimming buffer from %zu to %zu", clen, nlen);
+			fr_strerror_printf("Failed trimming buffer from %zu to 0", clen);
 			return -1;
 		}
-		fr_dbuff_update(dbuff, new_buff, nlen);
+
+		fr_dbuff_update(dbuff, new_buff, 0);
+		talloc_free(old_buff);
+		return 0;
 	}
+
+	new_buff = talloc_realloc(tctx->ctx, dbuff->buff, uint8_t, nlen);
+	if (!new_buff) {
+		fr_strerror_printf("Failed trimming buffer from %zu to %zu", clen, nlen);
+		return -1;
+	}
+	fr_dbuff_update(dbuff, new_buff, nlen);
 
 	return 0;
 }

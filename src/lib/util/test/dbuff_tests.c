@@ -1388,6 +1388,29 @@ static void test_dbuff_out_memcpy_dbuff_short(void)
 	TEST_CHECK(out_buff[0] == 0x01 && out_buff[1] == 0x02 && out_buff[2] == 0xff);
 }
 
+static void test_dbuff_trim_talloc_empty(void)
+{
+	TALLOC_CTX		*ctx = talloc_init_const("test");
+	fr_dbuff_t		dbuff;
+	fr_dbuff_uctx_talloc_t	tctx;
+
+	TEST_CHECK(fr_dbuff_init_talloc(ctx, &dbuff, &tctx, 16, 64) == &dbuff);
+
+	TEST_CASE("Trimming an empty dbuff keeps a buffer");
+	TEST_CHECK(fr_dbuff_trim_talloc(&dbuff, SIZE_MAX) == 0);
+	TEST_CHECK(dbuff.buff != NULL);
+	TEST_CHECK(talloc_parent(dbuff.buff) == ctx);
+	TEST_CHECK_LEN(talloc_array_length(dbuff.buff), 0);
+	TEST_CHECK_LEN(fr_dbuff_used(&dbuff), 0);
+
+	TEST_CASE("The trimmed dbuff can be written to again");
+	TEST_CHECK_SLEN(fr_dbuff_in_bytes(&dbuff, 0x01, 0x02), 2);
+	TEST_CHECK_LEN(fr_dbuff_used(&dbuff), 2);
+	TEST_CHECK(fr_dbuff_start(&dbuff)[0] == 0x01);
+
+	talloc_free(ctx);
+}
+
 TEST_LIST = {
 	/*
 	 *	Basic tests
@@ -1430,6 +1453,7 @@ TEST_LIST = {
 	{ "fr_dbuff_producer_consumer_extend_no_write",	test_dbuff_producer_consumer_extend_no_write },
 	{ "fr_dbuff_init_zero_length",			test_dbuff_init_zero_length },
 	{ "fr_dbuff_out_memcpy_dbuff_short",		test_dbuff_out_memcpy_dbuff_short },
+	{ "fr_dbuff_trim_talloc_empty",			test_dbuff_trim_talloc_empty },
 
 	TEST_TERMINATOR
 };
