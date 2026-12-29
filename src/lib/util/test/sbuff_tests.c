@@ -2362,6 +2362,20 @@ static void test_talloc_reset(void)
 	talloc_free(sbuff.buff);
 }
 
+static void test_unsigned_negative_after_space(void)
+{
+	uint8_t		out8;
+	uint64_t	out64;
+
+	TEST_CASE("Unsigned parsers reject a minus sign which follows white space");
+	TEST_CHECK(fr_sbuff_out_uint64(&out64, &FR_SBUFF_IN_STR(" -1"), false) == FR_SBUFF_ERR_UNDERFLOW);
+	TEST_CHECK(fr_sbuff_out_uint8(&out8, &FR_SBUFF_IN_STR("\t-1"), false) == FR_SBUFF_ERR_UNDERFLOW);
+
+	TEST_CASE("Unsigned parsers still accept white space before a number");
+	TEST_CHECK(fr_sbuff_out_uint64(&out64, &FR_SBUFF_IN_STR(" 1"), false) == FR_SBUFF_OK);
+	TEST_CHECK(out64 == 1);
+}
+
 TEST_LIST = {
 	/*
 	 *	Basic tests
@@ -2429,6 +2443,7 @@ TEST_LIST = {
 	{ "fr_sbuff_next_unless_char", 		test_next_unless_char },
 	{ "fr_sbuff_is_terminal_shared_prefix",	test_is_terminal_shared_prefix },
 	{ "fr_sbuff_talloc_reset",		test_talloc_reset },
+	{ "fr_sbuff_unsigned_negative_space",	test_unsigned_negative_after_space },
 
 	TEST_TERMINATOR
 };

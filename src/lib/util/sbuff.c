@@ -1315,18 +1315,19 @@ SBUFF_PARSE_INT_DEF(ssize, ssize_t, SSIZE_MIN, SSIZE_MAX, 20, 0)
 #define SBUFF_PARSE_UINT_DEF(_name, _type, _max, _max_char, _base) \
 fr_sbuff_err_t fr_sbuff_out_##_name(_type *out, fr_sbuff_t *in, bool no_trailing) \
 { \
-	char			buff[_max_char + 1]; \
-	char			*end, *a_end; \
+	char			buff[_max_char + 1] = {}; \
+	char			*end, *a_end, *sign; \
 	size_t			len; \
 	fr_sbuff_err_t		err; \
 	unsigned long long	num; \
 	_type			cast_num; \
 	fr_sbuff_t		our_in = FR_SBUFF(in); \
-	buff[0] = '\0'; /* clang scan */ \
 	err = fr_sbuff_out_bstrncpy(&len, &FR_SBUFF_IN(buff, sizeof(buff)), &our_in, _max_char); \
 	if (err != FR_SBUFF_OK) return err; \
 	if (len == 0) return (fr_sbuff_remaining(in) == 0) ? FR_SBUFF_ERR_INPUT_EMPTY : FR_SBUFF_ERR_NOT_FOUND; \
-	if (buff[0] == '-') return FR_SBUFF_ERR_UNDERFLOW; \
+	/* strtoull() skips white space, and negates a value with a minus sign */ \
+	for (sign = buff; isspace((uint8_t) *sign); sign++); \
+	if (*sign == '-') return FR_SBUFF_ERR_UNDERFLOW; \
 	errno = 0; /* this is needed as strtoull doesn't reset errno */ \
 	num = strtoull(buff, &end, _base); \
 	cast_num = (_type)(num); \
