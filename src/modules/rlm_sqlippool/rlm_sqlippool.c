@@ -546,6 +546,7 @@ static rlm_rcode_t CC_HINT(nonnull) mod_post_auth(void *instance, REQUEST *reque
 	}
 
 	if (inst->sql_inst->sql_set_user(inst->sql_inst, request, NULL) < 0) {
+		fr_connection_release(inst->sql_inst->pool, handle);
 		return RLM_MODULE_FAIL;
 	}
 
