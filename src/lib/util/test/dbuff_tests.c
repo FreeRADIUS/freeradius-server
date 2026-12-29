@@ -1532,6 +1532,30 @@ static void test_dbuff_error_offset(void)
 	TEST_CHECK_SLEN(FR_DBUFF_ERROR_OFFSET((ssize_t) (SSIZE_MIN + 1), 10), SSIZE_MIN + 1);
 }
 
+static void test_dbuff_marker_release_dropped(void)
+{
+	uint8_t			buff[8] = { 0 };
+	fr_dbuff_t		dbuff;
+	fr_dbuff_marker_t	a, b, c;
+
+	fr_dbuff_init(&dbuff, buff, sizeof(buff));
+
+	TEST_CASE("Releasing a marker also releases the markers added after it");
+	fr_dbuff_marker(&a, &dbuff);
+	fr_dbuff_marker(&b, &dbuff);
+	fr_dbuff_marker(&c, &dbuff);
+	fr_dbuff_marker_release(&b);
+	TEST_CHECK(dbuff.m == &a);
+
+	TEST_CASE("Releasing a marker which was already released does not relink it");
+	fr_dbuff_marker_release(&c);
+	TEST_CHECK(dbuff.m == &a);
+
+	TEST_CASE("The oldest marker can be released after the others");
+	fr_dbuff_marker_release(&a);
+	TEST_CHECK(dbuff.m == NULL);
+}
+
 TEST_LIST = {
 	/*
 	 *	Basic tests
@@ -1580,6 +1604,7 @@ TEST_LIST = {
 	{ "fr_dbuff_out_marker_position",		test_dbuff_out_marker_position },
 	{ "fr_dbuff_out_short_no_consume",		test_dbuff_out_short_no_consume },
 	{ "fr_dbuff_error_offset",			test_dbuff_error_offset },
+	{ "fr_dbuff_marker_release_dropped",		test_dbuff_marker_release_dropped },
 
 	TEST_TERMINATOR
 };

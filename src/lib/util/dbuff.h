@@ -1260,15 +1260,30 @@ static inline uint8_t *fr_dbuff_marker(fr_dbuff_marker_t *m, fr_dbuff_t *dbuff)
 	return dbuff->p;
 }
 
-/** Releases the specified marker and any markers added before it
+/** Releases the specified marker and any markers added after it
  *
- * Pointers should be released in the inverse order to allocation.
+ * Markers should be released in the inverse order to allocation.  Releasing
+ * a marker also releases every marker which was added after it, and those
+ * markers are no longer updated when the buffer moves.  Releasing a marker
+ * which an earlier release has already released does nothing.
  *
  * @param[in] m		to release.
  */
 static inline void fr_dbuff_marker_release(fr_dbuff_marker_t *m)
 {
-	m->parent->m = m->next;
+	fr_dbuff_marker_t *m_i;
+
+	/*
+	 *	The list runs from the newest marker to the oldest.  Only cut the list if the marker is
+	 *	still in the list.  Otherwise a second release would link the markers which were added
+	 *	before it, and which may already be released, back into the list.
+	 */
+	for (m_i = m->parent->m; m_i; m_i = m_i->next) {
+		if (m_i == m) {
+			m->parent->m = m->next;
+			break;
+		}
+	}
 
 #ifndef NDEBUG
 	memset(m, 0, sizeof(*m));	/* Use after release */
