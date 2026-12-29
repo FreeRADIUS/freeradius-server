@@ -242,7 +242,7 @@ static ssize_t extend_option(fr_dbuff_t *dbuff, fr_dbuff_marker_t *hdr, size_t l
 		 *	Write the new header, including the (possibly partial) length.
 		 */
 		fr_dbuff_set(&tmp, fr_dbuff_current(hdr));
-		FR_DBUFF_IN_BYTES_RETURN(&tmp, type, sublen);
+		if (fr_dbuff_in_bytes(&tmp, type, sublen) < 0) goto error;
 
 		/*
 		 *	The data is already where it's supposed to be, and the length is in the header, and
