@@ -1060,9 +1060,11 @@ fr_sbuff_err_t fr_sbuff_out_unescape_until(size_t *len, fr_sbuff_t *out, fr_sbuf
 				fr_sbuff_advance(&our_in, 1);		/* skip over the 'x' */
 
 				/*
-				 *	Exactly two hex digits must follow the 'x'
+				 *	Exactly two hex digits must follow the 'x'.  strtoull() skips white space
+				 *	and accepts a sign, so the first character must be checked here.
 				 */
-				if ((fr_sbuff_out_uint8_hex(&escape, &our_in, false) < 0) || (fr_sbuff_behind(&m) != 3)) {
+				if (!fr_sbuff_is_hex(&our_in) ||
+				    (fr_sbuff_out_uint8_hex(&escape, &our_in, false) < 0) || (fr_sbuff_behind(&m) != 3)) {
 					fr_sbuff_set(&our_in, &m);	/* backtrack */
 					fr_sbuff_marker_release(&m);
 					goto check_subs;		/* allow sub for \x */

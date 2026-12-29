@@ -2431,6 +2431,31 @@ static void test_unsigned_negative_after_space(void)
 	TEST_CHECK(out64 == 1);
 }
 
+static void test_unescape_hex_strict(void)
+{
+	char				out[8] = {};
+	size_t				len;
+	fr_sbuff_unescape_rules_t	rules = {
+						.chr = '\\',
+						.do_hex = true
+					};
+
+	TEST_CASE("A hex escape with two hex digits is decoded");
+	TEST_CHECK_RET(fr_sbuff_out_unescape_until(&len, &FR_SBUFF_OUT(out, sizeof(out)), &FR_SBUFF_IN_STR("\\x41"),
+						   SIZE_MAX, NULL, &rules), FR_SBUFF_OK);
+	TEST_CHECK_LEN(len, 1);
+	TEST_CHECK(out[0] == 'A');
+
+	TEST_CASE("A hex escape with white space or a sign before the digits is not decoded");
+	TEST_CHECK(fr_sbuff_out_unescape_until(&len, &FR_SBUFF_OUT(out, sizeof(out)), &FR_SBUFF_IN_STR("\\x 5"),
+						SIZE_MAX, NULL, &rules) == FR_SBUFF_OK);
+	TEST_CHECK((len == 0) || (out[0] != 0x05));
+
+	TEST_CHECK(fr_sbuff_out_unescape_until(&len, &FR_SBUFF_OUT(out, sizeof(out)), &FR_SBUFF_IN_STR("\\x+5"),
+						SIZE_MAX, NULL, &rules) == FR_SBUFF_OK);
+	TEST_CHECK((len == 0) || (out[0] != 0x05));
+}
+
 TEST_LIST = {
 	/*
 	 *	Basic tests
@@ -2500,6 +2525,7 @@ TEST_LIST = {
 	{ "fr_sbuff_talloc_reset",		test_talloc_reset },
 	{ "fr_sbuff_unsigned_negative_space",	test_unsigned_negative_after_space },
 	{ "fr_sbuff_file_extend_full",		test_file_extend_full },
+	{ "fr_sbuff_unescape_hex_strict",	test_unescape_hex_strict },
 
 	TEST_TERMINATOR
 };
