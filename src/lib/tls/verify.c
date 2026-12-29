@@ -468,6 +468,8 @@ static unlang_action_t tls_verify_peer_cert_push(request_t *request, fr_tls_sess
 	if (ua == UNLANG_ACTION_FAIL) {
 	        REDEBUG("(TLS) Failed calling TLS virtual server");
 		talloc_free(child);
+		fr_tls_session_error_add(request->parent, FR_ERROR_VALUE_VERIFY_CERTIFICATE_FAILED);
+		tls_session->validate.state = FR_TLS_VALIDATION_FAILED;
 		return UNLANG_ACTION_FAIL;
 	}
 

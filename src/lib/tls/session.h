@@ -204,6 +204,11 @@ typedef struct {
  * the push function for the bit is called.  Each section writes the result
  * of the section to the state for that section (`cache`, `ticket`, `psk`, or
  * `validate`), not to `pending`.
+ *
+ * A failed "push section" writes a failure to the state for that
+ * section.  The handshake then resumes, and the paused callback reads
+ * the failure.  Because the handshake resumes, no callback stays
+ * paused.
  */
 DIAG_OFF(attributes)
 typedef enum CC_HINT(flag_enum) : uint64_t {

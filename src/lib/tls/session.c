@@ -536,6 +536,8 @@ unlang_action_t fr_tls_session_psk_pending_push(request_t *request, fr_tls_sessi
 	if (ua == UNLANG_ACTION_FAIL) {
 		REDEBUG("(TLS) Failed calling TLS virtual server");
 		talloc_free(child);
+		fr_tls_session_error_add(request, FR_ERROR_VALUE_LOAD_PSK_FAILED);
+		tls_session->psk.state = FR_TLS_PSK_FAILED;
 		return UNLANG_ACTION_FAIL;
 	}
 
@@ -2164,11 +2166,13 @@ typedef unlang_action_t (*fr_tls_pending_push_t)(request_t *request, fr_tls_sess
  *
  * This function may be called multiple times, once after every asynchronous request.
  *
+ * A failed push doesn't end the round, instead it writes a failure to the state for that section.  The paused
+ * callback then reads the failure when SSL_read() resumes the callback.
+ *
  * @param[in] request		The current request.
  * @param[in] uctx		#fr_tls_session_t to continue.
  * @return
- *	- UNLANG_ACTION_CALCULATE_RESULT - We're done with this round, or a push
- *	  failed and `tls_session->result` is FR_TLS_RESULT_ERROR.
+ *	- UNLANG_ACTION_CALCULATE_RESULT - We're done with this round.
  *	- UNLANG_ACTION_PUSHED_CHILD - Need to perform more asynchronous actions.
  */
 static unlang_action_t tls_session_async_handshake_cont(request_t *request, void *uctx)
@@ -2219,9 +2223,17 @@ again:
 		case UNLANG_ACTION_PUSHED_CHILD:
 			return ua;
 
+		/*
+		 *	The push function has written a failure to the state for the section.
+		 *
+		 *	The callback which pushed the section is still paused, we then resume the session,
+		 *	which runs SSL_read(), which runs the callback, and that then reads the error.  The
+		 *	callback then tells OpenSSL to either continue, or fail the handshake.
+		 */
 		case UNLANG_ACTION_FAIL:
-			IGNORE(unlang_function_clear(request), int);
-			goto error;
+			RWDEBUG("(TLS) Resuming the handshake, failed pushing a policy section");
+			IGNORE(unlang_function_repeat_clear(request), int);
+			break;
 
 		default:
 			/*

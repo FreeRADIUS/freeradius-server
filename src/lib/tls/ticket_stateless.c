@@ -97,6 +97,7 @@ static unlang_action_t tls_ticket_stateless_push(request_t *request, fr_tls_sess
 	if (ua == UNLANG_ACTION_FAIL) {
 		REDEBUG("(TLS) Failed calling TLS virtual server");
 		talloc_free(child);
+		tls_session->ticket = FR_TLS_TICKET_STATELESS_FAILED;
 		return UNLANG_ACTION_FAIL;
 	}
 

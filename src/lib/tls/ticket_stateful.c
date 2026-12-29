@@ -140,6 +140,17 @@ static inline CC_HINT(always_inline) bool tls_ticket_stateful_loaded(fr_tls_tick
 	return !fr_type_is_null(tls_cache->load.id.type) && (tls_cache->load.state != FR_TLS_TICKET_STATEFUL_REQUESTED);
 }
 
+/** Clear FR_TLS_PENDING_STATEFUL_TICKET when stateful tickets weren't requested.
+ *
+ * Setting FR_TLS_PENDING_STATEFUL_TICKET means that a stateful operation was requested
+ *
+ * @param[in] tls_session	The session whose `pending` bit is cleared.
+ */
+static inline CC_HINT(always_inline) void tls_ticket_stateful_pending_sync(fr_tls_session_t *tls_session)
+{
+	if (!fr_tls_ticket_stateful_pending(tls_session->cache)) TLS_PENDING_CLEAR(tls_session, FR_TLS_PENDING_STATEFUL_TICKET);
+}
+
 /** Delete session data be deleted from the cache
  *
  * @param[in] sess to be deleted.
@@ -356,7 +367,13 @@ static unlang_action_t tls_ticket_stateful_load_push(request_t *request, fr_tls_
 	ua = fr_tls_call_push(child, tls_ticket_stateful_load_resume, conf, tls_session, true);
 	if (ua == UNLANG_ACTION_FAIL) {
 		talloc_free(child);
-		tls_ticket_stateful_load_state_reset(request, tls_cache);
+
+		/*
+		 *	The callback which pushed `load section` is paused, we don't reset the load state
+		 *	here.  Instead, we wait for the handshake to resume, and the callback reads the state.
+		 */
+		fr_tls_session_error_add(request, FR_ERROR_VALUE_LOAD_SESSION_FAILED);
+		tls_cache->load.state = FR_TLS_TICKET_STATEFUL_FAILED;
 		return UNLANG_ACTION_FAIL;
 	}
 
@@ -754,7 +771,10 @@ static unlang_action_t tls_ticket_stateful_drain(request_t *request, void *uctx)
 	fr_tls_session_t	*tls_session = talloc_get_type_abort(uctx, fr_tls_session_t);
 	unlang_action_t		ua;
 
-	if (!fr_tls_ticket_stateful_pending(tls_session->cache)) return UNLANG_ACTION_CALCULATE_RESULT;
+	if (!fr_tls_ticket_stateful_pending(tls_session->cache)) {
+		tls_ticket_stateful_pending_sync(tls_session);
+		return UNLANG_ACTION_CALCULATE_RESULT;
+	}
 
 	/*
 	 *	Set our repeat before any child is pushed.
@@ -768,6 +788,7 @@ static unlang_action_t tls_ticket_stateful_drain(request_t *request, void *uctx)
 	 *	We didn't push anything.  Clear the repeat.
 	 */
 	IGNORE(unlang_function_clear(request), int);
+	tls_ticket_stateful_pending_sync(tls_session);
 
 	/*
 	  *	On error, log the failure and continue.
@@ -791,7 +812,10 @@ static unlang_action_t tls_ticket_stateful_drain(request_t *request, void *uctx)
  */
 static unlang_action_t tls_ticket_stateful_drain_push(request_t *request, fr_tls_session_t *tls_session)
 {
-	if (!fr_tls_ticket_stateful_pending(tls_session->cache)) return UNLANG_ACTION_CALCULATE_RESULT;
+	if (!fr_tls_ticket_stateful_pending(tls_session->cache)) {
+		tls_ticket_stateful_pending_sync(tls_session);
+		return UNLANG_ACTION_CALCULATE_RESULT;
+	}
 
 	return unlang_function_push(request, tls_ticket_stateful_drain, NULL, NULL, FR_SIGNAL_NONE, UNLANG_SUB_FRAME, tls_session);
 }
