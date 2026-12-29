@@ -1365,9 +1365,10 @@ static inline void fr_sbuff_marker_release(fr_sbuff_marker_t *m)
 	fr_sbuff_marker_t *m_i;
 
 	/*
-	 *	The list runs from the newest marker to the oldest.  Only cut the list if the marker is
-	 *	still in the list.  Otherwise a second release would link the markers which were added
-	 *	before the marker, and which may already be released, back into the list.
+	 *	The list runs from the newest marker to the oldest.  Only cut the list if `m` is still in
+	 *	the list.  When the release of an older marker has already removed `m`, cutting the list at
+	 *	`m` would link the markers older than `m` back into the list.  Those markers may already
+	 *	be released.
 	 */
 	for (m_i = m->parent->m; m_i; m_i = m_i->next) {
 		if (m_i == m) {

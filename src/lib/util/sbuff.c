@@ -325,8 +325,9 @@ size_t fr_sbuff_extend_file(fr_sbuff_extend_status_t *status, fr_sbuff_t *sbuff,
 	}
 
 	/*
-	 *	The file still has data, but p or a marker stops the shift, so the buffer has no room
-	 *	for that data.  This is an error and not the end of the input.
+	 *	`p` and the markers limit the shift, so the buffer can have no room, or less room than the
+	 *	extension needs.  Because the file may have more data, the lack of room is an error and not
+	 *	the end of the input.
 	 */
 	available = fctx->buff_end - sbuff->end;
 	if (available > (fctx->max - total_read)) available = fctx->max - total_read;
@@ -498,9 +499,9 @@ int fr_sbuff_reset_talloc(fr_sbuff_t *sbuff)
 	sbuff->m = NULL;		/* Remove any maker references */
 
 	/*
-	 *	fr_sbuff_init_talloc() allocates init + 1 bytes, so that the buffer holds init bytes of
-	 *	data and a terminating NUL.  fr_sbuff_update() computes the new pointers from the old
-	 *	buffer, so the sbuff must still point to the old buffer when fr_sbuff_update() runs.
+	 *	fr_sbuff_init_talloc() allocates `init` + 1 bytes, for `init` bytes of data and a
+	 *	terminating NUL.  Because fr_sbuff_update() computes the new pointers from the old buffer,
+	 *	the sbuff must still point to the old buffer when fr_sbuff_update() runs.
 	 */
 	if (talloc_array_length(sbuff->buff) != (tctx->init + 1)) {
 		char *new_buff;
@@ -580,8 +581,8 @@ static inline CC_HINT(always_inline) void fr_sbuff_terminal_idx_init(size_t *nee
  * @param[in] idx		Fastpath index, populated by
  *				fr_sbuff_terminal_idx_init.
  * @param[in] term		terminals to search in.
- * @param[in] needle_len	Length of the longest needle.  Terminals which are
- *				longer than needle_len are not matched.
+ * @param[in] needle_len	Length of the longest terminal to match.  Terminals
+ *				which are longer than needle_len are not matched.
  * @return
  *      - true if found.
  *	- false if not.
@@ -621,18 +622,19 @@ static inline bool fr_sbuff_terminal_search(fr_sbuff_t *in, char const *p,
 	if (!term_idx) return false;
 
 	/*
-	 *	The terminals are sorted, so every terminal which starts with this byte is in one run, and
-	 *	the index points to the last terminal in that run.  The input matches a terminal when the
-	 *	terminal is a prefix of the input.  A binary search cannot find every prefix, because a
-	 *	longer terminal which does not match can send the search away from a shorter terminal
-	 *	which does.  So we check each terminal in the run, from the longest prefix down.
+	 *	Because the terminals are sorted, the terminals which start with the byte at `p` form one
+	 *	run.  The index holds the position of the last terminal in the run, plus one.  The input
+	 *	matches a terminal when the terminal is a prefix of the input.  A binary search cannot find
+	 *	every prefix, because a longer terminal which does not match can send the search away from
+	 *	a shorter terminal which does.  Instead, we check each terminal in the run, from the last
+	 *	terminal back to the first.
 	 */
 	for (i = term_idx; i > 0; i--) {
 		fr_sbuff_term_elem_t const *elem = &term->elem[i - 1];
 
 		if (elem->str[0] != *p) break;		/* End of the run */
 
-		if (elem->len > needle_len) continue;	/* Caller only wants shorter terminals */
+		if (elem->len > needle_len) continue;	/* Skip terminals longer than needle_len */
 
 		if ((elem->len <= remaining) && (memcmp(p, elem->str, elem->len) == 0)) return true;
 	}
@@ -1069,8 +1071,8 @@ fr_sbuff_err_t fr_sbuff_out_unescape_until(size_t *len, fr_sbuff_t *out, fr_sbuf
 				fr_sbuff_advance(&our_in, 1);		/* skip over the 'x' */
 
 				/*
-				 *	Exactly two hex digits must follow the 'x'.  strtoull() skips white space
-				 *	and accepts a sign, so the first character must be checked here.
+				 *	Exactly two hex digits must follow the 'x'.  Because strtoull() skips white
+				 *	space and accepts a sign, we check the first character here.
 				 */
 				if (!fr_sbuff_is_hex(&our_in) ||
 				    (fr_sbuff_out_uint8_hex(&escape, &our_in, false) < 0) || (fr_sbuff_behind(&m) != 3)) {
