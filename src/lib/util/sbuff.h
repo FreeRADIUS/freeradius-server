@@ -1365,15 +1365,24 @@ static inline void fr_sbuff_marker_release(fr_sbuff_marker_t *m)
 	fr_sbuff_marker_t *m_i;
 
 	/*
-	 *	The list runs from the newest marker to the oldest.  Only cut the list if `m` is still in
-	 *	the list.  When the release of an older marker has already removed `m`, cutting the list at
-	 *	`m` would link the markers older than `m` back into the list.  Those markers may already
-	 *	be released.
+	 *	A debug build zeroes a released marker, including `m->parent`.  Releasing the same marker
+	 *	a second time therefore does nothing.
+	 *
+	 *	Wrap the list walk in a test of `m->parent` rather than returning early.  GCC 14 at -O2
+	 *	warns that an early return may leave the parent pointing at a marker on the caller's stack.
 	 */
-	for (m_i = m->parent->m; m_i; m_i = m_i->next) {
-		if (m_i == m) {
-			m->parent->m = m->next;
-			break;
+	if (likely(m->parent != NULL)) {
+		/*
+		 *	The list runs from the newest marker to the oldest.  Only cut the list if `m` is still in
+		 *	the list.  When the release of an older marker has already removed `m`, cutting the list at
+		 *	`m` would link the markers older than `m` back into the list.  Those markers may already
+		 *	be released.
+		 */
+		for (m_i = m->parent->m; m_i; m_i = m_i->next) {
+			if (m_i == m) {
+				m->parent->m = m->next;
+				break;
+			}
 		}
 	}
 

@@ -2506,6 +2506,15 @@ static void test_marker_release_dropped(void)
 	TEST_CASE("The oldest marker can be released after the others");
 	fr_sbuff_marker_release(&a);
 	TEST_CHECK(sbuff.m == NULL);
+
+	TEST_CASE("Releasing the same marker twice does nothing");
+	fr_sbuff_marker(&a, &sbuff);
+	fr_sbuff_marker(&b, &sbuff);
+	fr_sbuff_marker_release(&b);
+	fr_sbuff_marker_release(&b);
+	TEST_CHECK(sbuff.m == &a);
+	fr_sbuff_marker_release(&a);
+	TEST_CHECK(sbuff.m == NULL);
 }
 
 static void test_talloc_extend_max(void)

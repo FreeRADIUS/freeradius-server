@@ -1630,6 +1630,15 @@ static void test_dbuff_marker_release_dropped(void)
 	TEST_CASE("The oldest marker can be released after the others");
 	fr_dbuff_marker_release(&a);
 	TEST_CHECK(dbuff.m == NULL);
+
+	TEST_CASE("Releasing the same marker twice does nothing");
+	fr_dbuff_marker(&a, &dbuff);
+	fr_dbuff_marker(&b, &dbuff);
+	fr_dbuff_marker_release(&b);
+	fr_dbuff_marker_release(&b);
+	TEST_CHECK(dbuff.m == &a);
+	fr_dbuff_marker_release(&a);
+	TEST_CHECK(dbuff.m == NULL);
 }
 
 static void test_dbuff_max_large(void)
