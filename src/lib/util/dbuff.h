@@ -107,7 +107,7 @@ typedef struct fr_dbuff_marker_s fr_dbuff_marker_t;
  */
 typedef size_t(*fr_dbuff_extend_t)(fr_dbuff_t *dbuff, size_t req_extension);
 
-/** For a given extension function, returns whether it is at EOF
+/** Return whether a dbuff is at end of file (EOF)
  *
  * A dbuff at EOF cannot be extended again.  The data which is already in
  * the buffer can still be read.
@@ -202,8 +202,9 @@ do { \
 
 /** Generic wrapper to return an error and an offset from encoding.
  *
- *  Subtracts the offset from a negative return value, so that the error
- *  is reported relative to the start of the outer buffer.
+ *  Subtracts the offset from a zero or negative return value, so that the
+ *  error is reported relative to the start of the buffer which _offset
+ *  was measured in.
  *
  *  Some encoders and decoders return special values near SSIZE_MIN, such
  *  as PAIR_ENCODE_FATAL_ERROR.  Subtracting an offset from one of those
@@ -664,9 +665,9 @@ typedef enum : uint8_t {
 
 	/** dbuff was extended in the last extend call
 	 *
-	 * The dbuff may have reached its maximum size.  A dbuff cannot tell
-	 * in advance whether a later extension will succeed, so the next
-	 * extend call reports #FR_DBUFF_NOT_EXTENDABLE if it fails.
+	 * The dbuff may have reached its maximum size, or EOF.  The status
+	 * does not record either case.  The next extend call reports
+	 * #FR_DBUFF_NOT_EXTENDABLE when the dbuff cannot grow.
 	 */
 	FR_DBUFF_EXTENDABLE_EXTENDED		= FR_DBUFF_FLAG_EXTENDABLE | FR_DBUFF_FLAG_EXTENDED
 } fr_dbuff_extend_status_t;
@@ -1185,8 +1186,8 @@ static inline ssize_t _fr_dbuff_advance_extend(uint8_t **pos_p, fr_dbuff_t *dbuf
 
 		/*
 		 *	An extension may reallocate the buffer, or shift the data towards the start of the
-		 *	buffer.  Both update the position, but a shift does not move `start` with the data,
-		 *	so the target is computed again from the updated position.
+		 *	buffer.  Both update the position.  Because a shift can move `start` less far than
+		 *	the data, the target is computed again from the updated position, not from `start`.
 		 */
 		p = *pos_p + len;
 		if (p > dbuff->end) return -(p - dbuff->end);
@@ -1285,7 +1286,8 @@ static inline uint8_t *fr_dbuff_marker(fr_dbuff_marker_t *m, fr_dbuff_t *dbuff)
  * Markers should be released in the inverse order to allocation.  Releasing
  * a marker also releases every marker which was added after it, and those
  * markers are no longer updated when the buffer moves.  Releasing a marker
- * which an earlier release has already released does nothing.
+ * which was already released, because an older marker was released, does
+ * nothing.
  *
  * @param[in] m		to release.
  */
@@ -1296,7 +1298,7 @@ static inline void fr_dbuff_marker_release(fr_dbuff_marker_t *m)
 	/*
 	 *	The list runs from the newest marker to the oldest.  Only cut the list if the marker is
 	 *	still in the list.  Otherwise a second release would link the markers which were added
-	 *	before it, and which may already be released, back into the list.
+	 *	before the marker, and which may already be released, back into the list.
 	 */
 	for (m_i = m->parent->m; m_i; m_i = m_i->next) {
 		if (m_i == m) {
@@ -1786,9 +1788,9 @@ static inline ssize_t _fr_dbuff_out_memcpy(uint8_t *out, uint8_t **pos_p, fr_dbu
 	 *	Because a dbuff which cannot be extended, or which is at EOF, already holds all of its
 	 *	data, the length can be checked before the copy, and a failed copy consumes nothing.
 	 *
-	 *	An extensible dbuff may be smaller than the copy, e.g. a file buffer which is refilled
-	 *	as the copy proceeds.  The copy is then done in chunks, and the chunks which were copied
-	 *	before the data ran out stay consumed.
+	 *	An extensible dbuff may hold fewer bytes than the copy needs, e.g. a file buffer which
+	 *	is refilled as the copy proceeds.  The loop below then copies in chunks, and the chunks
+	 *	which were copied before the data ran out stay consumed.
 	 */
 	if (in->is_const || !in->extend || (in->eof && in->eof(in))) {
 		remaining = fr_dbuff_end(in) - (*pos_p);
@@ -1827,12 +1829,13 @@ static inline ssize_t _fr_dbuff_out_memcpy_dbuff(uint8_t **out_p, fr_dbuff_t *ou
 /** Copy exactly _outlen bytes from the dbuff
  *
  * If _out is a dbuff and _outlen is greater than the number of bytes
- * available in that dbuff, the copy operation will fail.
+ * available in that dbuff after any extension, the copy operation will
+ * fail.
  *
- * If the input cannot be extended, and holds fewer than _outlen bytes,
- * the copy fails and nothing is consumed.  If the input can be extended,
- * the copy is done in chunks.  When the data runs out part way through,
- * the bytes which were already copied stay consumed.
+ * If the input cannot be extended or is at EOF, and holds fewer than
+ * _outlen bytes, the copy fails and nothing is consumed.  If the input
+ * can be extended, the copy is done in chunks.  When the data runs out
+ * part way through, the bytes which were already copied stay consumed.
  *
  * @note _out will not be advanced.  If this is required #fr_dbuff_move should be used.
  *
@@ -1990,8 +1993,8 @@ static inline ssize_t _fr_dbuff_out_int64v(int64_t *num, uint8_t **pos_p, fr_dbu
 	if (slen <= 0) return slen;
 
 	/*
-	 *	The sign comes from the first byte which was copied.  Before the copy, the position may be
-	 *	at the end of the buffer, and an extension may move the data.
+	 *	Before the copy, the position may be at the end of the buffer, and an extension during the
+	 *	copy may move the data.  The sign therefore comes from the first byte which was copied.
 	 */
 	if (((uint8_t *) num)[8 - length] & 0x80) memset(((uint8_t *)num), 0xff, sizeof(*num) - length);
 	*num = fr_nbo_to_int64((uint8_t const *)num);

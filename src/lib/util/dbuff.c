@@ -134,7 +134,7 @@ size_t fr_dbuff_shift(fr_dbuff_t *dbuff, size_t shift)
 	buff = dbuff->buff;
 
 	/*
-	 *	The shift moves the pointers of every ancestor, so the data which moves has to include the
+	 *	Because the shift moves the pointers of every ancestor, the memmove() has to cover the
 	 *	data of every ancestor.  An ancestor can hold data past the end of this dbuff, e.g. when
 	 *	this dbuff is limited with FR_DBUFF_MAX().
 	 */
@@ -416,9 +416,9 @@ int fr_dbuff_trim_talloc(fr_dbuff_t *dbuff, size_t len)
 	if (nlen == clen) return 0;
 
 	/*
-	 *	A talloc dbuff always has a buffer, see fr_dbuff_init_talloc().  talloc_realloc() to zero
-	 *	elements frees the buffer, and returns NULL, so a trim to zero replaces the buffer with a
-	 *	zero-length array instead.
+	 *	A talloc dbuff always has a buffer, see fr_dbuff_init_talloc().  Because talloc_realloc()
+	 *	with zero elements frees the buffer and returns NULL (see talloc.h), a trim to zero
+	 *	replaces the buffer with a new zero-length array.
 	 */
 	if (nlen == 0) {
 		uint8_t *old_buff = dbuff->buff;
