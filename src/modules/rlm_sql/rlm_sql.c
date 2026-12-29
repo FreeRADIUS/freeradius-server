@@ -587,7 +587,7 @@ static int sql_get_grouplist(rlm_sql_t *inst, rlm_sql_handle_t **handle, REQUEST
 		if (!row[0]){
 			RDEBUG("row[0] returned NULL");
 			(inst->module->sql_finish_select_query)(*handle, inst->config);
-			talloc_free(entry);
+			TALLOC_FREE(*phead);
 			return -1;
 		}
 
