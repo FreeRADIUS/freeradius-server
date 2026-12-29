@@ -52,6 +52,8 @@ typedef struct {
 	TALLOC_CTX	*pool_b;	//!< Pool to avoid memory allocations.
 	TALLOC_CTX	*pool;		//!< Current pool in use.
 
+	unsigned int	formatting;	//!< Non-zero while a message is being formatted.
+
 	fr_dlist_head_t	entries;
 } fr_log_buffer_t;
 
@@ -82,7 +84,14 @@ static int _fr_logging_free(void *arg)
 
 /** Initialise thread local storage
  *
- * @return fr_buffer_t containing log messages.
+ * Only the functions which write a message call this function.  While a message is being
+ * formatted, any message which the formatting code writes is ignored.  The new message is
+ * allocated in one pool, and a nested write would free that pool.  The new message also replaces
+ * or follows any nested message, so the nested message would not be seen.
+ *
+ * @return
+ *	- fr_buffer_t containing log messages.
+ *	- NULL if messages cannot be written.
  */
 static fr_log_buffer_t *fr_strerror_init(void)
 {
@@ -91,6 +100,8 @@ static fr_log_buffer_t *fr_strerror_init(void)
 	if (unlikely(logging_stop)) return NULL;	/* No more logging */
 
 	buffer = fr_strerror_buffer;
+	if (buffer && unlikely(buffer->formatting)) return NULL;
+
 	if (!buffer) {
 		buffer = talloc(NULL, fr_log_buffer_t);	/* One byte extra for status */
 		if (!buffer) {
@@ -105,6 +116,7 @@ static fr_log_buffer_t *fr_strerror_init(void)
 		if (!buffer->pool_b) goto oom;
 
 		buffer->pool = buffer->pool_a;
+		buffer->formatting = 0;
 
 		fr_atexit_thread_local(fr_strerror_buffer, _fr_logging_free, buffer);
 
@@ -170,7 +182,9 @@ static fr_log_entry_t *strerror_vprintf(char const *file, int line, char const *
 	}
 
 	va_copy(ap_p, ap);
+	buffer->formatting++;
 	entry->msg = fr_vasprintf(entry, fmt, ap_p);
+	buffer->formatting--;
 	va_end(ap_p);
 	if (unlikely(!entry->msg)) goto oom;
 	entry->subject = NULL;
@@ -213,7 +227,9 @@ static fr_log_entry_t *strerror_vprintf_push(char const *file, int line,
 	}
 
 	va_copy(ap_p, ap);
+	buffer->formatting++;
 	entry->msg = fr_vasprintf(entry, fmt, ap_p);
+	buffer->formatting--;
 	va_end(ap_p);
 	if (unlikely(!entry->msg)) goto oom;
 
@@ -583,6 +599,7 @@ void fr_strerror_clear(void)
 	fr_log_buffer_t		*buffer = fr_strerror_buffer;
 
 	if (unlikely(buffer == NULL)) return;
+	if (unlikely(buffer->formatting)) return;	/* See fr_strerror_init() */
 
 	fr_dlist_clear(&buffer->entries);
 	talloc_free_children(buffer->pool_a);

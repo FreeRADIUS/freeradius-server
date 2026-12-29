@@ -23,6 +23,7 @@
 #include "acutest_common_init.h"
 #include "acutest_helpers.h"
 #include <freeradius-devel/util/time.h>
+#include <freeradius-devel/util/value.h>
 
 static void strerror_uninit(void)
 {
@@ -237,10 +238,42 @@ static void strerror_const_benchmark(void)
 }
 
 
+/** An error which is written while a message is formatted does not free the message
+ *
+ * Printing an attribute value box with no enum sets an error from inside the
+ * formatting of the outer message.  Before the fix, the nested error freed the
+ * pool which held the outer message, and the formatting code then used the
+ * freed memory.
+ */
+static void strerror_printf_nested(void)
+{
+	fr_value_box_t	box;
+	char const	*first, *second;
+
+	fr_value_box_init(&box, FR_TYPE_ATTR, NULL, false);
+
+	TEST_CASE("A nested error while formatting a message does not free the message");
+	fr_strerror_const("Previous error");
+	fr_strerror_printf("Outer %pV", &box);
+
+	TEST_CASE("A nested error while formatting a pushed message does not free the stack");
+	fr_strerror_const("First");
+	fr_strerror_printf_push("Second %pV", &box);
+
+	TEST_CASE("The error buffer still works afterwards");
+	fr_strerror_const("After");
+	fr_strerror_printf_push("Pushed %d", 1);
+	first = fr_strerror_pop();
+	second = fr_strerror_pop();
+	TEST_CHECK_STRCMP(first, "After");
+	TEST_CHECK_STRCMP(second, "Pushed 1");
+}
+
 TEST_LIST = {
 	{ "strerror_uninit",			strerror_uninit },
 	{ "strerror_pop_uninit",		strerror_pop_uninit },
 	{ "strerror_perror_null",		strerror_perror_null },
+	{ "strerror_printf_nested",		strerror_printf_nested },
 
 	{ "strerror_printf",			strerror_printf },
 	{ "strerror_printf_push_pop", 		strerror_printf_push_pop },
