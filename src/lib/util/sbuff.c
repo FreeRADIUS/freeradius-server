@@ -294,6 +294,7 @@ size_t fr_sbuff_extend_file(fr_sbuff_extend_status_t *status, fr_sbuff_t *sbuff,
 
 	total_read = fctx->shifted + (sbuff->end - sbuff->buff);
 	if (total_read >= fctx->max) {
+		fctx->eof = true;	/* Reading max bytes is the end of the input */
 		fr_strerror_const("Can't satisfy extension request, max bytes read");
 		return 0;	/* There's no way we could satisfy the extension request */
 	}
@@ -323,10 +324,15 @@ size_t fr_sbuff_extend_file(fr_sbuff_extend_status_t *status, fr_sbuff_t *sbuff,
 		fctx->shifted += fr_sbuff_shift(sbuff, shift, true);
 	}
 
+	/*
+	 *	The file still has data, but p or a marker stops the shift, so the buffer has no room
+	 *	for that data.  This is an error and not the end of the input.
+	 */
 	available = fctx->buff_end - sbuff->end;
 	if (available > (fctx->max - total_read)) available = fctx->max - total_read;
-	if (available < extension) {
+	if ((available == 0) || (available < extension)) {
 		fr_strerror_printf("Can't satisfy extension request for %zu bytes", extension);
+		*status |= FR_SBUFF_FLAG_EXTEND_ERROR;
 		return 0;	/* There's no way we could satisfy the extension request */
 	}
 

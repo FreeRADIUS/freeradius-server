@@ -1740,6 +1740,61 @@ static void test_file_extend_error(void)
 	fclose(fp);
 }
 
+/** A file sbuff tells the end of the input apart from a full buffer
+ *
+ */
+static void test_file_extend_full(void)
+{
+	fr_sbuff_t			sbuff;
+	fr_sbuff_uctx_file_t		fctx;
+	fr_sbuff_marker_t		m;
+	fr_sbuff_extend_status_t	status = FR_SBUFF_FLAG_NONE;
+	FILE				*fp;
+	char				buff[8];
+	char				fbuff[] = "0123456789abcdef";
+	size_t				len;
+
+	fp = fmemopen(fbuff, sizeof(fbuff) - 1, "r");
+#ifdef __clang_analyzer__
+	if (fp == NULL) return;
+#endif
+	TEST_CHECK(fp != NULL);
+	TEST_CHECK(fr_sbuff_init_file(&sbuff, &fctx, buff, sizeof(buff), fp, SIZE_MAX) == &sbuff);
+
+	TEST_CASE("A full buffer which a marker stops from shifting reports an error, and is not EOF");
+	len = fr_sbuff_extend(&sbuff);
+	TEST_CHECK(len > 0);
+	fr_sbuff_marker(&m, &sbuff);
+	TEST_CHECK_LEN(fr_sbuff_advance(&sbuff, len), len);
+	TEST_CHECK_LEN(fr_sbuff_extend_lowat(&status, &sbuff, 1), 0);
+	TEST_CHECK((status & FR_SBUFF_FLAG_EXTEND_ERROR) != 0);
+	TEST_CHECK(!fctx.eof);
+	TEST_CHECK(fr_sbuff_is_extendable(&sbuff));
+
+	TEST_CASE("Once the marker is released, the buffer is refilled");
+	fr_sbuff_marker_release(&m);
+	status = FR_SBUFF_FLAG_NONE;
+	TEST_CHECK(fr_sbuff_extend_lowat(&status, &sbuff, 1) > 0);
+	TEST_CHECK((status & FR_SBUFF_FLAG_EXTEND_ERROR) == 0);
+	fclose(fp);
+
+	TEST_CASE("Reading max bytes sets EOF");
+	fp = fmemopen(fbuff, sizeof(fbuff) - 1, "r");
+#ifdef __clang_analyzer__
+	if (fp == NULL) return;
+#endif
+	TEST_CHECK(fp != NULL);
+	TEST_CHECK(fr_sbuff_init_file(&sbuff, &fctx, buff, sizeof(buff), fp, 4) == &sbuff);
+	TEST_CHECK_LEN(fr_sbuff_extend(&sbuff), 4);
+	TEST_CHECK_LEN(fr_sbuff_advance(&sbuff, 4), 4);
+	status = FR_SBUFF_FLAG_NONE;
+	TEST_CHECK_LEN(fr_sbuff_extend_lowat(&status, &sbuff, 1), 0);
+	TEST_CHECK((status & FR_SBUFF_FLAG_EXTEND_ERROR) == 0);
+	TEST_CHECK(fctx.eof);
+	TEST_CHECK(!fr_sbuff_is_extendable(&sbuff));
+	fclose(fp);
+}
+
 static void test_out_int(void)
 {
 	fr_sbuff_t	sbuff;
@@ -2444,6 +2499,7 @@ TEST_LIST = {
 	{ "fr_sbuff_is_terminal_shared_prefix",	test_is_terminal_shared_prefix },
 	{ "fr_sbuff_talloc_reset",		test_talloc_reset },
 	{ "fr_sbuff_unsigned_negative_space",	test_unsigned_negative_after_space },
+	{ "fr_sbuff_file_extend_full",		test_file_extend_full },
 
 	TEST_TERMINATOR
 };
