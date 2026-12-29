@@ -485,17 +485,21 @@ int fr_sbuff_reset_talloc(fr_sbuff_t *sbuff)
 	fr_sbuff_set_to_start(sbuff);	/* Clear data */
 	sbuff->m = NULL;		/* Remove any maker references */
 
-	if (fr_sbuff_used(sbuff) != tctx->init) {
+	/*
+	 *	fr_sbuff_init_talloc() allocates init + 1 bytes, so that the buffer holds init bytes of
+	 *	data and a terminating NUL.  fr_sbuff_update() computes the new pointers from the old
+	 *	buffer, so the sbuff must still point to the old buffer when fr_sbuff_update() runs.
+	 */
+	if (talloc_array_length(sbuff->buff) != (tctx->init + 1)) {
 		char *new_buff;
 
-		new_buff = talloc_realloc(tctx->ctx, sbuff->buff, char, tctx->init);
+		new_buff = talloc_realloc(tctx->ctx, sbuff->buff, char, tctx->init + 1);
 		if (!new_buff) {
 			fr_strerror_printf("Failed reallocing from %zu to %zu",
-					   talloc_array_length(sbuff->buff), tctx->init);
+					   talloc_array_length(sbuff->buff), tctx->init + 1);
 			return -1;
 		}
-		sbuff->buff = new_buff;
-		fr_sbuff_update(sbuff, new_buff, tctx->init - 1);
+		fr_sbuff_update(sbuff, new_buff, tctx->init);
 	}
 
 	return 0;

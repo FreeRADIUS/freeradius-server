@@ -2334,6 +2334,34 @@ static void test_is_terminal_shared_prefix(void)
 	TEST_CHECK(fr_sbuff_is_terminal(&sbuff, &tt_cmp) == true);
 }
 
+static void test_talloc_reset(void)
+{
+	fr_sbuff_t		sbuff;
+	fr_sbuff_uctx_talloc_t	tctx;
+	char			fill[3000];
+
+	memset(fill, 'a', sizeof(fill));
+
+	TEST_CASE("A reset after the buffer grows restores the initial size, and keeps start at the buffer");
+	TEST_CHECK(fr_sbuff_init_talloc(NULL, &sbuff, &tctx, 16, 4096) == &sbuff);
+	TEST_CHECK_SLEN(fr_sbuff_in_bstrncpy(&sbuff, fill, sizeof(fill)), sizeof(fill));
+	TEST_CHECK(fr_sbuff_reset_talloc(&sbuff) == 0);
+	TEST_CHECK(sbuff.start == sbuff.buff);
+	TEST_CHECK(sbuff.p == sbuff.buff);
+	TEST_CHECK_LEN(fr_sbuff_remaining(&sbuff), 16);
+	TEST_CHECK_LEN(talloc_array_length(sbuff.buff), 17);
+	talloc_free(sbuff.buff);
+
+	TEST_CASE("A reset of a buffer at its initial size keeps the full capacity");
+	TEST_CHECK(fr_sbuff_init_talloc(NULL, &sbuff, &tctx, 8, 8) == &sbuff);
+	TEST_CHECK(fr_sbuff_reset_talloc(&sbuff) == 0);
+	TEST_CHECK_LEN(fr_sbuff_remaining(&sbuff), 8);
+	TEST_CHECK_SLEN(fr_sbuff_in_bstrncpy(&sbuff, fill, 8), 8);
+	TEST_CHECK(fr_sbuff_reset_talloc(&sbuff) == 0);
+	TEST_CHECK_SLEN(fr_sbuff_in_bstrncpy(&sbuff, fill, 8), 8);
+	talloc_free(sbuff.buff);
+}
+
 TEST_LIST = {
 	/*
 	 *	Basic tests
@@ -2400,6 +2428,7 @@ TEST_LIST = {
 	{ "fr_sbuff_next_if_char",		test_next_if_char },
 	{ "fr_sbuff_next_unless_char", 		test_next_unless_char },
 	{ "fr_sbuff_is_terminal_shared_prefix",	test_is_terminal_shared_prefix },
+	{ "fr_sbuff_talloc_reset",		test_talloc_reset },
 
 	TEST_TERMINATOR
 };
