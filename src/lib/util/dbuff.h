@@ -642,13 +642,13 @@ typedef enum : uint8_t {
 	 */
 	FR_DBUFF_EXTENDABLE			= FR_DBUFF_FLAG_EXTENDABLE,
 
-	/** dbuff was extended in the last extend call and may be extended again
+	/** dbuff was extended in the last extend call
+	 *
+	 * The dbuff may have reached its maximum size.  A dbuff cannot tell
+	 * in advance whether a later extension will succeed, so the next
+	 * extend call reports #FR_DBUFF_NOT_EXTENDABLE if it fails.
 	 */
-	FR_DBUFF_EXTENDABLE_EXTENDED		= FR_DBUFF_FLAG_EXTENDABLE | FR_DBUFF_FLAG_EXTENDED,
-
-	/** dbuff was extended in the last extend call but cannot be extended again
-	 */
-	FR_DBUFF_EXTENDED			= FR_DBUFF_FLAG_EXTENDED
+	FR_DBUFF_EXTENDABLE_EXTENDED		= FR_DBUFF_FLAG_EXTENDABLE | FR_DBUFF_FLAG_EXTENDED
 } fr_dbuff_extend_status_t;
 
 /** Check if a dbuff can be extended again

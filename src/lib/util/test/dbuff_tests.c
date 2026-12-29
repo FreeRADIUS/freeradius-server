@@ -1585,6 +1585,28 @@ static void test_dbuff_max_large(void)
 	fr_dbuff_marker_release(&m);
 }
 
+static void test_dbuff_extend_status_at_max(void)
+{
+	TALLOC_CTX			*ctx = talloc_init_const("test");
+	fr_dbuff_t			dbuff;
+	fr_dbuff_uctx_talloc_t		tctx;
+	fr_dbuff_extend_status_t	status = FR_DBUFF_EXTENDABLE;
+
+	MEM(fr_dbuff_init_talloc(ctx, &dbuff, &tctx, 4, 8));
+	TEST_CHECK_SLEN(fr_dbuff_advance(&dbuff, 4), 4);
+
+	TEST_CASE("An extension up to the maximum size reports that the dbuff was extended");
+	TEST_CHECK_LEN(fr_dbuff_extend_lowat(&status, &dbuff, 4), 4);
+	TEST_CHECK(status == FR_DBUFF_EXTENDABLE_EXTENDED);
+
+	TEST_CASE("The next extension fails, and reports that the dbuff cannot be extended");
+	TEST_CHECK_SLEN(fr_dbuff_advance(&dbuff, 4), 4);
+	TEST_CHECK_LEN(fr_dbuff_extend_lowat(&status, &dbuff, 1), 0);
+	TEST_CHECK(status == FR_DBUFF_NOT_EXTENDABLE);
+
+	talloc_free(ctx);
+}
+
 TEST_LIST = {
 	/*
 	 *	Basic tests
@@ -1635,6 +1657,7 @@ TEST_LIST = {
 	{ "fr_dbuff_error_offset",			test_dbuff_error_offset },
 	{ "fr_dbuff_marker_release_dropped",		test_dbuff_marker_release_dropped },
 	{ "fr_dbuff_max_large",				test_dbuff_max_large },
+	{ "fr_dbuff_extend_status_at_max",		test_dbuff_extend_status_at_max },
 
 	TEST_TERMINATOR
 };
