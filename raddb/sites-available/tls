@@ -146,16 +146,15 @@ server radsec {
 			#  format is listed in "man 1 ciphers".
 			cipher_list = "DEFAULT"
 
-			#  Set this option to specify the allowed TLS 1.3 cipher
-			#  suites.  TLS 1.3 negotiates these separately from earlier
-			#  versions, so the cipher_list above does not control them.
+			#  Set this option to specify the allowed TLS 1.3 cipher suites.
+			#  TLS 1.3 negotiates these separately from earlier versions, so
+			#  the cipher_list above does not control them.
 			#
-			#  This matters for TLS-PSK.  PSK may work without setting
-			#  it, but it is likely to fail where the home server accepts
-			#  both certificates and PSK: OpenSSL negotiates a cipher
-			#  suite which is incompatible with PSK, and the handshake
-			#  then fails.  Setting cipher_suites forces PSK to be
-			#  negotiated.
+			#  This matters for TLS-PSK. PSK may work without setting it, but
+			#  it is likely to fail where the home server accepts both
+			#  certificates and PSK: OpenSSL negotiates a cipher suite which is
+			#  incompatible with PSK, and the handshake then fails. Setting
+			#  cipher_suites forces PSK to be negotiated.
 			#
 #			cipher_suites = "TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256"
 
@@ -167,59 +166,39 @@ server radsec {
 			cipher_server_preference = yes
 
 			#
-			#  Session resumption / fast reauthentication cache.
+			#  Session resumption lets a client which has connected before
+			#  connect again without a full TLS handshake. The `session`
+			#  section of `mods-available/eap` describes each configuration
+			#  item in detail.
 			#
-			#  The cache contains the following information:
-			#
-			#  session Id - unique identifier, managed by SSL User-Name - from
-			#  the Access-Accept Stripped-User-Name - from the Access-Request
-			#  Cached-Session-Policy - from the Access-Accept
-			#
-			#  The "Cached-Session-Policy" is the name of a policy which should
-			#  be applied to the cached session. This policy can be used to
-			#  assign VLANs, IP addresses, etc. It serves as a useful way to
-			#  re-apply the policy from the original Access-Accept to the
-			#  subsequent Access-Accept for the cached session.
-			#
-			#  On session resumption, these attributes are copied from the
-			#  cache, and placed into the reply list.
-			#
-			#  You probably also want "use_tunneled_reply = yes" when using
-			#  fast session resumption.
-			#
-			cache {
-			      #
-			      #  Lifetime of the cached entries, in hours. The sessions
-			      #  will be deleted after this time.
-			      #
-			      lifetime = 24 # hours
+			session {
+				#
+				#  mode:: What type of session resumption to allow.
+				#
+				#  One of `disabled`, `stateful`, `stateless`, or `auto`. `stateful` also
+				#  needs a `virtual_server` with `load session { ... }`, `store session {
+				#  ... }`, and `clear session { ... }` sections.
+				#
+				mode = disabled
 
-			      #
-			      #  Internal "name" of the session cache. Used to distinguish
-			      #  which TLS context sessions belong to.
-			      #
-			      #  The server will generate a random value if unset. This
-			      #  will change across server restart so you MUST set the
-			      #  "name" if you want to persist sessions (see below).
-			      #
-			      #  If you use IPv6, change the "ipaddr" below to "ipv6addr"
-			      #
-#				name = "TLS ${..ipaddr} ${..port} ${..proto}"
+				#
+				#  lifetime:: How long a resumable session stays valid.
+				#
+				#  A number without a unit is in seconds. RFC 8446 does not allow a ticket
+				#  lifetime of more than 7 days.
+				#
+#				lifetime = 1d
 
-			      #
-			      #  Simple directory-based storage of sessions. Two files per
-			      #  session will be written, the SSL state and the cached VPs.
-			      #  This will persist session across server restarts.
-			      #
-			      #  The server will need write perms, and the directory should
-			      #  be secured from anyone else. You might want a script to
-			      #  remove old files from here periodically:
-			      #
-			      #    find ${logdir}/tlscache -mtime +2 -exec rm -f {} \;
-			      #
-			      #  This feature REQUIRES "name" option be set above.
-			      #
-#				persist_dir = "${logdir}/tlscache"
+				#
+				#  name:: Name of the context used for TLS sessions.
+				#
+				#  A client can only resume a session with a listener that uses the same
+				#  `name`. When `name` is not set, the default is
+				#  `"%{EAP-Type}%interpreter('server')"`.
+				#
+				#  If you use IPv6, change the `ipaddr` below to `ipv6addr`.
+				#
+#				name = "TLS ${..ipaddr} ${..port}"
 			}
 
 			#
