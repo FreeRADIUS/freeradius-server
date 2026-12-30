@@ -3436,21 +3436,29 @@ static int command_tcp_recv(rad_listen_t *this)
 	if (!co->auth) {
 		uint8_t expected[16];
 
-		r = fr_channel_read(this->fd, &channel, co->buffer, 16);
+		/*
+		 *	command_write_magic() put the challenge into the first 16 bytes of the buffer.
+		 *	The response goes after the challenge, so that the response does not overwrite it.
+		 */
+		r = fr_channel_read(this->fd, &channel, co->buffer + 16, 16);
 		if ((r != 16) || (channel != FR_CHANNEL_AUTH_RESPONSE)) {
 			goto do_close;
 		}
 
+		/*
+		 *	radmin uses the challenge as the HMAC key, and the secret as the message.
+		 */
 		fr_hmac_md5(expected, (void const *) sock->client->secret,
 			    strlen(sock->client->secret),
 			    (uint8_t *) co->buffer, 16);
 
 		if (rad_digest_cmp(expected,
-				   (uint8_t *) co->buffer + 16, 16 != 0)) {
+				   (uint8_t *) co->buffer + 16, 16) != 0) {
 			ERROR("radmin failed challenge: Closing socket");
 			goto do_close;
 		}
 
+		memset(co->buffer, 0, 32);
 		co->auth = true;
 		co->offset = 0;
 	}
