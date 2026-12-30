@@ -223,6 +223,7 @@ typedef struct listen_socket_t {
 #endif
 
 	RADCLIENT_LIST	*clients;
+	int		command_mode;		//!< read / write permissions of a TCP control socket
 } listen_socket_t;
 
 #ifdef WITH_PROXY

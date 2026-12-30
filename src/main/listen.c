@@ -95,7 +95,6 @@ static rad_listen_t *listen_alloc(TALLOC_CTX *ctx, RAD_LISTEN_TYPE type);
 #ifdef WITH_TCP
 static int command_tcp_recv(rad_listen_t *listener);
 static int command_tcp_send(rad_listen_t *listener, REQUEST *request);
-static int command_write_magic(int newfd, listen_socket_t *sock);
 #endif
 #endif
 
@@ -1560,7 +1559,6 @@ static int dual_tcp_accept(rad_listen_t *listener)
 	if (this->type == RAD_LISTEN_COMMAND) {
 		this->recv = command_tcp_recv;
 		this->send = command_tcp_send;
-		command_write_magic(this->fd, sock);
 	} else
 #endif
 	{
@@ -3952,7 +3950,7 @@ static int _listener_free(rad_listen_t *this)
 		 *	Some command sockets are Unix sockets, we
 		 *	don't do anything else for them.
 		 */
-		if (((fr_command_socket_t *) this->data)->magic != COMMAND_SOCKET_MAGIC) {
+		if (((fr_command_socket_t *) this->data)->magic == COMMAND_SOCKET_MAGIC) {
 			return 0;
 		}
 		break;

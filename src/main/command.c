@@ -2986,9 +2986,12 @@ static void command_socket_free(rad_listen_t *this)
 	fr_command_socket_t *cmd = this->data;
 
 	/*
-	 *	If it's a TCP socket, don't do anything.
+	 *	A TCP socket counts against max_connections, just like the other TCP sockets.
 	 */
 	if (cmd->magic != COMMAND_SOCKET_MAGIC) {
+#ifdef WITH_TCP
+		common_socket_free(this);
+#endif
 		return;
 	}
 
@@ -3107,6 +3110,19 @@ static int command_socket_parse(CONF_SECTION *cs, rad_listen_t *this)
 		cf_log_err_cs(cs,
 			   "UDP is not supported for control sockets");
 		return -1;
+	}
+
+	cp = cf_pair_find(cs, "mode");
+	if (!cp) {
+		sock->command_mode = FR_READ;
+	} else {
+		char const *mode_name = cf_pair_value(cp);
+
+		sock->command_mode = mode_name ? fr_str2int(mode_names, mode_name, 0) : 0;
+		if (!sock->command_mode) {
+			cf_log_err_cp(cp, "Invalid mode name '%s'", mode_name ? mode_name : "");
+			return -1;
+		}
 	}
 
 	return 0;
@@ -3405,6 +3421,7 @@ static int command_write_magic(int newfd,
 		fr_cs_buffer_t *co;
 
 		co = talloc_zero(sock, fr_cs_buffer_t);
+		co->mode = sock->command_mode;
 		sock->packet = (void *) co;
 
 		for (i = 0; i < 16; i++) {
@@ -3427,9 +3444,15 @@ static int command_tcp_recv(rad_listen_t *this)
 	fr_cs_buffer_t *co = (void *) sock->packet;
 	fr_channel_type_t channel;
 
+	/*
+	 *	The client may not have sent its greeting when the connection is accepted.  The greeting is
+	 *	read here instead, once the socket is readable.  Writing the challenge creates "co".
+	 */
 	if (!co) {
-	do_close:
-		command_close_socket(this);
+		if (command_write_magic(this->fd, sock) < 0) {
+		do_close:
+			command_close_socket(this);
+		}
 		return 0;
 	}
 
@@ -3461,6 +3484,12 @@ static int command_tcp_recv(rad_listen_t *this)
 		memset(co->buffer, 0, 32);
 		co->auth = true;
 		co->offset = 0;
+
+		/*
+		 *	The first command may not have arrived yet, and reading it now would fail with EAGAIN.
+		 *	The event loop calls this function again when the socket is readable.
+		 */
+		return 0;
 	}
 
 	return command_domain_recv_co(this, co);
