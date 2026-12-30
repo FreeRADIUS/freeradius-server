@@ -483,8 +483,8 @@ static rlm_rcode_t mod_checksimul(void *instance, REQUEST *request) {
 	}
 
 	/* ensure valid username in request */
-	if ((!request->username) || (request->username->vp_length == 0)) {
-		REDEBUG("Zero Length username not permitted");
+	if (!request->username || !fr_pair_is_safe_for_c(request->username)) {
+		REDEBUG("User-Name must not be empty or contain a NUL byte");
 		return RLM_MODULE_INVALID;
 	}
 

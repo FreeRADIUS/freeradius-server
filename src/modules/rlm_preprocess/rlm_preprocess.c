@@ -270,7 +270,7 @@ static void rad_mangle(rlm_preprocess_t *inst, REQUEST *request)
 	 */
 	request_pairs = request->packet->vps;
 	namepair = fr_pair_find_by_num(request_pairs, PW_USER_NAME, 0, TAG_ANY);
-	if (!namepair || (namepair->vp_length == 0)) {
+	if (!namepair || !fr_pair_is_safe_for_c(namepair)) {
 		return;
 	}
 

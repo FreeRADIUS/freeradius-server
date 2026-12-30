@@ -705,6 +705,14 @@ FR_TOKEN 	fr_pair_raw_from_str(char const **ptr, VALUE_PAIR_RAW *raw);
 FR_TOKEN	fr_pair_list_afrom_str(TALLOC_CTX *ctx, char const *buffer, VALUE_PAIR **head);
 int		fr_pair_list_afrom_file(TALLOC_CTX *ctx, VALUE_PAIR **out, FILE *fp, bool *pfiledone);
 
+#define str_is_safe_for_c(_str, _length) (((_str) != NULL) && ((_length) > 0) && (strlen(_str) == (_length)))
+
+static inline bool fr_pair_is_safe_for_c(VALUE_PAIR const *vp)
+{
+	if (vp->da->type != PW_TYPE_STRING) return false;
+
+	return str_is_safe_for_c(vp->vp_strvalue, vp->vp_length);
+}
 
 /** Compare two attributes using and operator.
  *

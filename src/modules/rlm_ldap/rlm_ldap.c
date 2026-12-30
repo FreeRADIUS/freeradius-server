@@ -396,8 +396,8 @@ static int rlm_ldap_groupcmp(void *instance, REQUEST *request, UNUSED VALUE_PAIR
 
 	RDEBUG("Searching for user in group \"%s\"", check->vp_strvalue);
 
-	if (check->vp_length == 0) {
-		REDEBUG("Cannot do comparison (group name is empty)");
+	if (!fr_pair_is_safe_for_c(check)) {
+		REDEBUG("Cannot do comparison (group name is empty or contains a NUL byte)");
 		return 1;
 	}
 
@@ -1317,8 +1317,8 @@ static rlm_rcode_t CC_HINT(nonnull) mod_authenticate(void *instance, REQUEST *re
 		return RLM_MODULE_INVALID;
 	}
 
-	if (request->password->vp_length == 0) {
-		REDEBUG("Empty password supplied");
+	if (!fr_pair_is_safe_for_c(request->password)) {
+		REDEBUG("Password must not be empty or contain a NUL byte");
 
 		return RLM_MODULE_INVALID;
 	}

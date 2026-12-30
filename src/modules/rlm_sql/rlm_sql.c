@@ -638,7 +638,7 @@ static int sql_groupcmp(void *instance, REQUEST *request, UNUSED VALUE_PAIR *req
 
 	RDEBUG("sql_groupcmp");
 
-	if (check->vp_length == 0){
+	if (!fr_pair_is_safe_for_c(check)) {
 		RDEBUG("sql_groupcmp: Illegal group name");
 		return 1;
 	}
