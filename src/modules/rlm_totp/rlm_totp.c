@@ -421,6 +421,14 @@ static bool totp_reused(void *instance, time_t now, uint8_t const *key, size_t k
 	rlm_totp_t *inst = instance;
 	totp_dedup_t *dedup, my_dedup;
 	uint8_t *copy;
+	time_t lifetime;
+
+	/*
+	 *	A password is valid for its own time step, and is also
+	 *	accepted before and after it, due to "lookforward_steps"
+	 *	and "lookback_steps".  Remember it for all of that time.
+	 */
+	lifetime = inst->time_step + ((inst->lookback_steps + inst->lookforward_steps) * inst->lookback_interval);
 
 	my_dedup.key = key;
 	my_dedup.keylen = keylen;
@@ -435,7 +443,7 @@ static bool totp_reused(void *instance, time_t now, uint8_t const *key, size_t k
 		dedup = fr_dlist_head(&inst->dedup_list);
 		if (!dedup) break;
 
-		if ((now - dedup->when) < (inst->lookback_steps * inst->lookback_interval)) break;
+		if ((now - dedup->when) <= lifetime) break;
 
 		dedup->unlisted = true;
 		fr_dlist_entry_unlink(&dedup->dlist);
@@ -480,11 +488,12 @@ static bool totp_reused(void *instance, time_t now, uint8_t const *key, size_t k
  */
 static rlm_rcode_t CC_HINT(nonnull) mod_authenticate(void *instance, REQUEST *request)
 {
+	rlm_totp_t *inst = instance;
 	VALUE_PAIR *vp, *password;
 	uint8_t const *key;
 	size_t keylen;
 	uint8_t buffer[80];	/* multiple of 5*8 characters */
-	uint64_t now = time(NULL);
+	uint64_t now, when;
 
 	password = fr_pair_find_by_num(request->packet->vps, PW_TOTP_PASSWORD, 0, TAG_ANY);
 	if (!password) {
@@ -492,8 +501,25 @@ static rlm_rcode_t CC_HINT(nonnull) mod_authenticate(void *instance, REQUEST *re
 		return RLM_MODULE_NOOP;
 	}
 
-	if ((password->vp_length != 6) && (password->vp_length != 8)) {
-		RDEBUG("TOTP-Password has incorrect length %d", (int) password->vp_length);
+	if (!fr_pair_is_safe_for_c(password)) {
+		RDEBUG2("TOTP-Password must not be empty or contain a NUL byte");
+		return RLM_MODULE_FAIL;
+	}
+
+	/*
+	 *	Reject passwords which have incorrect length.
+	 */
+	if (password->vp_length != inst->otp_length) {
+		RDEBUG("TOTP-Password has incorrect length %d, expected %u",
+		       (int) password->vp_length, inst->otp_length);
+		return RLM_MODULE_FAIL;
+	}
+
+	/*
+	 *	Reject passwords which aren't all digits
+	 */
+	if (strspn(password->vp_strvalue, "0123456789") != password->vp_length) {
+		RDEBUG("TOTP-Password has invalid content - it should be all digits");
 		return RLM_MODULE_FAIL;
 	}
 
@@ -523,17 +549,27 @@ static rlm_rcode_t CC_HINT(nonnull) mod_authenticate(void *instance, REQUEST *re
 		keylen = len;
 	}
 
+	now = when = time(NULL);
+
 	vp = fr_pair_find_by_num(request->config, PW_TOTP_TIME_OFFSET, 0, TAG_ANY);
 	if (vp && (vp->vp_signed > -600) && (vp->vp_signed < 600)) {
 		RDEBUG("Using TOTP-Time-Offset = %d", vp->vp_signed);
-		now += vp->vp_signed;
+		when += vp->vp_signed;
 	}
 
-	if (totp_cmp(request, now, key, keylen, password->vp_strvalue, instance) == 0) {
+	/*
+	 *	Check the TOTP password, and see if it falls within
+	 *	the allowed time framee.
+	 */
+	if (totp_cmp(request, when, key, keylen, password->vp_strvalue, instance) == 0) {
 		/*
-		 *	Forbid using a key more than once.
+		 *	Forbid using a key more than once, based on
+		 *	"now", and not the "when" time window.
 		 */
-		if (totp_reused(instance, now, key, keylen, password->vp_strvalue)) return RLM_MODULE_REJECT;
+		if (totp_reused(instance, now, key, keylen, password->vp_strvalue)) {
+			REDEBUG("TOTP-Password has already been used");
+			return RLM_MODULE_REJECT;
+		}
 
 		return RLM_MODULE_OK;
 	}
