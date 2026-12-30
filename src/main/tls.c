@@ -2114,6 +2114,245 @@ done:
 	return 0;
 }
 
+/*
+ *	The names of a certificate become attributes as C strings.  A NUL in a name hides the rest of
+ *	the name, so that "admin\0.example.com" is seen as "admin".
+ *
+ *	Some string types store each character in more than one byte.  A BMPString stores "a" as 00 61.
+ *	The name is therefore converted to UTF-8 before the check, so that only a real NUL character
+ *	is found.  A name which cannot be converted is not safe.
+ */
+static bool cert_string_is_safe(ASN1_STRING const *str)
+{
+	unsigned char	*utf8 = NULL;
+	int		len;
+	bool		safe;
+
+	if (!str || (ASN1_STRING_length(str) == 0)) return true;
+
+#if OPENSSL_VERSION_NUMBER < 0x10100000L
+	len = ASN1_STRING_to_UTF8(&utf8, (ASN1_STRING *) str);	/* no const before OpenSSL 1.1.0 */
+#else
+	len = ASN1_STRING_to_UTF8(&utf8, str);
+#endif
+	if (len < 0) return false;
+
+	safe = (len == 0) || str_is_safe_for_c((char const *) utf8, (size_t) len);
+	OPENSSL_free(utf8);
+
+	return safe;
+}
+
+/*
+ *	Print a name in the format of X509_NAME_oneline(), with each value converted to UTF-8.
+ *
+ *	X509_NAME_oneline() prints every byte above 0x7e as \xNN, so the UTF-8 name "José" is printed
+ *	as "Jos\xC3\xA9", and a BMPString is printed as "\x00J\x00o...".  This function escapes the
+ *	same characters as X509_NAME_oneline() does ('/', '+', and control characters), and passes
+ *	UTF-8 through.  A name which is entirely ASCII is printed exactly as X509_NAME_oneline()
+ *	prints it, so existing policies which compare the subject or issuer still match.
+ *
+ *	If a value cannot be converted to UTF-8, the whole name is printed with X509_NAME_oneline().
+ */
+static void cert_name_oneline(X509_NAME const *name, char *buf, size_t buflen)
+{
+	char	*p = buf, *end = buf + buflen - 1;
+	int	i, prev_set = -1;
+
+	buf[0] = '\0';
+	if (!name) return;
+
+	for (i = 0; i < X509_NAME_entry_count(name); i++) {
+#if OPENSSL_VERSION_NUMBER < 0x10100000L
+		X509_NAME_ENTRY		*ne = X509_NAME_get_entry((X509_NAME *) name, i);
+		ASN1_OBJECT		*obj = X509_NAME_ENTRY_get_object(ne);
+		int			set = ne->set;
+#else
+		X509_NAME_ENTRY const	*ne = X509_NAME_get_entry(name, i);
+		ASN1_OBJECT const	*obj = X509_NAME_ENTRY_get_object(ne);
+		int			set = X509_NAME_ENTRY_set(ne);
+#endif
+		unsigned char		*utf8 = NULL;
+		char			type[80];
+		char const		*q;
+		int			nid, len, j;
+
+		len = ASN1_STRING_to_UTF8(&utf8, X509_NAME_ENTRY_get_data(ne));
+		if (len < 0) {
+#if OPENSSL_VERSION_NUMBER < 0x10100000L
+			X509_NAME_oneline((X509_NAME *) name, buf, buflen);
+#else
+			X509_NAME_oneline(name, buf, buflen);
+#endif
+			buf[buflen - 1] = '\0';
+			return;
+		}
+
+		nid = OBJ_obj2nid(obj);
+		if (nid != NID_undef) {
+			strlcpy(type, OBJ_nid2sn(nid), sizeof(type));
+		} else {
+			OBJ_obj2txt(type, sizeof(type), obj, 0);
+		}
+
+#define NAME_PUT(_c) do { if (p >= end) goto full; *p++ = (_c); } while (0)
+
+		/*
+		 *	Values in the same multi-valued RDN are joined with '+'.
+		 */
+		NAME_PUT((set == prev_set) ? '+' : '/');
+		prev_set = set;
+
+		for (q = type; *q; q++) NAME_PUT(*q);
+		NAME_PUT('=');
+
+		for (j = 0; j < len; j++) {
+			uint8_t c = utf8[j];
+
+			if ((c == '/') || (c == '+')) {
+				NAME_PUT('\\');
+				NAME_PUT(c);
+				continue;
+			}
+
+			if ((c < ' ') || (c == 0x7f)) {
+				static char const hex[] = "0123456789ABCDEF";
+
+				NAME_PUT('\\');
+				NAME_PUT('x');
+				NAME_PUT(hex[c >> 4]);
+				NAME_PUT(hex[c & 0x0f]);
+				continue;
+			}
+
+			NAME_PUT(c);
+		}
+#undef NAME_PUT
+
+		OPENSSL_free(utf8);
+		continue;
+
+	full:
+		OPENSSL_free(utf8);
+		break;
+	}
+
+	*p = '\0';
+}
+
+/*
+ *	Create a certificate attribute from a string in the certificate, converted to UTF-8.  Some
+ *	string types store each character in more than one byte, and the raw bytes are not a C string.
+ */
+static VALUE_PAIR *cert_pair_make(TALLOC_CTX *ctx, VALUE_PAIR **certs, char const *attr, ASN1_STRING const *str, FR_TOKEN op)
+{
+	unsigned char	*utf8 = NULL;
+	VALUE_PAIR	*vp;
+
+	if (!str) return NULL;
+
+#if OPENSSL_VERSION_NUMBER < 0x10100000L
+	if (ASN1_STRING_to_UTF8(&utf8, (ASN1_STRING *) str) < 0) return NULL;	/* no const before OpenSSL 1.1.0 */
+#else
+	if (ASN1_STRING_to_UTF8(&utf8, str) < 0) return NULL;
+#endif
+
+	vp = fr_pair_make(ctx, certs, attr, (char const *) utf8, op);
+	OPENSSL_free(utf8);
+
+	return vp;
+}
+
+/*
+ *	Copy the first CN of the subject into buf, as UTF-8.  buf is empty when the certificate has no
+ *	CN, or when the CN cannot be converted.
+ *
+ *	X509_NAME_get_text_by_NID() copies the raw bytes of the CN.  A BMPString CN of "alice" is
+ *	stored as 00 61 00 6c ..., and would be copied as an empty C string.
+ */
+static void cert_common_name(X509 *cert, char *buf, size_t buflen)
+{
+	X509_NAME const	*subject = X509_get_subject_name(cert);
+	unsigned char	*utf8 = NULL;
+	int		loc;
+
+	buf[0] = '\0';
+
+	if (!subject) return;
+
+	loc = X509_NAME_get_index_by_NID(subject, NID_commonName, -1);
+	if (loc < 0) return;
+
+#if OPENSSL_VERSION_NUMBER < 0x10100000L
+	if (ASN1_STRING_to_UTF8(&utf8, X509_NAME_ENTRY_get_data(X509_NAME_get_entry((X509_NAME *) subject, loc))) < 0) return;
+#else
+	if (ASN1_STRING_to_UTF8(&utf8, X509_NAME_ENTRY_get_data(X509_NAME_get_entry(subject, loc))) < 0) return;
+#endif
+
+	strlcpy(buf, (char const *) utf8, buflen);
+	OPENSSL_free(utf8);
+}
+
+/*
+ *	Check every name of the certificate which cbtls_verify() turns into an attribute: the entries
+ *	of the subject, and the e-mail, DNS, URI, and UPN alternative names.
+ */
+static bool cert_names_are_safe(X509 *cert)
+{
+	X509_NAME const	*subject = X509_get_subject_name(cert);
+	GENERAL_NAMES	*names;
+	bool		safe = true;
+	int		i;
+
+	for (i = 0; subject && (i < X509_NAME_entry_count(subject)); i++) {
+		if (!cert_string_is_safe(X509_NAME_ENTRY_get_data(X509_NAME_get_entry(subject, i)))) return false;
+	}
+
+	names = X509_get_ext_d2i(cert, NID_subject_alt_name, NULL, NULL);
+	if (!names) return true;
+
+	for (i = 0; safe && (i < sk_GENERAL_NAME_num(names)); i++) {
+		GENERAL_NAME *name = sk_GENERAL_NAME_value(names, i);
+
+		switch (name->type) {
+		case GEN_EMAIL:
+		case GEN_DNS:
+		case GEN_URI:
+			safe = cert_string_is_safe(name->d.ia5);
+			break;
+
+		case GEN_OTHERNAME:
+			if ((OBJ_obj2nid(name->d.otherName->type_id) == NID_ms_upn) &&
+			    (name->d.otherName->value->type == V_ASN1_UTF8STRING)) {
+				safe = cert_string_is_safe(name->d.otherName->value->value.utf8string);
+			}
+			break;
+
+		default:
+			break;
+		}
+	}
+	GENERAL_NAMES_free(names);
+
+	return safe;
+}
+
+/*
+ *	A resumed session skips cbtls_verify().  A session which was cached before the names were
+ *	checked would otherwise be resumed with a name which has a NUL.  Refusing the session makes
+ *	the client do a full handshake, which checks the names.
+ */
+static bool session_cert_names_are_safe(SSL_SESSION *sess)
+{
+#if OPENSSL_VERSION_NUMBER >= 0x10100000L && !defined(LIBRESSL_VERSION_NUMBER)
+	X509 *peer = SSL_SESSION_get0_peer(sess);
+
+	if (peer && !cert_names_are_safe(peer)) return false;
+#endif
+
+	return true;
+}
+
 #if OPENSSL_VERSION_NUMBER < 0x10100000L && !defined(LIBRESSL_VERSION_NUMBER)
 static SSL_SESSION *cbtls_get_session(SSL *ssl, unsigned char *data, int len, int *copy)
 #else
@@ -2214,6 +2453,13 @@ static SSL_SESSION *cbtls_get_session(SSL *ssl, const unsigned char *data, int l
 		sess = d2i_SSL_SESSION(NULL, o, st.st_size);
 		if (!sess) {
 			RWDEBUG("(TLS) %s - Failed loading persisted session: %s", conf->name, ERR_error_string(ERR_get_error(), NULL));
+			goto error;
+		}
+
+		if (!session_cert_names_are_safe(sess)) {
+			RWDEBUG("(TLS) %s - Certificate has a name with an embedded NUL byte, refusing session %s", conf->name, buffer);
+			SSL_SESSION_free(sess);
+			sess = NULL;
 			goto error;
 		}
 
@@ -2665,6 +2911,13 @@ static SSL_SESSION *cbtls_cache_load(SSL *ssl, const unsigned char *data, int le
 		goto error;
 	}
 
+	if (!session_cert_names_are_safe(sess)) {
+		RWDEBUG("(TLS) %s - Certificate has a name with an embedded NUL byte, refusing session %s", conf->name, buffer);
+		SSL_SESSION_free(sess);
+		sess = NULL;
+		goto error;
+	}
+
 	talloc_ctx = SSL_get_ex_data(ssl, FR_TLS_EX_INDEX_TALLOC);
 	vps = NULL;
 
@@ -3095,7 +3348,7 @@ static char const *cert_attr_names[11][2] = {
 /*
  *	Extract Certification Distribution point URL from the certificate
  */
-static const char *get_cdp_url(DIST_POINT *dp)
+static ASN1_STRING const *get_cdp_url(DIST_POINT *dp)
 {
 	GENERAL_NAMES *gens;
 	GENERAL_NAME *gen;
@@ -3113,7 +3366,7 @@ static const char *get_cdp_url(DIST_POINT *dp)
 		uri = GENERAL_NAME_get0_value(gen, &gtype);
 
 		if ((gtype == GEN_URI) && (ASN1_STRING_length(uri) > 6)) {
-			return (const char *) ASN1_STRING_get0_data(uri);
+			return uri;
 		}
 	}
 
@@ -3291,18 +3544,13 @@ int cbtls_verify(int ok, X509_STORE_CTX *ctx)
 	/*
 	 *	Get the Subject & Issuer
 	 */
-	subject[0] = issuer[0] = '\0';
-	X509_NAME_oneline(X509_get_subject_name(client_cert), subject,
-			  sizeof(subject));
-	subject[sizeof(subject) - 1] = '\0';
+	cert_name_oneline(X509_get_subject_name(client_cert), subject, sizeof(subject));
 	if (certs && (lookup <= 1) && subject[0]) {
 		vp = fr_pair_make(talloc_ctx, certs, cert_attr_names[FR_TLS_SUBJECT][lookup], subject, T_OP_SET);
 		rdebug_pair(L_DBG_LVL_2, request, vp, NULL);
 	}
 
-	X509_NAME_oneline(X509_get_issuer_name(client_cert), issuer,
-			  sizeof(issuer));
-	issuer[sizeof(issuer) - 1] = '\0';
+	cert_name_oneline(X509_get_issuer_name(client_cert), issuer, sizeof(issuer));
 	if (certs && (lookup <= 1) && issuer[0]) {
 		vp = fr_pair_make(talloc_ctx, certs, cert_attr_names[FR_TLS_ISSUER][lookup], issuer, T_OP_SET);
 		rdebug_pair(L_DBG_LVL_2, request, vp, NULL);
@@ -3311,9 +3559,7 @@ int cbtls_verify(int ok, X509_STORE_CTX *ctx)
 	/*
 	 *	Get the Common Name, if there is a subject.
 	 */
-	X509_NAME_get_text_by_NID(X509_get_subject_name(client_cert),
-				  NID_commonName, common_name, sizeof(common_name));
-	common_name[sizeof(common_name) - 1] = '\0';
+	cert_common_name(client_cert, common_name, sizeof(common_name));
 	if (certs && (lookup <= 1) && common_name[0] && subject[0]) {
 		vp = fr_pair_make(talloc_ctx, certs, cert_attr_names[FR_TLS_CN][lookup], common_name, T_OP_SET);
 		rdebug_pair(L_DBG_LVL_2, request, vp, NULL);
@@ -3327,24 +3573,16 @@ int cbtls_verify(int ok, X509_STORE_CTX *ctx)
 
 		if (crl_dp) {
 			DIST_POINT *dp;
-			const char *url_ptr;
+			ASN1_STRING const *url;
 
 			for (int i = 0; i < sk_DIST_POINT_num(crl_dp); i++) {
-				size_t len;
-				char cdp[1024];
-
 				dp = sk_DIST_POINT_value(crl_dp, i);
 				if (!dp) continue;
 
-				url_ptr = get_cdp_url(dp);
-				if (!url_ptr) continue;
+				url = get_cdp_url(dp);
+				if (!url || (ASN1_STRING_length(url) >= 1024)) continue;
 
-				len = strlen(url_ptr);
-				if (len >= sizeof(cdp)) continue;
-
-				memcpy(cdp, url_ptr, len + 1);
-
-				vp = fr_pair_make(talloc_ctx, certs, cert_attr_names[FR_TLS_CDP][lookup], cdp, T_OP_ADD);
+				vp = cert_pair_make(talloc_ctx, certs, cert_attr_names[FR_TLS_CDP][lookup], url, T_OP_ADD);
 				rdebug_pair(L_DBG_LVL_2, request, vp, NULL);
 			}
 			sk_DIST_POINT_pop_free(crl_dp, DIST_POINT_free);
@@ -3368,15 +3606,15 @@ int cbtls_verify(int ok, X509_STORE_CTX *ctx)
 				switch (name->type) {
 #ifdef GEN_EMAIL
 				case GEN_EMAIL:
-					vp = fr_pair_make(talloc_ctx, certs, cert_attr_names[FR_TLS_SAN_EMAIL][lookup],
-						      (char const *) ASN1_STRING_get0_data(name->d.rfc822Name), T_OP_SET);
+					vp = cert_pair_make(talloc_ctx, certs, cert_attr_names[FR_TLS_SAN_EMAIL][lookup],
+							    name->d.rfc822Name, T_OP_SET);
 					rdebug_pair(L_DBG_LVL_2, request, vp, NULL);
 					break;
 #endif	/* GEN_EMAIL */
 #ifdef GEN_DNS
 				case GEN_DNS:
-					vp = fr_pair_make(talloc_ctx, certs, cert_attr_names[FR_TLS_SAN_DNS][lookup],
-						      (char const *) ASN1_STRING_get0_data(name->d.dNSName), T_OP_SET);
+					vp = cert_pair_make(talloc_ctx, certs, cert_attr_names[FR_TLS_SAN_DNS][lookup],
+							    name->d.dNSName, T_OP_SET);
 					rdebug_pair(L_DBG_LVL_2, request, vp, NULL);
 					break;
 #endif	/* GEN_DNS */
@@ -3386,8 +3624,8 @@ int cbtls_verify(int ok, X509_STORE_CTX *ctx)
 					if (NID_ms_upn == OBJ_obj2nid(name->d.otherName->type_id)) {
 					    /* we've got a UPN - Must be ASN1-encoded UTF8 string */
 					    if (name->d.otherName->value->type == V_ASN1_UTF8STRING) {
-						    vp = fr_pair_make(talloc_ctx, certs, cert_attr_names[FR_TLS_SAN_UPN][lookup],
-								  (char const *) ASN1_STRING_get0_data(name->d.otherName->value->value.utf8string), T_OP_SET);
+						    vp = cert_pair_make(talloc_ctx, certs, cert_attr_names[FR_TLS_SAN_UPN][lookup],
+									    name->d.otherName->value->value.utf8string, T_OP_SET);
 						    rdebug_pair(L_DBG_LVL_2, request, vp, NULL);
 						break;
 					    } else {
@@ -3399,8 +3637,8 @@ int cbtls_verify(int ok, X509_STORE_CTX *ctx)
 #endif	/* GEN_OTHERNAME */
 #ifdef GEN_URI
 				case GEN_URI:
-					vp = fr_pair_make(talloc_ctx, certs, cert_attr_names[FR_TLS_SAN_URI][lookup],
-						      (char const *) ASN1_STRING_get0_data(name->d.uniformResourceIdentifier), T_OP_SET);
+					vp = cert_pair_make(talloc_ctx, certs, cert_attr_names[FR_TLS_SAN_URI][lookup],
+							    name->d.uniformResourceIdentifier, T_OP_SET);
 					rdebug_pair(L_DBG_LVL_2, request, vp, NULL);
 					break;
 #endif /* GEN_URI */
@@ -3624,6 +3862,15 @@ int cbtls_verify(int ok, X509_STORE_CTX *ctx)
 			}
 		}
 #endif
+
+		/*
+		 *	The names above were copied as C strings, and a NUL hides the rest of a
+		 *	name.  The checks below would then compare only part of the name.
+		 */
+		if (my_ok && !cert_names_are_safe(client_cert)) {
+			AUTH(LOG_PREFIX ": Certificate has a name with an embedded NUL byte.  Rejecting.");
+			my_ok = 0;
+		}
 
 		/*
 		 *	If the conf tells us to, check cert issuer
