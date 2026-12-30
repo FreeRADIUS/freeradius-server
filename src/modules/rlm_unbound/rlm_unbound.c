@@ -48,8 +48,21 @@ typedef struct {
 	unbound_log_t		*u_log;		//!< Unbound log structure
 } rlm_unbound_thread_t;
 
+typedef struct unbound_request_s unbound_request_t;
+
+/** Passed to libunbound as the callback data for one query
+ *
+ * libunbound may call the callback for a query which ub_cancel() failed to cancel.  The callback
+ * data is therefore allocated in the thread context, and not in the request.  The callback data
+ * outlives the request when the cancel fails, so the callback can tell that the request is gone.
+ */
 typedef struct {
+	unbound_request_t	*ur;		//!< Request for the query, or NULL if the request was freed.
+} unbound_track_t;
+
+struct unbound_request_s {
 	int			async_id;	//!< Id of async query
+	unbound_track_t		*track;		//!< Callback data, freed when the callback runs.
 	request_t		*request;	//!< Current request being processed
 	rlm_unbound_thread_t	*t;		//!< Thread running this request
 	int			done;		//!< Indicator that the callback has been called
@@ -61,7 +74,7 @@ typedef struct {
 	fr_value_box_list_t	list;		//!< Where to put the parsed results
 	TALLOC_CTX		*out_ctx;	//!< CTX to allocate parsed results in
 	fr_timer_t	*ev;		//!< Event for timeout
-} unbound_request_t;
+};
 
 /*
  *	A mapping of configuration file names to internal variables.
@@ -77,10 +90,21 @@ static const conf_parser_t module_config[] = {
 static int _unbound_request_free(unbound_request_t *ur)
 {
 	/*
-	 *	Cancel an outstanding async unbound call if the request is being freed
+	 *	The callback has already run, or the query was never started.
 	 */
-	if ((ur->async_id != 0) && (ur->done == 0)) ub_cancel(ur->t->ev_b->ub, ur->async_id);
+	if (!ur->track) return 0;
 
+	/*
+	 *	Cancel an outstanding async unbound call if the request is being freed.  When the
+	 *	cancel fails, libunbound may still call the callback.  Leave the callback data for
+	 *	the callback to free, and tell the callback that the request is gone.
+	 */
+	if ((ur->async_id != 0) && (ur->done == 0) && (ub_cancel(ur->t->ev_b->ub, ur->async_id) != 0)) {
+		ur->track->ur = NULL;
+		return 0;
+	}
+
+	talloc_free(ur->track);
 	return 0;
 }
 
@@ -102,13 +126,24 @@ static void xlat_unbound_callback(void *mydata, int rcode, void *packet, int pac
 				  )
 
 {
-	unbound_request_t	*ur = talloc_get_type_abort(mydata, unbound_request_t);
-	request_t		*request = ur->request;
+	unbound_track_t		*track = talloc_get_type_abort(mydata, unbound_track_t);
+	unbound_request_t	*ur = track->ur;
+	request_t		*request;
 	fr_dbuff_t		dbuff;
 	uint16_t		qdcount = 0, ancount = 0, i, rdlength = 0;
 	uint8_t			pktrcode = 0, skip = 0;
 	ssize_t			used;
 	fr_value_box_t		*vb;
+
+	talloc_free(track);
+
+	/*
+	 *	The request was freed, and ub_cancel() failed to cancel the query.
+	 */
+	if (!ur) return;
+
+	ur->track = NULL;
+	request = ur->request;
 
 	/*
 	 *	Request has completed remove timeout event and set
@@ -374,11 +409,14 @@ static xlat_action_t xlat_unbound(TALLOC_CTX *ctx, fr_dcursor_t *out,
 	ur->t = t;
 	ur->out_ctx = ctx;
 
+	MEM(ur->track = talloc_zero(t, unbound_track_t));
+	ur->track->ur = ur;
+
 #define UB_QUERY(_record, _rrvalue, _return, _hasprio) \
 	if (strcmp(query_vb->vb_strvalue, _record) == 0) { \
 		ur->return_type = _return; \
 		ur->has_priority = _hasprio; \
-		ub_resolve_event(t->ev_b->ub, host_vb->vb_strvalue, _rrvalue, 1, ur, \
+		ub_resolve_event(t->ev_b->ub, host_vb->vb_strvalue, _rrvalue, 1, ur->track, \
 				xlat_unbound_callback, &ur->async_id); \
 	}
 
@@ -409,8 +447,7 @@ static xlat_action_t xlat_unbound(TALLOC_CTX *ctx, fr_dcursor_t *out,
 	if (fr_timer_in(ur, ur->t->ev_b->el->tl, &ur->ev, fr_time_delta_from_msec(inst->timeout),
 			false, xlat_unbound_timeout, ur) < 0) {
 		REDEBUG("Unable to attach unbound timeout_event");
-		ub_cancel(t->ev_b->ub, ur->async_id);
-		return XLAT_ACTION_FAIL;
+		return XLAT_ACTION_FAIL;	/* _unbound_request_free() cancels the query */
 	}
 
 	return unlang_xlat_yield(request, xlat_unbound_resume, xlat_unbound_signal, FR_SIGNAL_ALLOW(FR_SIGNAL_CANCEL), ur);
