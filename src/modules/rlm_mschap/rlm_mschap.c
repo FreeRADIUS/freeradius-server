@@ -1854,6 +1854,12 @@ static unlang_action_t CC_HINT(nonnull) mschap_process_v2_response(unlang_result
 
 	peer_challenge_attr = fr_pair_find_by_da(&request->control_pairs, NULL, attr_ms_chap_peer_challenge);
 	if (peer_challenge_attr) {
+		if (peer_challenge_attr->vp_length != MSCHAP_PEER_CHALLENGE_LENGTH) {
+			REDEBUG("control.MS-CHAP-Peer-Challenge has incorrect length (%zu, not %d)",
+				peer_challenge_attr->vp_length, MSCHAP_PEER_CHALLENGE_LENGTH);
+			RETURN_UNLANG_INVALID;
+		}
+
 		RDEBUG2("Overriding peer challenge");
 		peer_challenge = peer_challenge_attr->vp_octets;
 	}

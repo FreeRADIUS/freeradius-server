@@ -1,0 +1,21 @@
+#
+#  An MS-CHAP-Peer-Challenge which is not 16 octets long is invalid.
+#
+control.Password.Cleartext := "secret"
+control.MS-CHAP-Peer-Challenge := 0x0102
+
+mschap
+
+if !(control.Auth-Type == ::mschap) {
+	test_fail
+}
+
+mschap.authenticate {
+	invalid = 1
+}
+
+if !(invalid) {
+	test_fail
+}
+
+test_pass
