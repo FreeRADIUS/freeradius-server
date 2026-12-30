@@ -47,10 +47,15 @@ cui.authorize {
 #  only to this server. For EAP-TTLS and EAP-PEAP methods
 #  use_tunneled_reply parameter MUST be set to yes
 #
+#  The hash input puts the length of User-Name in front of User-Name.
+#  Without the length, the User-Name "ab" with the Operator-Name "1c"
+#  would get the same CUI as the User-Name "a" with the Operator-Name
+#  "b1c".
+#
 cui.post-auth {
 	if (!control.Proxy-To-Realm && Chargeable-User-Identity && !reply.Chargeable-User-Identity &&
 	    (Operator-Name || ('${policy.cui_require_operator_name}' != 'yes')) ) {
-		reply.Chargeable-User-Identity = %sha1("${policy.cui_hash_key}%str.lower(%{User-Name}%{Operator-Name || ''})")
+		reply.Chargeable-User-Identity = %sha1("${policy.cui_hash_key}%length(%{User-Name}):%str.lower(%{User-Name}%{Operator-Name || ''})")
 	}
 
 	#
@@ -73,7 +78,7 @@ cui.post-auth {
 cui-inner.post-auth {
 	if (outer.request.Chargeable-User-Identity &&
 	    (outer.request.Operator-Name || ('${policy.cui_require_operator_name}' != 'yes'))) {
-		reply.Chargeable-User-Identity := %sha1("${policy.cui_hash_key}%str.lower(%{User-Name}%{outer.request.Operator-Name || ''})")
+		reply.Chargeable-User-Identity := %sha1("${policy.cui_hash_key}%length(%{User-Name}):%str.lower(%{User-Name}%{outer.request.Operator-Name || ''})")
 	}
 }
 
