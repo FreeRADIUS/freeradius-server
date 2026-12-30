@@ -780,7 +780,10 @@
 		#
 		#  If you wish to share session resumption data between multiple
 		#  EAP modules or virtual servers, they must all use the same
-		#  `name`.
+		#  `name`.  Note that if you delete `%{EAP-Type}` from the `name`
+		#  definition, then users can authenticate with one EAP Type,
+		#  and resume with another.  Whether or not this is a problem is
+		#  up to you.  We don't recommend allowing it.
 		#
 		#  To disable - set to a zero length string "".
 		#
