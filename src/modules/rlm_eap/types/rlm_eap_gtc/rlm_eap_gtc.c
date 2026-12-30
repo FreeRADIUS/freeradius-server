@@ -157,6 +157,15 @@ static unlang_action_t mod_process(unlang_result_t *p_result, module_ctx_t const
 	}
 
 	/*
+	 *	Disallow attacks which embed a C string NUL terminator.
+	 */
+	if (!data_is_safe_for_c(eap_round->response->type.data, eap_round->response->type.length)) {
+		REDEBUG("Rejecting empty password, or password with embedded NUL bytes (zero)");
+		eap_round->request->code = FR_EAP_CODE_FAILURE;
+		RETURN_UNLANG_INVALID;
+	}
+
+	/*
 	 *	If there was a User-Password in the request,
 	 *	why the heck are they using EAP-GTC?
 	 */

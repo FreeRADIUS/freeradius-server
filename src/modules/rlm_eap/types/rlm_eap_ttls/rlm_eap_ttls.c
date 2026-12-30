@@ -436,6 +436,27 @@ static ssize_t eap_ttls_decode_pair(request_t *request, TALLOC_CTX *ctx, fr_pair
 		}
 
 		/*
+		 *	Sanity check User-Name and User-Password.
+		 *
+		 *	Disallow attacks which embed a C string NUL terminator.
+		 *
+		 *	RFC 5281 Section 11.2.5 says that the client SHOULD pad User-Password with NULs to a
+		 *	multiple of 16 octets, so ignore any trailing NULs.  Check before
+		 *	fr_pair_value_strtrim(), which cuts the string at the first NUL.
+		 */
+		if ((vp->da == attr_user_name) || (vp->da == attr_user_password)) {
+			size_t len = vp->vp_length;
+
+			while ((vp->da == attr_user_password) && (len > 0) && (vp->vp_strvalue[len - 1] == '\0')) len--;
+
+			if (!str_is_safe_for_c(vp->vp_strvalue, len)) {
+				fr_strerror_printf("Rejecting empty %s, or %s with embedded NUL bytes (zero)",
+						   vp->da->name, vp->da->name);
+				goto error;
+			}
+		}
+
+		/*
 		 *	Diameter pads strings (i.e. User-Password) with trailing zeros.
 		 */
 		if (vp->vp_type == FR_TYPE_STRING) fr_pair_value_strtrim(vp);
@@ -854,6 +875,13 @@ static unlang_action_t eap_ttls_process(unlang_result_t *p_result, module_ctx_t 
 			    (vp->vp_strvalue[0] == FR_EAP_CODE_RESPONSE) &&
 			    (vp->vp_strvalue[EAP_HEADER_LEN] == FR_EAP_METHOD_IDENTITY) &&
 			    (vp->vp_strvalue[EAP_HEADER_LEN + 1] != 0)) {
+
+				if (!data_is_safe_for_c(vp->vp_octets + 5, vp->vp_length - 5)) {
+					REDEBUG("Rejecting tunneled identity with embedded NUL bytes (zero)");
+					rcode = RLM_MODULE_REJECT;
+					goto finish;
+				}
+
 				/*
 				 *	Create & remember a User-Name
 				 */

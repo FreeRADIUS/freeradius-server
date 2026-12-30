@@ -325,6 +325,14 @@ static unlang_action_t mod_process(unlang_result_t *p_result, module_ctx_t const
 		memcpy(session->peer_id, packet->identity, session->peer_id_len);
 		session->peer_id[session->peer_id_len] = '\0';
 
+		/*
+		 *	Disallow attacks which embed a C string NUL terminator.
+		 */
+		if (!data_is_safe_for_c(session->peer_id, session->peer_id_len)) {
+			REDEBUG("Rejecting empty peer_id, or peer_id with embedded NUL bytes (zero)");
+			RETURN_UNLANG_INVALID;
+		}
+
 		known_good = password_find(&ephemeral, request, request->parent,
 					   allowed_passwords, NUM_ELEMENTS(allowed_passwords), false);
 		if (!known_good) {

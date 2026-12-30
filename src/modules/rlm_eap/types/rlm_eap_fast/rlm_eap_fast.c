@@ -780,6 +780,15 @@ static unlang_action_t eap_fast_eap_payload(unlang_result_t *p_result, request_t
 		    (vp->vp_strvalue[0] == FR_EAP_CODE_RESPONSE) &&
 		    (vp->vp_strvalue[EAP_HEADER_LEN] == FR_EAP_METHOD_IDENTITY) &&
 		    (vp->vp_strvalue[EAP_HEADER_LEN + 1] != 0)) {
+
+			/*
+			 *	Disallow attacks which embed a C string NUL terminator.
+			 */
+			if (!data_is_safe_for_c(vp->vp_octets + 5, vp->vp_length - 5)) {
+				REDEBUG("Rejecting tunneled identity with embedded NUL bytes (zero)");
+				goto fail;
+			}
+
 			/*
 			 *	Create and remember a User-Name
 			 */

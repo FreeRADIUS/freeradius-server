@@ -616,6 +616,17 @@ failure:
 	}
 
 	/*
+	 *	The name follows the response.  It is used as MS-CHAP-User-Name.
+	 *
+	 *	Disallow attacks which embed a C string NUL terminator.  An empty name is allowed.
+	 */
+	if ((length > (5 + 49)) &&
+	    !data_is_safe_for_c(&eap_round->response->type.data[4 + MSCHAPV2_RESPONSE_LEN], length - 49 - 5)) {
+		REDEBUG("Rejecting MS-CHAPv2 name with embedded NUL bytes (zero)");
+		RETURN_UNLANG_INVALID;
+	}
+
+	/*
 	 *	We now know that the user has sent us a response
 	 *	to the challenge.  Let's try to authenticate it.
 	 *

@@ -285,6 +285,7 @@ eap_session_t *eap_session_thaw(request_t *request)
 static char *eap_identity(request_t *request, eap_session_t *eap_session, eap_packet_raw_t *eap_packet)
 {
 	size_t 	len;
+	char	*identity;
 
 	if (!eap_packet ||
 	    (eap_packet->code != FR_EAP_CODE_RESPONSE) ||
@@ -313,8 +314,7 @@ static char *eap_identity(request_t *request, eap_session_t *eap_session, eap_pa
 	 *
 	 *  In some EAP methods, the identity may be encrypted, and padded
 	 *  out to the block size of the encryption method.  These identities
-	 *  may contain nuls, and may be much larger than humanly readable
-	 *  identities.
+	 *  may be much larger than humanly readable identities.
 	 *
 	 *  The identity value *MUST NOT* be artificially limited or truncated
 	 *  here.
@@ -328,7 +328,22 @@ static char *eap_identity(request_t *request, eap_session_t *eap_session, eap_pa
 	 *	If the length is 5, then a buffer with a length of 1 is
 	 *	created with a \0 byte.
 	 */
-	return talloc_bstrndup(eap_session, (char *)&eap_packet->data[1], len - 5);
+	identity = talloc_bstrndup(eap_session, (char *)&eap_packet->data[1], len - 5);
+	if (!identity) return NULL;
+
+	/*
+	 *	RFC 3748 Section 5.1 says "The Identity Response field MUST NOT be null terminated."  We
+	 *	extend that to forbid NUL bytes inside of it, too.
+	 *
+	 *	Disallow attacks which embed a C string NUL terminator.
+	 */
+	if ((len > 5) && !data_is_safe_for_c(identity, len - 5)) {
+		REDEBUG("Rejecting EAP-Identity with embedded NUL bytes (zero)");
+		talloc_free(identity);
+		return NULL;
+	}
+
+	return identity;
 }
 
 /** Ingest an eap_packet into a thawed or newly allocated session

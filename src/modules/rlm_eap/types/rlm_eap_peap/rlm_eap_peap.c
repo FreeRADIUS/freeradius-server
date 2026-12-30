@@ -176,6 +176,34 @@ static int eap_peap_success(request_t *request, eap_session_t *eap_session, fr_t
 }
 
 
+/** Create t->username from an inner EAP-Identity
+ *
+ * Disallow attacks which embed a C string NUL terminator.
+ *
+ * @param[in] request	The current request.
+ * @param[in] t		The tunnel to set the username in.
+ * @param[in] data	The identity, which is not NUL terminated.
+ * @param[in] data_len	The length of the identity.
+ * @return
+ *	- 0 on success.
+ *	- -1 if the identity contains a NUL byte.
+ */
+static int eap_peap_username(request_t *request, peap_tunnel_t *t, uint8_t const *data, size_t data_len)
+{
+	if ((data_len > 0) && !data_is_safe_for_c(data, data_len)) {
+		REDEBUG("Rejecting inner identity with embedded NUL bytes (zero)");
+		TALLOC_FREE(t->username);
+		return -1;
+	}
+
+	MEM(t->username = fr_pair_afrom_da(t, attr_user_name));
+	t->username->vp_tainted = true;
+
+	fr_pair_value_bstrndup(t->username, (char const *) data, data_len, true);
+
+	return 0;
+}
+
 static int eap_peap_identity(request_t *request, eap_session_t *eap_session, fr_tls_session_t *tls_session)
 {
 	eap_packet_hdr_t eap_packet;
@@ -580,10 +608,10 @@ static unlang_action_t eap_peap_process(unlang_result_t *p_result, module_ctx_t 
 		/*
 		 *	Save it for later.
 		 */
-		MEM(t->username = fr_pair_afrom_da(t, attr_user_name));
-		t->username->vp_tainted = true;
-
-		fr_pair_value_bstrndup(t->username, (char const *)data + 1, data_len - 1, true);
+		if (eap_peap_username(request, t, data + 1, data_len - 1) < 0) {
+			rcode = RLM_MODULE_REJECT;
+			goto finish;
+		}
 
 		RDEBUG2("Got inner identity \"%pV\"", &t->username->data);
 		t->status = PEAP_STATUS_PHASE2_INIT;
@@ -717,11 +745,10 @@ static unlang_action_t eap_peap_process(unlang_result_t *p_result, module_ctx_t 
 		 *	EAP-Identity packet.
 		 */
 		if ((data[0] == FR_EAP_METHOD_IDENTITY) && (data_len > 1)) {
-			MEM(t->username = fr_pair_afrom_da(t, attr_user_name));
-			fr_assert(t->username != NULL);
-			t->username->vp_tainted = true;
-
-			fr_pair_value_bstrndup(t->username, (char const *)data + 1, data_len - 1, true);
+			if (eap_peap_username(request, t, data + 1, data_len - 1) < 0) {
+				rcode = RLM_MODULE_REJECT;
+				goto finish;
+			}
 
 			RDEBUG2("Got tunneled identity of %pV", &t->username->data);
 		}
