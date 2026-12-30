@@ -2975,6 +2975,8 @@ static int ocsp_parse_cert_url(X509 *cert, char **host_out, char **port_out,
 
 	AUTHORITY_INFO_ACCESS	*aia;
 	ACCESS_DESCRIPTION	*ad;
+	unsigned char		*uri;
+	int			len, parsed;
 	int			ret = 0;
 
 	aia = X509_get_ext_d2i(cert, NID_info_access, NULL, NULL);
@@ -2994,8 +2996,20 @@ static int ocsp_parse_cert_url(X509 *cert, char **host_out, char **port_out,
 		 */
 		ret = -1;
 
-		if (OCSP_parse_url((const char *) ASN1_STRING_get0_data(ad->location->d.ia5), host_out,
-				   port_out, path_out, is_https)) {
+		/*
+		 *	OCSP_parse_url() takes a C string, and a NUL in the URI would hide the rest of it.
+		 *	The data of an ASN1_STRING is not a C string.  Some OpenSSL builds report a read
+		 *	of the byte after the data, so the URI is converted into a buffer of our own.
+		 */
+		uri = NULL;
+		len = ASN1_STRING_to_UTF8(&uri, ad->location->d.ia5);
+		if (len < 0) continue;
+
+		parsed = str_is_safe_for_c((char const *) uri, (size_t) len) &&
+			 OCSP_parse_url((char const *) uri, host_out, port_out, path_out, is_https);
+		OPENSSL_free(uri);
+
+		if (parsed) {
 			ret = 1;
 			break;
 		}
