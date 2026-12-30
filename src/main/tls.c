@@ -3982,32 +3982,45 @@ int cbtls_verify(int ok, X509_STORE_CTX *ctx)
 
 			snprintf(filename, sizeof(filename), "%s/%s.client.XXXXXXXX",
 				 conf->verify_tmp_dir, main_config.name);
+			/*
+			 *	The external command must run before the certificate is accepted.  If
+			 *	the command cannot run, then the certificate is rejected.
+			 */
 			fd = mkstemp(filename);
 			if (fd < 0) {
-				RDEBUG("Failed creating file in %s: %s",
+				RERROR("Failed creating file in %s: %s",
 				       conf->verify_tmp_dir, fr_syserror(errno));
+				my_ok = 0;
 				break;
 			}
 
 			fp = fdopen(fd, "w");
 			if (!fp) {
 				close(fd);
-				RDEBUG("Failed opening file %s: %s",
+				RERROR("Failed opening file %s: %s",
 				       filename, fr_syserror(errno));
-				break;
+				my_ok = 0;
+				goto do_unlink;
 			}
 
 			if (!PEM_write_X509(fp, client_cert)) {
 				fclose(fp);
-				RDEBUG("Failed writing certificate to file");
+				RERROR("Failed writing certificate to file %s", filename);
+				my_ok = 0;
 				goto do_unlink;
 			}
-			fclose(fp);
+
+			if (fclose(fp) != 0) {
+				RERROR("Failed writing certificate to file %s: %s",
+				       filename, fr_syserror(errno));
+				my_ok = 0;
+				goto do_unlink;
+			}
 
 			if (!pair_make_request("TLS-Client-Cert-Filename",
 					     filename, T_OP_SET)) {
-				RDEBUG("Failed creating TLS-Client-Cert-Filename");
-
+				RERROR("Failed creating TLS-Client-Cert-Filename");
+				my_ok = 0;
 				goto do_unlink;
 			}
 
