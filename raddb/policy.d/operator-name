@@ -1,28 +1,29 @@
 #
 #  The following policies are for the Operator-Name configuration.
 #
-#  The policies below can be called as just 'operator-name' (not
-#  operator-name.authorize etc..) from the various config sections.
+#  Call the policy below as just `operator-name`.  The server then
+#  runs the policy that matches the calling section.  For example,
+#  calling `operator-name` in `recv Access-Request` runs the policy
+#  `operator-name.recv`.
 #
 
 #  If you require that the Operator-Name be set for local clients then
-#  call the 'operator-name' policy in the "recv Access-Request"
+#  call the `operator-name` policy in the `recv Access-Request`
 #  section of the virtual-server for your clients in clients.conf
 
-#  To inject an Operator-Name whilst proxying, call the
-#  'operator-name' policy in the pre-proxy section of the virtual
-#  server No need to call this if you have already enabled this in the
-#  "recv Access-Request" section.
+#  The `radius` module proxies the attributes in the request.  An
+#  Operator-Name added in `recv Access-Request` is therefore also sent
+#  in the proxied request.  There is no separate pre-proxy section.
 
 #
 #  We assume that clients can have the operator-name definition in the
-#  client.conf, e.g. client xxxx {
+#  clients.conf, e.g. client xxxx {
 #    ...
 #    Operator-Name = 1your.domain
 #  } If this parameter is found for a client, then we add an
 #  Operator-Name attribute
 #
-operator-name.authorize {
+operator-name.recv {
 	if ("%client('Operator-Name')") {
 		request.Operator-Name = "%client('Operator-Name')"
 	}
