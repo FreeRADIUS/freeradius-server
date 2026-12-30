@@ -194,6 +194,8 @@ ssize_t fr_pair_print_name(fr_sbuff_t *out, fr_dict_attr_t const *parent, fr_pai
 			FR_SBUFF_IN_CHAR_RETURN(&our_out, '.');
 			FR_SBUFF_IN_STRCPY_RETURN(&our_out, vp->da->name);
 		}
+
+		fr_sbuff_marker_release(&m);
 	}
 
 	/*

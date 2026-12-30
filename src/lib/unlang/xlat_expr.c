@@ -2843,7 +2843,14 @@ static fr_slen_t tokenize_expression(xlat_exp_head_t *head, xlat_exp_t **out, fr
 
 	fr_sbuff_skip_whitespace(&our_in);
 
+	/*
+	 *	The markers are inserted into the marker list once, before the redo label.  Re-marking a
+	 *	marker which is still in the list makes the list into a loop.  After this, use
+	 *	fr_sbuff_set() to update the marker positions.
+	 */
 	fr_sbuff_marker(&m_lhs, &our_in);
+	fr_sbuff_marker(&m_op, &our_in);
+	fr_sbuff_marker(&m_rhs, &our_in);
 
 	/*
 	 *	Get the LHS of the operation.
@@ -2900,7 +2907,7 @@ redo:
 	/*
 	 *	Remember where we were after parsing the LHS.
 	 */
-	fr_sbuff_marker(&m_op, &our_in);
+	fr_sbuff_set(&m_op, &our_in);
 
 	/*
 	 *	Get the operator.
@@ -2948,7 +2955,7 @@ redo:
 	}
 
 	fr_sbuff_skip_whitespace(&our_in);
-	fr_sbuff_marker(&m_rhs, &our_in);
+	fr_sbuff_set(&m_rhs, &our_in);
 
 	/*
 	 *	We now parse the RHS, allowing a (perhaps different) cast on the RHS.

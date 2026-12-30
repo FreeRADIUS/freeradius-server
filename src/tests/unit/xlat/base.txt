@@ -239,6 +239,16 @@ match ERROR: offset 18: Missing ')' after argument 1
 xlat %{myfirstxlat
 match ERROR: offset 13: Missing closing brace '}'
 
+# Error paths in xlat_tokenize_function_args() which must release their sbuff marker
+xlat %nn
+match ERROR: offset 3: Missing '('
+
+xlat %Y(x
+match ERROR: offset 3: Missing closing brace ')'
+
+tmpl %nn
+match ERROR: offset 3: Missing '('
+
 # Issue seen in the wild that caused an SEGV during pass2
 xlat %{%{control.IP-Pool.Name}:%{reply.IP-Pool.Range}
 match ERROR: offset 48: Missing closing brace '}'
@@ -395,4 +405,4 @@ xlat %str.lower(%str.lower(%str.lower(%str.lower(%str.lower(%str.lower(%str.lowe
 match ERROR: offset 176: The input is too deeply nested to be parsed
 
 count
-match 199
+match 205

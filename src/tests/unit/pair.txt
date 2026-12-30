@@ -63,6 +63,16 @@ pair raw.User-Name = (ipaddr) 192.168.0.1
 match ERROR: Cannot create raw attribute User-Name which changes data type from string to ipaddr
 
 #
+#  A cast on more than one raw attribute in the same list.  The parser
+#  reuses its cast marker for each attribute in the list.
+#
+pair raw.200 = (uint8) 1, raw.201 = (uint8) 2
+match raw.200 = (uint8) 1, raw.201 = (uint8) 2
+
+pair raw.200 = (uint8) 1, raw.201 = (foo) 2
+match ERROR: Invalid data type in cast
+
+#
 #  This is OK, due to the underlying IP address parser.
 #
 pair Framed-IP-Address = 1
@@ -275,4 +285,4 @@ pair Tmp-Flat-Group.Long-Name = 1
 match Tmp-Flat-Group.Long-Name = 1
 
 count
-match 89
+match 93

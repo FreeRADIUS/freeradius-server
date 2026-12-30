@@ -322,7 +322,7 @@ fr_slen_t fr_pair_list_afrom_substr(fr_pair_parse_t const *root, fr_pair_parse_t
 	fr_slen_t		slen;
 	fr_pair_t		*vp;
 	fr_pair_parse_t		my;
-	fr_sbuff_marker_t	lhs_m, op_m, rhs_m;
+	fr_sbuff_marker_t	lhs_m, op_m, rhs_m, cast_m;
 	fr_sbuff_t		our_in = FR_SBUFF(in);
 	legacy_da_stack_t      	da_stack = {};
 
@@ -373,6 +373,7 @@ fr_slen_t fr_pair_list_afrom_substr(fr_pair_parse_t const *root, fr_pair_parse_t
 	fr_sbuff_marker(&lhs_m, &our_in);
 	fr_sbuff_marker(&op_m, &our_in);
 	fr_sbuff_marker(&rhs_m, &our_in);
+	fr_sbuff_marker(&cast_m, &our_in);
 
 redo:
 	raw = false;
@@ -570,9 +571,7 @@ redo:
 			raw_type = FR_TYPE_OCTETS;
 
 		} else if (fr_sbuff_next_if_char(&our_in, '(')) {
-			fr_sbuff_marker_t cast_m;
-
-			fr_sbuff_marker(&cast_m, &our_in);
+			fr_sbuff_set(&cast_m, &our_in);
 
 			fr_sbuff_out_by_longest_prefix(&slen, &raw_type, fr_type_table, &our_in, FR_TYPE_NULL);
 

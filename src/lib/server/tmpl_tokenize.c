@@ -1912,7 +1912,7 @@ static fr_slen_t tmpl_attr_afrom_attr_substr(TALLOC_CTX *ctx, tmpl_attr_error_t 
 		fr_strerror_printf("Unexpected input '%c' when trying to read an attribute name",
 				   fr_sbuff_char(name, '\0'));
 		if (err) *err = TMPL_ATTR_ERROR_EMPTY;
-		FR_SBUFF_ERROR_RETURN(name);
+		goto error;
 	}
 
 	/*

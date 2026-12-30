@@ -137,11 +137,11 @@ static fr_slen_t ldap_filter_parse_filter(ldap_filter_t *node, fr_sbuff_t *sbuff
 	memset(attr_buffer, 0, FILTER_ATTR_MAX_LEN);
 	if (fr_sbuff_out_bstrncpy_allowed(&len, &attr_sbuff, sbuff, FILTER_ATTR_MAX_LEN - 1, fr_ldap_attr_allowed_chars) < 0) {
 		fr_strerror_const("Failed reading attribute name");
-		FR_SBUFF_ERROR_RETURN(sbuff);
+		goto error;
 	}
 	if (len == 0) {
 		fr_strerror_const("Missing attribute name");
-		FR_SBUFF_ERROR_RETURN(sbuff);
+		goto error;
 	}
 
 	MEM(node->attr = talloc_zero_array(node, char, len+1));
@@ -168,12 +168,12 @@ static fr_slen_t ldap_filter_parse_filter(ldap_filter_t *node, fr_sbuff_t *sbuff
 		}
 
 		fr_strerror_const("Unsupported extended match rule");
-		FR_SBUFF_ERROR_RETURN(sbuff);
+		goto error;
 
 	found_op:
 		if(!(fr_sbuff_next_if_char(sbuff, ':'))) {
 			fr_strerror_const("Missing ':' after extended match rule");
-			FR_SBUFF_ERROR_RETURN(sbuff);
+			goto error;
 		}
 	}
 
@@ -191,13 +191,13 @@ static fr_slen_t ldap_filter_parse_filter(ldap_filter_t *node, fr_sbuff_t *sbuff
 
 	default:
 		fr_strerror_const("Incorrect operator");
-		FR_SBUFF_ERROR_RETURN(sbuff);
+		goto error;
 	}
 
 	if (((node->op == LDAP_FILTER_OP_BIT_AND) || (node->op == LDAP_FILTER_OP_BIT_OR)) &&
 	    (op != LDAP_FILTER_OP_EQ)) {
 		fr_strerror_const("Extended match rule only valid with '=' operator");
-		FR_SBUFF_ERROR_RETURN(sbuff);
+		goto error;
 	}
 
 	/*
@@ -206,11 +206,11 @@ static fr_slen_t ldap_filter_parse_filter(ldap_filter_t *node, fr_sbuff_t *sbuff
 	memset(val_buffer, 0, FILTER_VALUE_MAX_LEN);
 	if (fr_sbuff_out_bstrncpy_until(&len, &val_sbuff, sbuff, FILTER_VALUE_MAX_LEN - 1, &FR_SBUFF_TERM(")"), NULL) < 0) {
 		fr_strerror_const("Failed reading filter value");
-		FR_SBUFF_ERROR_RETURN(sbuff);
+		goto error;
 	}
 	if (len == 0) {
 		fr_strerror_const("Missing filter value");
-		FR_SBUFF_ERROR_RETURN(sbuff);
+		goto error;
 	}
 
 	/*
@@ -234,7 +234,7 @@ static fr_slen_t ldap_filter_parse_filter(ldap_filter_t *node, fr_sbuff_t *sbuff
 	case LDAP_FILTER_OP_SUBSTR:
 		if (fr_value_box_bstrndup(node, node->value, NULL, val_buffer, len, false) < 0) {
 			fr_strerror_const("Failed parsing value for filter");
-			FR_SBUFF_ERROR_RETURN(sbuff);
+			goto error;
 		}
 		break;
 
@@ -249,7 +249,7 @@ static fr_slen_t ldap_filter_parse_filter(ldap_filter_t *node, fr_sbuff_t *sbuff
 		if (fr_value_box_from_str(node, node->value, FR_TYPE_UINT32, NULL,
 					  val_buffer, len, NULL) < 0) {
 			fr_strerror_const("Failed parsing value for filter");
-			FR_SBUFF_ERROR_RETURN(sbuff);
+			goto error;
 		}
 		break;
 
@@ -268,7 +268,13 @@ static fr_slen_t ldap_filter_parse_filter(ldap_filter_t *node, fr_sbuff_t *sbuff
 	memcpy(node->orig, fr_sbuff_current(&marker), fr_sbuff_diff(sbuff, &marker));
 	DEBUG3("%*sParsed LDAP filter (%s)", depth, "", node->orig);
 
-	return fr_sbuff_diff(sbuff, &marker);
+	slen = fr_sbuff_diff(sbuff, &marker);
+	fr_sbuff_marker_release(&marker);
+	return slen;
+
+error:
+	fr_sbuff_marker_release(&marker);
+	FR_SBUFF_ERROR_RETURN(sbuff);
 }
 
 /** Parse individual LDAP filter nodes
@@ -308,8 +314,10 @@ static fr_slen_t ldap_filter_parse_node(ldap_filter_t *node, fr_sbuff_t *sbuff, 
 	fr_sbuff_marker(&marker, sbuff);
 	if (fr_sbuff_adv_past_allowed(sbuff, 1, logical_op_chars, NULL)) {
 		fr_sbuff_set(sbuff, &marker);
+		fr_sbuff_marker_release(&marker);
 		ret = ldap_filter_parse_logic(node, sbuff, depth, attr_check, uctx);
 	} else {
+		fr_sbuff_marker_release(&marker);
 		ret = ldap_filter_parse_filter(node, sbuff, depth, attr_check, uctx);
 	}
 

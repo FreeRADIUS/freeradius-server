@@ -169,8 +169,10 @@ static fr_slen_t pair_ctx_set_from_substr(fr_pair_ctx_t *pair_ctx, fr_sbuff_t *i
 	fr_dict_attr_t const	*da;
 	fr_dict_attr_t const	*parent = pair_ctx->parent;
 
+	fr_sbuff_marker(&name_m, &our_in);
+
 	for (;;) {
-		fr_sbuff_marker(&name_m, &our_in);
+		fr_sbuff_set(&name_m, &our_in);
 		if (fr_dict_attr_by_name_substr(NULL, &da, parent, &our_in, NULL) < 0) FR_SBUFF_ERROR_RETURN(&our_in);
 
 		if (da->parent != parent) {

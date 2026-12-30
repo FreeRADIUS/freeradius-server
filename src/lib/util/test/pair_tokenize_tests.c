@@ -295,6 +295,10 @@ static void test_errors(void)
 	pair_ctx_check_error(&pair_ctx, "Test-TLV-0.Nope", 11,
 			     "Attribute 'Nope' not found in namespace 'Test-TLV-0'");
 
+	TEST_CASE("The third component of a dotted reference is looked up after the second");
+	pair_ctx_check_error(&pair_ctx, "Test-Nested-Top-TLV-0.Child-TLV.Nope", 32,
+			     "Attribute 'Nope' not found in namespace 'Child-TLV'");
+
 	TEST_CASE("A trailing '.' has no attribute to set the context from");
 	fr_strerror_clear();
 	TEST_CHECK(fr_pair_ctx_afrom_substr(&pair_ctx, &FR_SBUFF_IN_STR("Test-TLV-0.")) < 0);
@@ -308,6 +312,45 @@ static void test_errors(void)
 	TEST_CHECK(fr_pair_list_num_elements(&list) == 0);
 }
 
+/** Parse a dotted reference from a file-backed sbuff
+ *
+ * Reading more input from a file walks the marker list of every sbuff
+ * in the chain.  The walk only ends if every marker list in the chain
+ * is free of loops.
+ */
+static void test_context_nested_file(void)
+{
+	fr_pair_ctx_t		pair_ctx;
+	fr_pair_list_t		list;
+	fr_slen_t		slen;
+	static char		fbuff[] = "Test-Nested-Top-TLV-0.Child-TLV.Nope";
+	char			buff[34];	/* smaller than the input, so the parser must read more of the file */
+	FILE			*fp;
+	fr_sbuff_t		sbuff;
+	fr_sbuff_uctx_file_t	fctx;
+
+	pair_ctx_init(&pair_ctx, &list);
+
+	fp = fmemopen(fbuff, strlen(fbuff), "r");
+#ifdef __clang_analyzer__
+	if (fp == NULL) return;
+#endif
+	TEST_ASSERT(fp != NULL);
+	TEST_CHECK(fr_sbuff_init_file(&sbuff, &fctx, buff, sizeof(buff), fp, 128) == &sbuff);
+
+	/*
+	 *	The marker at the start of the reference stops the parser from shifting the buffer, so the
+	 *	parse fails when the third component reaches the end of the buffer.  The test checks that
+	 *	the parse returns, instead of looping on the marker list.
+	 */
+	TEST_CASE("A three component reference which does not fit in the buffer returns an error");
+	slen = fr_pair_ctx_afrom_substr(&pair_ctx, &sbuff);
+	TEST_CHECK(slen < 0);
+
+	fclose(fp);
+	fr_pair_list_free(&list);
+}
+
 TEST_LIST = {
 	{ "leaf_quoted",			test_leaf_quoted },
 	{ "leaf_bareword_stops_at_comma",	test_leaf_bareword_stops_at_comma },
@@ -315,6 +358,7 @@ TEST_LIST = {
 	{ "whitespace_only",			test_whitespace_only },
 	{ "context_structural",			test_context_structural },
 	{ "context_nested",			test_context_nested },
+	{ "context_nested_file",		test_context_nested_file },
 	{ "errors",				test_errors },
 
 	TEST_TERMINATOR

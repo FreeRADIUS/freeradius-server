@@ -513,6 +513,7 @@ static CC_HINT(nonnull) int xlat_tokenize_function_args(xlat_exp_head_t *head, f
 
 			if (!fr_sbuff_next_if_char(in, ')')) {
 				fr_strerror_const("Missing closing brace ')'");
+				fr_sbuff_marker_release(&m_s);
 				return -1;
 			}
 
@@ -565,6 +566,7 @@ static CC_HINT(nonnull) int xlat_tokenize_function_args(xlat_exp_head_t *head, f
 
 	if (!fr_sbuff_is_char(in, '(')) {
 		fr_strerror_printf("Missing '('");
+		fr_sbuff_marker_release(&m_s);
 		return -1;
 	}
 
