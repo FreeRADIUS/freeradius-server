@@ -1925,6 +1925,29 @@ static ssize_t xlat_tokenize_request(REQUEST *request, char const *fmt, xlat_exp
 }
 
 
+/** Check whether a string attribute contains an embedded NUL.
+ *
+ *  With quote == '\0', vp_aprints_value() copies the raw bytes.  The
+ *  callers in this file treat the copy as a C string, which ends at
+ *  the first zero byte.  We want to indicate that a truncated result
+ *  is invalid.
+ *
+ *  With quote == '"', the zero byte is printed as "\000".  A module
+ *  xlat decodes "\000" back into a zero byte, and then fails.  The
+ *  failure removes the whole argument of the module xlat, including
+ *  the other attributes in the argument.  Treating only this
+ *  attribute as absent keeps the rest of the argument.
+ */
+static bool xlat_vp_has_nul(REQUEST *request, VALUE_PAIR const *vp)
+{
+	if ((vp->type != VT_DATA) || (vp->da->type != PW_TYPE_STRING)) return false;
+
+	if (!memchr(vp->vp_strvalue, '\0', vp->vp_length)) return false;
+
+	RWDEBUG("Ignoring &%s, the value contains a zero byte", vp->da->name);
+	return true;
+}
+
 static char *xlat_getvp(TALLOC_CTX *ctx, REQUEST *request, vp_tmpl_t const *vpt,
 			bool escape, bool return_null, char const *concat)
 {
@@ -2163,17 +2186,27 @@ do_print:
 	 */
 	case NUM_ALL:
 	{
-		char *p, *q;
+		char *p = NULL, *q;
 
-		if (!fr_cursor_current(&cursor)) return NULL;
-		p = vp_aprints_value(ctx, vp, quote);
-		if (!p) return NULL;
+		for (vp = fr_cursor_current(&cursor);
+		     vp;
+		     vp = tmpl_cursor_next(&cursor, vpt)) {
+			if (xlat_vp_has_nul(request, vp)) continue;
 
-		while ((vp = tmpl_cursor_next(&cursor, vpt)) != NULL) {
 			q = vp_aprints_value(ctx, vp, quote);
-			if (!q) return NULL;
+			if (!q) {
+				talloc_free(p);
+				return NULL;
+			}
+
+			if (!p) {
+				p = q;
+				continue;
+			}
+
 			p = talloc_strdup_append(p, concat);
 			p = talloc_strdup_append(p, q);
+			talloc_free(q);
 		}
 
 		return p;
@@ -2194,6 +2227,11 @@ do_print:
 	}
 
 print:
+	if (xlat_vp_has_nul(request, vp)) {
+		if (!return_null) ret = vp_aprints_type(ctx, vpt->tmpl_da->type);
+		goto finish;
+	}
+
 	ret = vp_aprints_value(ctx, vp, quote);
 
 finish:
@@ -2432,6 +2470,18 @@ static char *xlat_aprint(TALLOC_CTX *ctx, REQUEST *request, xlat_exp_t const * c
 			}
 
 			talloc_free(child);
+
+			/*
+			 *	We pass the data to node->xlat->func()
+			 *	as a C string.  We want to indicate
+			 *	that a truncated result is invalid.
+			 */
+			if (memchr(data.strvalue, '\0', slen) != NULL) {
+				REDEBUG("Failed expanding %%{%s:...}, the input contains a zero byte", node->xlat->name);
+				talloc_free(data.ptr);
+				return NULL;
+			}
+
 			child = data.ptr;
 
 		} else {
