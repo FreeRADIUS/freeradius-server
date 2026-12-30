@@ -40,6 +40,7 @@ typedef struct xlat_t {
 	xlat_func_t		func;			//!< xlat function.
 	xlat_escape_t	escape;			//!< Escape function to apply to dynamic input to func.
 	bool			internal;		//!< If true, cannot be redefined.
+	bool			raw;			//!< If true, func receives its input without expansion.
 } xlat_t;
 
 typedef enum {
@@ -860,6 +861,7 @@ int xlat_register(char const *name, xlat_func_t func, xlat_escape_t escape, void
 		c->func = func;
 		c->escape = escape;
 		c->instance = instance;
+		c->raw = false;
 		return 0;
 	}
 
@@ -889,6 +891,35 @@ int xlat_register(char const *name, xlat_func_t func, xlat_escape_t escape, void
 	 *	removed from the tree.  But for now, this works.
 	 */
 	(void) talloc_steal(node, c);
+	return 0;
+}
+
+/** Register an xlat function which receives its input without expansion
+ *
+ * The input is the text between the ':' and the closing '}', as written in the
+ * configuration.  Nested expansions such as `%{User-Name}` are left in the text.  The
+ * function must expand the text itself, for example by calling radius_xlat() on each
+ * part of the text.
+ *
+ * Use this function when the input has a structure which an expanded value could
+ * change.  The exec xlat splits its input into arguments.  If the server expanded the
+ * input before the split, a space in an attribute value would start a new argument.
+ *
+ * @param[in] name of the xlat.
+ * @param[in] func xlat function to be called.
+ * @param[in] instance of module that's registering the xlat function.
+ * @return 0 on success, -1 on failure
+ */
+int xlat_register_raw(char const *name, xlat_func_t func, void *instance)
+{
+	xlat_t *c;
+
+	if (xlat_register(name, func, NULL, instance) < 0) return -1;
+
+	c = xlat_find(name);
+	rad_assert(c != NULL);
+	c->raw = true;
+
 	return 0;
 }
 
@@ -1343,6 +1374,8 @@ static ssize_t xlat_tokenize_expansion(TALLOC_CTX *ctx, char *fmt, xlat_exp_t **
 		*q = '\0';
 		node->xlat = xlat_find(node->fmt);
 		if (node->xlat) {
+			char *raw = NULL;
+
 			/*
 			 *	%{mod:foo}
 			 */
@@ -1351,12 +1384,42 @@ static ssize_t xlat_tokenize_expansion(TALLOC_CTX *ctx, char *fmt, xlat_exp_t **
 			p = q + 1;
 			XLAT_DEBUG("MOD <-- %s ... %s", node->fmt, p);
 
+			/*
+			 *	Because tokenizing writes '\0' into the input, a copy
+			 *	is the only way to keep the text as written.
+			 */
+			if (node->xlat->raw) raw = talloc_typed_strdup(node, p);
+
 			slen = xlat_tokenize_literal(node, p, &node->child, true, error);
 			if (slen < 0) {
 				talloc_free(node);
 				return slen - (p - fmt);
 			}
 			p += slen;
+
+			/*
+			 *	Tokenizing the input above still catches syntax
+			 *	errors when the server loads the configuration.  A
+			 *	raw xlat function then gets the text as written, up
+			 *	to but not including the closing brace.
+			 */
+			if (raw) {
+				TALLOC_FREE(node->child);
+
+				if (slen > 1) {
+					xlat_exp_t *child;
+
+					raw[slen - 1] = '\0';
+
+					child = talloc_zero(node, xlat_exp_t);
+					child->type = XLAT_LITERAL;
+					child->fmt = talloc_steal(child, raw);
+					child->len = slen - 1;
+					node->child = child;
+				} else {
+					talloc_free(raw);
+				}
+			}
 
 			*head = node;
 			rad_assert(node->next == NULL);

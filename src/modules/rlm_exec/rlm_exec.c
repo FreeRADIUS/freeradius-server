@@ -66,34 +66,6 @@ static const CONF_PARSER module_config[] = {
 	CONF_PARSER_TERMINATOR
 };
 
-static char const special[] = "\\'\"`<>|; \t\r\n()[]?#$^&*=";
-
-/*
- *	Escape special characters
- */
-static size_t rlm_exec_shell_escape(UNUSED REQUEST *request, char *out, size_t outlen, char const *in,
-				    UNUSED void *inst)
-{
-	char *q, *end;
-	char const *p;
-
-	q = out;
-	end = out + outlen;
-	p = in;
-
-	while (*p) {
-		if ((q + 3) >= end) break;
-
-		if (strchr(special, *p) != NULL) {
-			*(q++) = '\\';
-		}
-		*(q++) = *(p++);
-	}
-
-	*q = '\0';
-	return q - out;
-}
-
 /** Process the exit code returned by one of the exec functions
  *
  * @param request Current request.
@@ -177,7 +149,9 @@ static ssize_t exec_xlat(void *instance, REQUEST *request, char const *fmt, char
 
 	/*
 	 *	This function does it's own xlat of the input program
-	 *	to execute.
+	 *	to execute.  Because the xlat is registered as raw, the
+	 *	server has not expanded "fmt".  radius_exec_program()
+	 *	splits "fmt" into arguments, and then expands each argument.
 	 */
 	result = radius_exec_program(request, out, outlen, NULL, request, fmt,  input_pairs ? *input_pairs : NULL,
 				     inst->wait, inst->shell_escape, inst->timeout);
@@ -214,7 +188,7 @@ static int mod_bootstrap(CONF_SECTION *conf, void *instance)
 		inst->bare = 1;
 	}
 
-	xlat_register(inst->xlat_name, exec_xlat, rlm_exec_shell_escape, inst);
+	xlat_register_raw(inst->xlat_name, exec_xlat, inst);
 
 	if (inst->input) {
 		p = inst->input;
