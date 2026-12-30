@@ -2558,6 +2558,8 @@ static SSL_SESSION *cbtls_get_session(SSL *ssl, const unsigned char *data, int l
 			if (type && (type->vp_integer != vp->vp_integer)) {
 				REDEBUG("(TLS) %s - Resumption has changed EAP types for session %s", conf->name, buffer);
 				REDEBUG("(TLS) %s - Rejecting session due to protocol violations", conf->name);
+				SSL_SESSION_free(sess);
+				sess = NULL;
 				goto error;
 			}
 		}
@@ -2566,6 +2568,8 @@ static SSL_SESSION *cbtls_get_session(SSL *ssl, const unsigned char *data, int l
 		    ((vp = fr_pair_find_by_num(pairlist->reply, PW_TLS_SESSION_EXPIRY, 0, TAG_ANY)) != NULL)) {
 			if (vp->vp_date <= time(NULL)) {
 				RWDEBUG("(TLS) %s - cached data has expired (TLS-Session-Expiry) for session %s", conf->name, buffer);
+				SSL_SESSION_free(sess);
+				sess = NULL;
 				goto error;
 			}
 		}
@@ -5944,7 +5948,7 @@ int tls_success(tls_session_t *ssn, REQUEST *request)
 					}
 
 					if (conf->session_lifetime &&
-					    (fr_pair_find_by_num(vps,  PW_TLS_SESSION_EXPIRY, 0, TAG_ANY) != NULL)) {
+					    (fr_pair_find_by_num(vps,  PW_TLS_SESSION_EXPIRY, 0, TAG_ANY) == NULL)) {
 						uint32_t when = time(NULL) + conf->session_lifetime;
 
 						if (prev) fprintf(vp_file, ",\n\t");
