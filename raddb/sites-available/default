@@ -1316,6 +1316,14 @@ recv Accounting-Request {
 #
 accounting Start {
 	#
+	#  Add the CUI attribute from the corresponding Access-Accept to the
+	#  Accounting-Request, and record the CUI in the `cui` table.
+	#
+	#  Use it only if your NAS boxes do not support CUI themselves.
+	#
+#	cui
+
+	#
 	#  Log traffic to an SQL database.
 	#
 	#  See "Accounting Queries" in `mods-available/sql`.
@@ -1336,6 +1344,11 @@ accounting Start {
 #  === Session stop
 #
 accounting Stop {
+	#
+	#  See `cui` in `accounting Start`.
+	#
+#	cui
+
 	#
 	#  Log traffic to an SQL database.
 	#
@@ -1364,6 +1377,11 @@ accounting Stop {
 #  === Session is still alive
 #
 accounting Interim-Update {
+	#
+	#  See `cui` in `accounting Start`.
+	#
+#	cui
+
 	#
 	#  Log traffic to an SQL database.
 	#
@@ -1434,14 +1452,6 @@ accounting Failed {
 #  again.
 #
 send Accounting-Response {
-	#
-	#  Add the CUI attribute from the corresponding Access-Accept to the
-	#  Accounting-Response.
-	#
-	#  Use it only if your NAS boxes do not support CUI themselves.
-	#
-#	cui
-
 	#
 	#  Create a 'detail'ed log of the packets. Note that accounting
 	#  requests which are proxied are also logged in the detail file.

@@ -2,8 +2,10 @@
 #  The following policies are for the Chargeable-User-Identity (CUI)
 #  configuration.
 #
-#  The policies below can be called as just 'cui' (not cui.authorize
-#  etc..) from the various config sections.
+#  Call the policies below as just `cui` or `cui-inner`.  The server
+#  then runs the policy that matches the calling section.  For
+#  example, calling `cui` in `send Access-Accept` runs the policy
+#  `cui.send.Access-Accept`.
 #
 
 #
@@ -14,9 +16,9 @@
 cui_hash_key = "changeme"
 
 #
-#  cui_require_operator_name switch If this is set to nonzero value
-#  then CUI will only be added when a non-empty Operator-Name value is
-#  present in the request
+#  cui_require_operator_name switch If this is set to "yes", then CUI
+#  will only be added when a non-empty Operator-Name value is present
+#  in the request
 #
 cui_require_operator_name = "no"
 
@@ -35,7 +37,7 @@ cui_require_operator_name = "no"
 #    add_cui = yes
 #  }
 #
-cui.authorize {
+cui.recv.Access-Request {
 	if (%client('add_cui') == 'yes') {
 		request.Chargeable-User-Identity := 0x00
 	}
@@ -44,15 +46,11 @@ cui.authorize {
 
 #
 #  Add a CUI attribute based on the User-Name, and a secret key known
-#  only to this server. For EAP-TTLS and EAP-PEAP methods
-#  use_tunneled_reply parameter MUST be set to yes
+#  only to this server. For EAP-TTLS and EAP-PEAP, call `cui-inner`
+#  and then enable `use_tunneled_reply` in the `send Access-Accept`
+#  section of the `inner-tunnel` virtual server.
 #
-#  The hash input puts the length of User-Name in front of User-Name.
-#  Without the length, the User-Name "ab" with the Operator-Name "1c"
-#  would get the same CUI as the User-Name "a" with the Operator-Name
-#  "b1c".
-#
-cui.post-auth {
+cui.send.Access-Accept {
 	if (!control.Proxy-To-Realm && Chargeable-User-Identity && !reply.Chargeable-User-Identity &&
 	    (Operator-Name || ('${policy.cui_require_operator_name}' != 'yes')) ) {
 		reply.Chargeable-User-Identity = %sha1("${policy.cui_hash_key}%length(%{User-Name}):%str.lower(%{User-Name}%{Operator-Name || ''})")
@@ -75,7 +73,7 @@ cui.post-auth {
 }
 
 
-cui-inner.post-auth {
+cui-inner.send.Access-Accept {
 	if (outer.request.Chargeable-User-Identity &&
 	    (outer.request.Operator-Name || ('${policy.cui_require_operator_name}' != 'yes'))) {
 		reply.Chargeable-User-Identity := %sha1("${policy.cui_hash_key}%length(%{User-Name}):%str.lower(%{User-Name}%{outer.request.Operator-Name || ''})")
@@ -84,7 +82,8 @@ cui-inner.post-auth {
 
 #
 #  If your NAS can do CUI based accounting or you do not care about
-#  accounting then just comment out the call to cui in ......
+#  accounting, then do not call `cui` in the `accounting Start`,
+#  `accounting Stop`, and `accounting Interim-Update` sections.
 #
 #  If we had stored a CUI for the User, add it to the request.
 #
