@@ -86,8 +86,12 @@ static int _sasl_interact(UNUSED LDAP *handle, UNUSED unsigned flags, void *uctx
 		case SASL_CB_PASS:
 			if (!sasl_ctx->password) goto null_result;
 
+			/*
+			 *	The password is a talloc string.  Pass all of it, in the same way as a
+			 *	simple bind does.
+			 */
 			cb_p->result = sasl_ctx->password;
-			cb_p->len = strlen(sasl_ctx->password);
+			cb_p->len = talloc_strlen(sasl_ctx->password);
 			break;
 
 		case SASL_CB_USER:
@@ -520,6 +524,16 @@ unlang_action_t fr_ldap_sasl_bind_auth_async(unlang_result_t *p_result,
 	trunk_request_t	*treq;
 	fr_ldap_thread_trunk_t	*ttrunk = fr_thread_ldap_bind_trunk_get(thread);
 	trunk_enqueue_t	ret;
+
+	/*
+	 *	SASL mechanisms such as PLAIN take the password as a C string.  A password which is empty,
+	 *	or which starts with a zero byte, would therefore be sent as an empty password.
+	 */
+	if (!password || (password[0] == '\0') || (strlen(password) != talloc_strlen(password))) {
+		REDEBUG("Refusing to bind as \"%s\" with an empty password, or a password containing a NUL byte",
+			identity ? identity : "");
+		RETURN_UNLANG_INVALID;
+	}
 
 	if (!ttrunk) {
 		ERROR("Failed to get trunk connection for LDAP bind");

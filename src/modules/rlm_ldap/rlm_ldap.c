@@ -1659,6 +1659,16 @@ static unlang_action_t CC_HINT(nonnull) mod_authenticate(unlang_result_t *p_resu
 	 */
 	if (auth_ctx->call_env->user_sasl_mech.type == FR_TYPE_STRING) {
 #ifdef WITH_SASL
+		if (!fr_value_box_is_safe_for_c(&call_env->user_sasl_authname)) {
+			REDEBUG("SASL authname must not be empty or contain a NUL byte.");
+			RETURN_UNLANG_FAIL;
+		}
+
+		if (!fr_value_box_is_safe_for_c(&call_env->password)) {
+			REDEBUG("SASL password must not be empty or contain a NUL byte.");
+			RETURN_UNLANG_FAIL;
+		}
+
 		RDEBUG2("Login attempt using identity \"%pV\"", &call_env->user_sasl_authname);
 
 		return fr_ldap_sasl_bind_auth_async(p_result, request, auth_ctx->thread, call_env->user_sasl_mech.vb_strvalue,
@@ -1666,7 +1676,7 @@ static unlang_action_t CC_HINT(nonnull) mod_authenticate(unlang_result_t *p_resu
 						    auth_ctx->password, call_env->user_sasl_proxy.vb_strvalue,
 						    call_env->user_sasl_realm.vb_strvalue);
 #else
-		RDEBUG("Configuration item 'sasl.mech' is not supported.  "
+		REDEBUG("Configuration item 'sasl.mech' is not supported.  "
 		       "The linked version of libldap does not provide ldap_sasl_bind( function");
 		RETURN_UNLANG_FAIL;
 #endif
