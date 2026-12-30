@@ -1,0 +1,13 @@
+server eap-tls-bmp-common-name {
+	namespace = tls
+
+	verify certificate {
+		#
+		#  The Common Name of the client certificate is the two characters
+		#  U+6164 and U+6D69.  The raw bytes of the BMPString are "admi".
+		#
+		if (parent.session-state.TLS-Certificate[0].Common-Name != "慤浩") {
+			reject
+		}
+	}
+}

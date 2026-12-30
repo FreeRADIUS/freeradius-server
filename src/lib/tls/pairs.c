@@ -300,16 +300,30 @@ int fr_tls_session_pairs_from_x509_cert(fr_pair_list_t *pair_list, TALLOC_CTX *c
 
 	/*
 	 *	Common name
+	 *
+	 *	A BMPString or a UniversalString stores each character in 2 or 4 bytes.  Convert the CN to
+	 *	UTF-8 before it is copied.
 	 */
 	loc = X509_NAME_get_index_by_NID(X509_get_subject_name(cert), NID_commonName, -1);
 	if (loc >= 0) {
-		ASN1_STRING const *cn;
+		ASN1_STRING const	*cn;
+		unsigned char		*utf8 = NULL;
+		int			utf8_len;
 
 		cn = X509_NAME_ENTRY_get_data(X509_NAME_get_entry(X509_get_subject_name(cert), loc));
 		if (cn && (fr_tls_asn1_string_length(cn) > 0)) {
-			MEM(fr_pair_append_by_da(ctx, &vp, pair_list, attr_tls_certificate_common_name) == 0);
-			MEM(fr_pair_value_bstrndup(vp, (char const *)ASN1_STRING_get0_data(cn),
-						   fr_tls_asn1_string_length(cn), true) == 0);
+			utf8_len = ASN1_STRING_to_UTF8(&utf8, cn);
+			if (utf8_len < 0) {
+				fr_tls_bio_dbuff_thread_local_clear();
+				fr_tls_log_perror(request, "Rejecting due to malformed certificate Common Name - it cannot be converted to UTF-8");
+				goto error;
+			}
+
+			if (utf8_len > 0) {
+				MEM(fr_pair_append_by_da(ctx, &vp, pair_list, attr_tls_certificate_common_name) == 0);
+				MEM(fr_pair_value_bstrndup(vp, (char const *)utf8, (size_t)utf8_len, true) == 0);
+			}
+			OPENSSL_free(utf8);
 		}
 	}
 

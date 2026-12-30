@@ -1,0 +1,11 @@
+#
+#  EAP-TLS method for the `tls-bmp-common-name` test.  The Common Name of
+#  the client certificate is a BMPString.
+#
+type = tls
+tls {
+	tls {
+		virtual_server = eap-tls-bmp-common-name
+		$template tls-common
+	}
+}

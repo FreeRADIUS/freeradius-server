@@ -158,6 +158,16 @@ $(OUTPUT)/tls-big-client-cert.ok: $(OUTPUT)/big_client_cert/client.pem
 $(OUTPUT)/tls-v13-big-client-cert.ok: $(OUTPUT)/big_client_cert/client.pem
 
 #
+#  The `tls-bmp-common-name` test needs a client certificate whose Common
+#  Name is a BMPString.  `bmp_client_cert.sh` also signs the certificate with
+#  the test CA.
+#
+$(OUTPUT)/bmp_client_cert/client.pem: $(DIR)/bmp_client_cert.sh | $(GENERATED_CERT_FILES)
+	${Q}$< $(dir $@)
+
+$(OUTPUT)/tls-bmp-common-name.ok: $(OUTPUT)/bmp_client_cert/client.pem
+
+#
 #  Run EAP tests.
 #
 #  A test conf whose filename starts with `fail-` is a negative scenario:
