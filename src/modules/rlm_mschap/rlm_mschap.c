@@ -2086,6 +2086,12 @@ static rlm_rcode_t CC_HINT(nonnull) mod_authenticate(void *instance, REQUEST *re
 
 		peer_challenge_attr = fr_pair_find_by_num(request->config, PW_MS_CHAP_PEER_CHALLENGE, 0, TAG_ANY);
 		if (peer_challenge_attr) {
+			if (peer_challenge_attr->vp_length != 16) {
+				REDEBUG("&control:MS-CHAP-Peer-Challenge has incorrect length (%zu, not 16)",
+					peer_challenge_attr->vp_length);
+				return RLM_MODULE_INVALID;
+			}
+
 			RDEBUG2("Overriding peer challenge");
 			peer_challenge = peer_challenge_attr->vp_octets;
 		}

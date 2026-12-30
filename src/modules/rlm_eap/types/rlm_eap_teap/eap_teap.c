@@ -1610,23 +1610,6 @@ no_quirk:
 
 		if (eap_method) {
 			/*
-			 *	RFC 7170 - Authenticating Using EAP-TEAP-MSCHAPv2
-			 */
-			if (eap_method == PW_EAP_MSCHAPV2 && t->mode == EAP_TEAP_PROVISIONING_ANON) {
-				tvp = fr_pair_afrom_num(fake, PW_MSCHAP_CHALLENGE, VENDORPEC_MICROSOFT);
-				if (tvp) {
-					//fr_pair_value_memcpy(tvp, t->keyblock->server_challenge, CHAP_VALUE_LENGTH);
-					fr_pair_add(&fake->config, tvp);
-				}
-
-				tvp = fr_pair_afrom_num(fake, PW_MS_CHAP_PEER_CHALLENGE, 0);
-				if (tvp) {
-					//fr_pair_value_memcpy(tvp, t->keyblock->client_challenge, CHAP_VALUE_LENGTH);
-					fr_pair_add(&fake->config, tvp);
-				}
-			}
-
-			/*
 			 *	Set the configuration to force a particular EAP-Type.
 			 */
 			RDEBUG("Phase 2: Forcing inner TEAP authentication to &control:EAP-Type = %s", eap_type2name(eap_method));
