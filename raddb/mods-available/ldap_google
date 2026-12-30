@@ -82,7 +82,7 @@ ldap ldap_google {
 	#  You can run the 'ldapsearch' command line tool using the
 	#  parameters from this module's configuration.
 	#
-	#    LDAPTLS_REQCERT=ALLOW \
+	#    LDAPTLS_REQCERT=DEMAND \
 	#    LDAPTLS_CERT="<Google certificate file>" \
 	#    LDAPTLS_KEY="<Google key file>" \
 	#    ldapsearch -H ${server}  -b '${base_dn}' '(uid=user)'
@@ -233,10 +233,27 @@ ldap ldap_google {
 #		random_file = /dev/urandom
 
 		#
-		#  Google Secure LDAP uses a self signed certificate
-		#  so this configuration needs to be set to 'allow'
+		#  Check the certificate of the Google LDAP server.
 		#
-		require_cert	= 'allow'
+		#  Google sends a certificate signed by a public CA
+		#  only to clients who send the server name via (SNI).
+		#  Other clients get a self signed certificate, and
+		#  the check fails.  If the check fails, upgrade
+		#  libldap to a version which sends the server name.
+		#
+		#  Setting this to 'allow' means that the LDAP
+		#  certificate isn't checked, and anyone who can
+		#  manipulate DNS for "ldap.google.com" can pretend to
+		#  be google.
+		#
+		require_cert	= 'demand'
+
+		#
+		#  The CAs used to check the certificate of the Google
+		#  LDAP server.  The default is the libldap default,
+		#  which varies based on the contents of ldap.conf.
+		#
+#		ca_file	= /etc/ssl/certs/ca-certificates.crt
 
 		#
 		#  We recommend not using TLS 1.0 or 1.1.
