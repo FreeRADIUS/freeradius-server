@@ -2905,6 +2905,21 @@ static SSL_SESSION *cbtls_cache_load(SSL *ssl, const unsigned char *data, int le
 	}
 
 	/*
+	 *	Resumption MUST use the same EAP type as from
+	 *	the original packet.
+	 */
+	vp = fr_pair_find_by_num(fake->reply->vps, PW_EAP_TYPE, 0, TAG_ANY);
+	if (vp) {
+		VALUE_PAIR *type = fr_pair_find_by_num(request->packet->vps, PW_EAP_TYPE, 0, TAG_ANY);
+
+		if (type && (type->vp_integer != vp->vp_integer)) {
+			REDEBUG("(TLS) %s - Resumption has changed EAP types for session %s", conf->name, buffer);
+			REDEBUG("(TLS) %s - Rejecting session due to protocol violations", conf->name);
+			goto error;
+		}
+	}
+
+	/*
 	 *	Try to de-serialize the session data.
 	 */
 	vp = fr_pair_find_by_num(fake->state, PW_TLS_SESSION_DATA, 0, TAG_ANY);
