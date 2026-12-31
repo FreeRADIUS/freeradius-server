@@ -1080,6 +1080,12 @@ static unlang_action_t sql_get_grouplist_resume(unlang_result_t *p_result, reque
 		row = query_ctx->row;
 		if (!row[0]){
 			RDEBUG2("row[0] returned NULL");
+
+			/*
+			 *	Free the whole list, so that the caller does not use a partial list.
+			 */
+			TALLOC_FREE(group_ctx->groups);
+			group_ctx->num_groups = 0;
 			goto error;
 		}
 
@@ -1087,7 +1093,7 @@ static unlang_action_t sql_get_grouplist_resume(unlang_result_t *p_result, reque
 			group_ctx->groups = talloc_zero(group_ctx, rlm_sql_grouplist_t);
 			entry = group_ctx->groups;
 		} else {
-			entry->next = talloc_zero(group_ctx, rlm_sql_grouplist_t);
+			entry->next = talloc_zero(group_ctx->groups, rlm_sql_grouplist_t);
 			entry = entry->next;
 		}
 		entry->next = NULL;
