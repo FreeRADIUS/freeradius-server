@@ -2047,6 +2047,12 @@ FR_TOKEN fr_pair_raw_from_str(char const **ptr, VALUE_PAIR_RAW *raw)
 	}
 
 	/*
+	 *	The value could not be read, and "ptr" still points to
+	 *	the start of it.
+	 */
+	if (quote == T_INVALID) return T_INVALID;
+
+	/*
 	 *	Peek at the next token. Must be T_EOL, T_COMMA, or T_HASH
 	 */
 	p = *ptr;

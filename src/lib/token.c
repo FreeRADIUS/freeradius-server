@@ -325,7 +325,12 @@ static FR_TOKEN getthing(char const **ptr, char *buf, int buflen, bool tok,
 					return T_INVALID;
 				}
 
+				/*
+				 *	Two characters are copied, so
+				 *	both have to be counted.
+				 */
 				*(s++) = *(p++);
+				buflen--;
 			}
 			*(s++) = *(p++);
 		}
