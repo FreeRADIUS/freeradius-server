@@ -521,7 +521,7 @@ static int mod_instantiate(UNUSED CONF_SECTION *conf, void *instance)
 	 *	Read the huntgroups file.
 	 */
 	if (inst->huntgroup_file) {
-		ret = pairlist_read(inst, inst->huntgroup_file, &(inst->huntgroups), 0);
+		ret = pairlist_read(inst, inst->huntgroup_file, &(inst->huntgroups), 0, true);
 		if (ret < 0) {
 			ERROR("rlm_preprocess: Error reading %s", inst->huntgroup_file);
 
@@ -533,7 +533,7 @@ static int mod_instantiate(UNUSED CONF_SECTION *conf, void *instance)
 	 *	Read the hints file.
 	 */
 	if (inst->hints_file) {
-		ret = pairlist_read(inst, inst->hints_file, &(inst->hints), 0);
+		ret = pairlist_read(inst, inst->hints_file, &(inst->hints), 0, true);
 		if (ret < 0) {
 			ERROR("rlm_preprocess: Error reading %s", inst->hints_file);
 

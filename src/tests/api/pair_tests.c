@@ -1340,7 +1340,7 @@ static void test_fr_pair_list_afrom_file(void)
 	}
 
 	TEST_CASE("A blank line ends the entry, and the file is not yet finished");
-	TEST_CHECK_RET(fr_pair_list_afrom_file(autofree, &head, fp, &done), 0);
+	TEST_CHECK_RET(fr_pair_list_afrom_file(autofree, &head, fp, &done, true), 0);
 	TEST_CHECK(done == false);
 	TEST_CHECK_LEN(list_len(head), 2);
 
@@ -1354,7 +1354,7 @@ static void test_fr_pair_list_afrom_file(void)
 	fr_pair_list_free(&head);
 
 	TEST_CASE("Reading again picks up the next entry, and reaches EOF");
-	TEST_CHECK_RET(fr_pair_list_afrom_file(autofree, &head, fp, &done), 0);
+	TEST_CHECK_RET(fr_pair_list_afrom_file(autofree, &head, fp, &done, true), 0);
 	TEST_CHECK(done == true);
 	TEST_CHECK_LEN(list_len(head), 1);
 	if (head) TEST_CHECK(head->da == da_integer1);

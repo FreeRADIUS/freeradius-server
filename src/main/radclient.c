@@ -431,7 +431,7 @@ static int radclient_init(TALLOC_CTX *ctx, rc_file_pair_t *files)
 		/*
 		 *	Read the request VP's.
 		 */
-		if (fr_pair_list_afrom_file(request->packet, &request->packet->vps, packets, &packets_done) < 0) {
+		if (fr_pair_list_afrom_file(request->packet, &request->packet->vps, packets, &packets_done, false) < 0) {
 			char const *input;
 
 			if ((files->packets[0] == '-') && (files->packets[1] == '\0')) {
@@ -458,7 +458,7 @@ static int radclient_init(TALLOC_CTX *ctx, rc_file_pair_t *files)
 		if (filters) {
 			bool filters_done;
 
-			if (fr_pair_list_afrom_file(request, &request->filter, filters, &filters_done) < 0) {
+			if (fr_pair_list_afrom_file(request, &request->filter, filters, &filters_done, false) < 0) {
 				REDEBUG("Error parsing \"%s\"", files->filters);
 				goto error;
 			}
@@ -476,17 +476,11 @@ static int radclient_init(TALLOC_CTX *ctx, rc_file_pair_t *files)
 			}
 
 			/*
-			 *	xlat expansions aren't supported here
+			 *	Set the filter based on packet type.
 			 */
 			for (vp = fr_cursor_init(&cursor, &request->filter);
 			     vp;
 			     vp = fr_cursor_next(&cursor)) {
-				if (vp->type == VT_XLAT) {
-					vp->type = VT_DATA;
-					vp->vp_strvalue = vp->value.xlat;
-					vp->vp_length = talloc_array_length(vp->vp_strvalue) - 1;
-				}
-
 				if (vp->da->vendor == 0 ) switch (vp->da->attr) {
 				case PW_RESPONSE_PACKET_TYPE:
 				case PW_PACKET_TYPE:
@@ -511,16 +505,6 @@ static int radclient_init(TALLOC_CTX *ctx, rc_file_pair_t *files)
 		for (vp = fr_cursor_init(&cursor, &request->packet->vps);
 		     vp;
 		     vp = fr_cursor_next(&cursor)) {
-			/*
-			 *	Double quoted strings get marked up as xlat expansions,
-			 *	but we don't support that in request.
-			 */
-			if (vp->type == VT_XLAT) {
-				vp->type = VT_DATA;
-				vp->vp_strvalue = vp->value.xlat;
-				vp->vp_length = talloc_array_length(vp->vp_strvalue) - 1;
-			}
-
 			if (!vp->da->vendor) switch (vp->da->attr) {
 			default:
 				break;

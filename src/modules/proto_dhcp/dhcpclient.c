@@ -140,7 +140,7 @@ static RADIUS_PACKET *request_init(char const *filename)
 	/*
 	 *	Read the VP's.
 	 */
-	if (fr_pair_list_afrom_file(NULL, &request->vps, fp, &filedone) < 0) {
+	if (fr_pair_list_afrom_file(NULL, &request->vps, fp, &filedone, false) < 0) {
 		fr_perror("dhcpclient");
 		rad_free(&request);
 		if (fp != stdin) fclose(fp);

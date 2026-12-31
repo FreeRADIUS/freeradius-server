@@ -2177,8 +2177,10 @@ FR_TOKEN fr_pair_list_afrom_str(TALLOC_CTX *ctx, char const *buffer, VALUE_PAIR 
 
 /*
  *	Read valuepairs from the fp up to End-Of-File.
+ *
+ *	"expand" is passed to fr_pair_list_afrom_str().
  */
-int fr_pair_list_afrom_file(TALLOC_CTX *ctx, VALUE_PAIR **out, FILE *fp, bool *pfiledone)
+int fr_pair_list_afrom_file(TALLOC_CTX *ctx, VALUE_PAIR **out, FILE *fp, bool *pfiledone, bool expand)
 {
 	char buf[8192];
 	FR_TOKEN last_token = T_EOL;
@@ -2210,7 +2212,7 @@ int fr_pair_list_afrom_file(TALLOC_CTX *ctx, VALUE_PAIR **out, FILE *fp, bool *p
 		 *	Read all of the attributes on the current line.
 		 */
 		vp = NULL;
-		last_token = fr_pair_list_afrom_str(ctx, buf, &vp, true);
+		last_token = fr_pair_list_afrom_str(ctx, buf, &vp, expand);
 		if (!vp) {
 			if (last_token != T_EOL) goto error;
 			break;

@@ -187,7 +187,7 @@ static REQUEST *request_setup(FILE *fp)
 	/*
 	 *	Read packet from fp
 	 */
-	if (fr_pair_list_afrom_file(request->packet, &request->packet->vps, fp, &filedone) < 0) {
+	if (fr_pair_list_afrom_file(request->packet, &request->packet->vps, fp, &filedone, true) < 0) {
 		fr_perror("unittest");
 		talloc_free(request);
 		return NULL;
@@ -904,7 +904,7 @@ int main(int argc, char *argv[])
 		}
 
 
-		if (fr_pair_list_afrom_file(request, &filter_vps, fp, &filedone) < 0) {
+		if (fr_pair_list_afrom_file(request, &filter_vps, fp, &filedone, true) < 0) {
 			fprintf(stderr, "Failed reading attributes from %s: %s\n",
 				filter_file, fr_strerror());
 			rcode = EXIT_FAILURE;

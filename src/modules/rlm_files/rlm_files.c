@@ -113,7 +113,7 @@ static int getusersfile(TALLOC_CTX *ctx, char const *filename, rbtree_t **ptree,
 		return 0;
 	}
 
-	rcode = pairlist_read(ctx, filename, &users, 1);
+	rcode = pairlist_read(ctx, filename, &users, 1, true);
 	if (rcode < 0) {
 		return -1;
 	}

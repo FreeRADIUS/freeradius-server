@@ -73,7 +73,7 @@ int getusersfile(TALLOC_CTX *ctx, char const *filename, PAIR_LIST **pair_list, c
 	int rcode;
 	PAIR_LIST *users = NULL;
 
-	rcode = pairlist_read(ctx, filename, &users, 1);
+	rcode = pairlist_read(ctx, filename, &users, 1, true);
 	if (rcode < 0) {
 		return -1;
 	}

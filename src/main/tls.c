@@ -2481,36 +2481,17 @@ static SSL_SESSION *cbtls_get_session(SSL *ssl, const unsigned char *data, int l
 		/* read in the cached VPs from the .vps file */
 		snprintf(filename, sizeof(filename), "%s%c%s.vps",
 			 conf->session_cache_path, FR_DIR_SEP, buffer);
-		rv = pairlist_read(talloc_ctx, filename, &pairlist, 1);
+		/*
+		 *	The values are data, such as names from the client
+		 *	certificate, and are never expanded.
+		 */
+		rv = pairlist_read(talloc_ctx, filename, &pairlist, 1, false);
 		if (rv < 0) {
 			/* not safe to un-persist a session w/o VPs */
 			RWDEBUG("(TLS) %s - Failed loading persisted VPs for session %s", conf->name, buffer);
 			SSL_SESSION_free(sess);
 			sess = NULL;
 			goto error;
-		}
-
-		/*
-		 *	pairlist_read() marks a double-quoted value which contains '%' as needing expansion.
-		 *	However, the values here are just data, and shouldn't be expanded.
-		 */
-		for (vp = pairlist->reply; vp != NULL; vp = vp->next) {
-			char const *value;
-
-			if (vp->type != VT_XLAT) continue;
-
-			value = vp->value.xlat;
-			vp->type = VT_NONE;
-			vp->value.xlat = NULL;
-
-			if (fr_pair_value_from_str(vp, value, -1) < 0) {
-				RWDEBUG("(TLS) %s - Failed loading persisted VPs for session %s", conf->name, buffer);
-				rad_const_free(value);
-				SSL_SESSION_free(sess);
-				sess = NULL;
-				goto error;
-			}
-			rad_const_free(value);
 		}
 
 		/*

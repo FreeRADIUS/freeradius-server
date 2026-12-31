@@ -362,7 +362,7 @@ static int rc_load_input(TALLOC_CTX *ctx, char const *filename, rc_input_vps_lis
 		input_num ++;
 		MEM(request = talloc_zero(ctx, rc_input_vps_t));
 
-		if (fr_pair_list_afrom_file(request, &request->vps_in, file_in, &file_done) < 0) {
+		if (fr_pair_list_afrom_file(request, &request->vps_in, file_in, &file_done, false) < 0) {
 			ERROR("Error parsing entry %u from input: %s\n", input_num, input);
 			talloc_free(request);
 			break;
@@ -407,16 +407,6 @@ static int rc_init_packet(rc_transaction_t *trans)
 	for (vp = fr_cursor_init(&cursor, &packet->vps);
 		 vp;
 		 vp = fr_cursor_next(&cursor)) {
-		/*
-		 *	Double quoted strings get marked up as xlat expansions,
-		 *	but we don't support that in request.
-		 */
-		if (vp->type == VT_XLAT) {
-			vp->type = VT_DATA;
-			vp->vp_strvalue = vp->value.xlat;
-			vp->vp_length = talloc_array_length(vp->vp_strvalue) - 1;
-		}
-
 		if (!vp->da->vendor) switch (vp->da->attr) {
 		default:
 			break;

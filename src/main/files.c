@@ -76,8 +76,11 @@ void pairlist_free(PAIR_LIST **pl)
 /*
  *	Read the users, huntgroups or hints file.
  *	Return a PAIR_LIST.
+ *
+ *	"expand" is passed to fr_pair_list_afrom_str(), and to any
+ *	$INCLUDE file.
  */
-int pairlist_read(TALLOC_CTX *ctx, char const *file, PAIR_LIST **list, int complain)
+int pairlist_read(TALLOC_CTX *ctx, char const *file, PAIR_LIST **list, int complain, bool expand)
 {
 	FILE *fp;
 	int mode = FIND_MODE_NAME;
@@ -185,7 +188,7 @@ parse_again:
 
 				t = NULL;
 
-				if (pairlist_read(ctx, newfile, &t, 0) != 0) {
+				if (pairlist_read(ctx, newfile, &t, 0, expand) != 0) {
 					pairlist_free(&pl);
 					ERROR("%s[%d]: Could not open included file %s: %s",
 					       file, lineno, newfile, fr_syserror(errno));
@@ -212,7 +215,7 @@ parse_again:
 			 */
 			rad_assert(check_tmp == NULL);
 			rad_assert(reply_tmp == NULL);
-			parsecode = fr_pair_list_afrom_str(ctx, ptr, &check_tmp, true);
+			parsecode = fr_pair_list_afrom_str(ctx, ptr, &check_tmp, expand);
 			if (parsecode == T_INVALID) {
 				pairlist_free(&pl);
 				ERROR("%s[%d]: Parse error (check) for entry %s: %s",
@@ -289,7 +292,7 @@ parse_again:
 		 *	Parse the reply values.  If there's a trailing
 		 *	comma, keep parsing the reply values.
 		 */
-		parsecode = fr_pair_list_afrom_str(ctx, buffer, &reply_tmp, true);
+		parsecode = fr_pair_list_afrom_str(ctx, buffer, &reply_tmp, expand);
 		if (parsecode == T_COMMA) {
 			continue;
 		}
