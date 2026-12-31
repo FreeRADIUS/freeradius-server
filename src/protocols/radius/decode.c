@@ -646,22 +646,10 @@ redo:
 	if (p[0] != FR_DIGEST_ATTRIBUTES) goto done;
 
 	/*
-	 *	A defensive check against malformed attributes.  The raw attribute goes into "out", after the
-	 *	parent.  It can't go into the parent, as it has the same DA as the parent.
+	 *	A defensive check against malformed attributes.  The caller checked the header of the first
+	 *	attribute, so this is a later attribute.  Stop here, and let the caller reject the header.
 	 */
-	if (((size_t) (end - p) < 2) || (p[1] < 2) || (p[1] > (size_t) (end - p))) {
-	raw:
-		if (fr_pair_list_empty(&vp->vp_group)) {
-			talloc_free(vp);
-		} else {
-			fr_pair_append(out, vp);
-		}
-
-		slen = fr_pair_raw_from_network(ctx, out, parent, p, end - p);
-		if (slen < 0) return slen;
-
-		return end - data;
-	}
+	if (((size_t) (end - p) < 2) || (p[1] < 2) || (p[1] > (size_t) (end - p))) goto done;
 
 	/*
 	 *	Empty attributes are ignored
@@ -670,9 +658,20 @@ redo:
 
 	slen = fr_pair_tlvs_from_network(vp, &vp->vp_group, parent, p + 2, p[1] - 2, packet_ctx, decode_rfc, NULL, false);
 	if (slen < 0) {
-		end = p + p[1];
-		p += 2;
-		goto raw;
+		/*
+		 *	The raw attribute goes into "out", after the parent.  It can't go into the parent, as
+		 *	it has the same DA as the parent.
+		 */
+		if (fr_pair_list_empty(&vp->vp_group)) {
+			talloc_free(vp);
+		} else {
+			fr_pair_append(out, vp);
+		}
+
+		slen = fr_pair_raw_from_network(ctx, out, parent, p + 2, p[1] - 2);
+		if (slen < 0) return slen;
+
+		return (p + p[1]) - data;
 	}
 
 	/*

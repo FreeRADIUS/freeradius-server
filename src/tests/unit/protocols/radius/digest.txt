@@ -48,15 +48,15 @@ decode-pair cf 0e 01 0c 62 69 6c 6f 78 69 2e 63 6f 6d 01 05 62 6f 62 cf 07 0a 05
 match Digest-Attributes = { Realm = "biloxi.com" }, User-Name = "bob", Digest-Attributes = { User-Name = "bob" }
 
 #
-#  A Digest-Attributes which overflows the data ends the run.  The rest of the data,
-#  including the header, becomes a raw attribute.  fr_radius_ok() rejects packets
+#  A Digest-Attributes which overflows the data ends the run.  The broken header is
+#  then rejected, the same as any other broken header.  fr_radius_ok() rejects packets
 #  like this, so they are never decoded.
 #
 decode-pair cf 0e 01 0c 62 69 6c 6f 78 69 2e 63 6f 6d cf 09 0a 05 62 6f 62
-match Digest-Attributes = { Realm = "biloxi.com" }, raw.Digest-Attributes = 0xcf090a05626f62
+match ERROR: fr_radius_decode_pair: Insufficient data
 
 decode-pair cf 0e 01 0c 62 69 6c 6f 78 69 2e 63 6f 6d cf 07 0a 05 62 6f 62 cf 09 0a 05 62 6f 62
-match Digest-Attributes = { Realm = "biloxi.com", User-Name = "bob" }, raw.Digest-Attributes = 0xcf090a05626f62
+match ERROR: fr_radius_decode_pair: Insufficient data
 
 #
 #  An empty Digest-Attributes in a run is ignored, the same as an empty top-level attribute.
