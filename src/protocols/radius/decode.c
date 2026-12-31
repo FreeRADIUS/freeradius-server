@@ -716,7 +716,6 @@ ssize_t fr_radius_decode_tlv(TALLOC_CTX *ctx, fr_pair_list_t *out,
 	PAIR_ALLOCED(vp);
 
 	/*
-	 *  Record where we were in the list when this function was called
 	 *	 Create a temporary sub-list, so decode errors don't
 	 *	 affect the main list.
 	 */
@@ -943,6 +942,11 @@ static ssize_t decode_extended_fragments(TALLOC_CTX *ctx, fr_pair_list_t *out,
 	fragments = 1;
 	last_frag = false;
 
+	/*
+	 *	RFC 6929 says that the last fragment MUST NOT have the
+	 *	"More" flag set.  If it does, the missing data cannot be
+	 *	recovered, so we ignore the flag and decode what we have.
+	 */
 	while (frag < end) {
 		if (last_frag || ((end - frag) < 4) ||
 		    (frag[0] != attr[0]) ||
@@ -1548,16 +1552,17 @@ static void tag_group_cleanup(fr_radius_decode_ctx_t *packet_ctx, int8_t tag)
  *
  *  "length" is AT LEAST the length of this attribute, as we
  *  expect the caller to have verified the data with
- *  fr_radius_packet_ok().  "length" may be up to the length of the
+ *  fr_radius_ok().  "length" may be up to the length of the
  *  packet.
  *
- *  This function will ONLY return -1 on programmer error or OOM.  If
- *  there's anything wrong with the attribute, it will ALWAYS create a
+ *  This function returns a negative value on programmer error, on
+ *  OOM, or when the value overflows packet_ctx->end.  If anything
+ *  else is wrong with the attribute, the function ALWAYS creates a
  *  "raw" attribute.
  *
  * @return
  *	- Length on success.
- *	- -1 on failure.
+ *	- < 0 on failure.
  */
 ssize_t fr_radius_decode_pair_value(TALLOC_CTX *ctx, fr_pair_list_t *out,
 				    fr_dict_attr_t const *parent,
@@ -1717,7 +1722,7 @@ ssize_t fr_radius_decode_pair_value(TALLOC_CTX *ctx, fr_pair_list_t *out,
 		if (p == data) memcpy(buffer, p, data_len);
 		p = buffer;
 
-		switch (encrypt) { /* can't be tagged */
+		switch (encrypt) { /* any tag was removed above */
 		/*
 		 *  User-Password
 		 */
