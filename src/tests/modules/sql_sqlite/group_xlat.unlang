@@ -18,6 +18,16 @@ if (%sql.group('group_xlat_b')) {
 	test_fail
 }
 
+#
+#  A group name with an embedded NUL is refused, instead of matching the group named by the bytes
+#  before the NUL.
+#
+control.Filter-Id := (string) 0x67726f75705f786c61745f610078
+
+if (%sql.group(control.Filter-Id)) {
+	test_fail
+}
+
 %sql("DELETE FROM radusergroup WHERE username = 'group_xlat_user'")
 
 test_pass

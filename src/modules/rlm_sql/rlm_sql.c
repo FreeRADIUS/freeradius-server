@@ -1203,11 +1203,17 @@ static xlat_action_t sql_group_xlat_resume(UNUSED TALLOC_CTX *ctx, UNUSED fr_dcu
  * @ingroup xlat_functions
  */
 static xlat_action_t sql_group_xlat(UNUSED TALLOC_CTX *ctx, UNUSED fr_dcursor_t *out, xlat_ctx_t const *xctx,
-				    request_t *request, UNUSED fr_value_box_list_t *in)
+				    request_t *request, fr_value_box_list_t *in)
 {
 	sql_group_xlat_call_env_t	*call_env = talloc_get_type_abort(xctx->env_data, sql_group_xlat_call_env_t);
 	sql_group_xlat_ctx_t		*xlat_ctx;
 	rlm_sql_t const			*inst = talloc_get_type_abort(xctx->mctx->mi->data, rlm_sql_t);
+	fr_value_box_t			*arg = fr_value_box_list_head(in);
+
+	if (!arg || !fr_value_box_is_safe_for_c(arg)) {
+		REDEBUG("Cannot do comparison (group name is empty or contains a NUL byte)");
+		return XLAT_ACTION_FAIL;
+	}
 
 	if (!call_env->membership_query) {
 		RWARN("Cannot check group membership - group_membership_query not set");
