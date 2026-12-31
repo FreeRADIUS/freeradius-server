@@ -76,15 +76,33 @@ ssize_t fr_exec_value_box_list_to_argv(TALLOC_CTX *ctx, char ***argv_p, fr_value
 	if (!argv) return -1;
 
 	fr_value_box_list_foreach(in, vb) {
+		fr_sbuff_t		sbuff;
+		fr_sbuff_uctx_talloc_t	tctx;
+
 		/*
-		 *	Print the children of each group into the argv array.
+		 *	An argument with no values is an error.
 		 */
-		argv[i] = fr_value_box_list_aprint(argv, &vb->vb_group, NULL, NULL);
-		if (!argv[i]) {
+		if (fr_value_box_list_empty(&vb->vb_group)) {
+		error:
 			talloc_free(argv);
 			return -1;
 		}
-		i++;
+
+		if (!fr_sbuff_init_talloc(argv, &sbuff, &tctx, 64, SIZE_MAX)) goto error;
+
+		/*
+		 *	Print the children of each group into the argv array, with escaping so that invalid
+		 *	data from the network cannot be passed via argv.
+		 */
+		fr_value_box_list_foreach(&vb->vb_group, child) {
+			if (fr_value_box_print(&sbuff, child,
+					       fr_value_box_is_safe_for(child, FR_EXEC_SAFE_FOR) ?
+					       NULL : &fr_value_escape_double) < 0) goto error;
+		}
+
+		if (fr_sbuff_trim_talloc(&sbuff, SIZE_MAX) < 0) goto error;
+
+		argv[i++] = sbuff.buff;
 	}
 
 	*argv_p = argv;

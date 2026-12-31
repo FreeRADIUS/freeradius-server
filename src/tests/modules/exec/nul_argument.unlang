@@ -1,0 +1,14 @@
+string test_string
+
+#
+#  A value which is not safe for exec is escaped as a double-quoted string.  An embedded NUL
+#  is passed as "\000", instead of cutting the argument short.
+#
+control.Filter-Id := (string) 0x610062
+
+test_string := %exec_sync('/bin/echo', control.Filter-Id)
+if (test_string != 'a\\000b') {
+	test_fail
+}
+
+test_pass
