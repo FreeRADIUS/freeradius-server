@@ -2228,6 +2228,8 @@ ssize_t fr_radius_decode_foreign(TALLOC_CTX *ctx, fr_pair_list_t *out,
 		.end = data + data_len,
 	};
 
+	if (!decode_ctx.tmp_ctx) return PAIR_DECODE_OOM;
+
 	fr_assert(dict_radius != NULL);
 
 	attr = data;
