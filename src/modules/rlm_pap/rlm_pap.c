@@ -567,8 +567,12 @@ static inline CC_HINT(nonnull) unlang_action_t pap_auth_pbkdf2_parse_digest(unla
 		 *	While passwords come from "trusted" sources, we don't trust them too much!
 		 */
 		if ((size_t) (q - p) >= sizeof(iterations_buff)) {
-			REMARKER((char const *) p, q - p,
-				 "Password.PBKDF2 iterations field is too large");
+			/*
+			 *	The password is not NUL terminated, so REMARKER() cannot be used.
+			 */
+			log_request_marker(L_DBG_ERR, L_DBG_LVL_1, request, __FILE__, __LINE__,
+					   (char const *) p, end - p, q - p,
+					   "Password.PBKDF2 iterations field is too large");
 			goto finish;
 		}
 
