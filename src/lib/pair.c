@@ -2095,9 +2095,10 @@ FR_TOKEN fr_pair_raw_from_str(char const **ptr, VALUE_PAIR_RAW *raw)
  * @param ctx for talloc
  * @param buffer to read valuepairs from.
  * @param list where the parsed VALUE_PAIRs will be appended.
+ * @param expand whether double-quoted values are expanded.
  * @return the last token parsed, or T_INVALID
  */
-FR_TOKEN fr_pair_list_afrom_str(TALLOC_CTX *ctx, char const *buffer, VALUE_PAIR **list)
+FR_TOKEN fr_pair_list_afrom_str(TALLOC_CTX *ctx, char const *buffer, VALUE_PAIR **list, bool expand)
 {
 	VALUE_PAIR	*vp, *head, **tail;
 	char const	*p;
@@ -2139,7 +2140,7 @@ FR_TOKEN fr_pair_list_afrom_str(TALLOC_CTX *ctx, char const *buffer, VALUE_PAIR 
 		 *	most of the time it avoids marking the string
 		 *	for expansion.
 		 */
-		if (raw.quote == T_DOUBLE_QUOTED_STRING) {
+		if (expand && (raw.quote == T_DOUBLE_QUOTED_STRING)) {
 			vp = fr_pair_make(ctx, NULL, raw.l_opand, NULL, raw.op);
 			if (!vp) {
 				last_token = T_INVALID;
@@ -2209,7 +2210,7 @@ int fr_pair_list_afrom_file(TALLOC_CTX *ctx, VALUE_PAIR **out, FILE *fp, bool *p
 		 *	Read all of the attributes on the current line.
 		 */
 		vp = NULL;
-		last_token = fr_pair_list_afrom_str(ctx, buf, &vp);
+		last_token = fr_pair_list_afrom_str(ctx, buf, &vp, true);
 		if (!vp) {
 			if (last_token != T_EOL) goto error;
 			break;

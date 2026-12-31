@@ -702,7 +702,7 @@ int		fr_pair_value_from_str(VALUE_PAIR *vp, char const *value, size_t len);
 VALUE_PAIR	*fr_pair_make(TALLOC_CTX *ctx, VALUE_PAIR **vps, char const *attribute, char const *value, FR_TOKEN op);
 int 		fr_pair_mark_xlat(VALUE_PAIR *vp, char const *value);
 FR_TOKEN 	fr_pair_raw_from_str(char const **ptr, VALUE_PAIR_RAW *raw);
-FR_TOKEN	fr_pair_list_afrom_str(TALLOC_CTX *ctx, char const *buffer, VALUE_PAIR **head);
+FR_TOKEN	fr_pair_list_afrom_str(TALLOC_CTX *ctx, char const *buffer, VALUE_PAIR **head, bool expand);
 int		fr_pair_list_afrom_file(TALLOC_CTX *ctx, VALUE_PAIR **out, FILE *fp, bool *pfiledone);
 
 #define str_is_safe_for_c(_str, _length) (((_str) != NULL) && ((_length) > 0) && (strlen(_str) == (_length)))

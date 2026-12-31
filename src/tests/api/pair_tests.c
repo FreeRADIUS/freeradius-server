@@ -1202,7 +1202,7 @@ static void test_fr_pair_list_afrom_str(void)
 	VALUE_PAIR	*head = NULL;
 	FR_TOKEN	token;
 
-	token = fr_pair_list_afrom_str(autofree, "Tmp-Integer-0 = 42, Tmp-String-0 = \"hello\"", &head);
+	token = fr_pair_list_afrom_str(autofree, "Tmp-Integer-0 = 42, Tmp-String-0 = \"hello\"", &head, true);
 
 	TEST_CHECK(token != T_INVALID);
 	TEST_CHECK(head != NULL);

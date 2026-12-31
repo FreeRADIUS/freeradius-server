@@ -692,7 +692,7 @@ open_file:
 			 *	attributes like radsqlrelay does?
 			 */
 			vp = NULL;
-			if ((fr_pair_list_afrom_str(data->ctx, buffer, &vp) > 0) &&
+			if ((fr_pair_list_afrom_str(data->ctx, buffer, &vp, true) > 0) &&
 			    (vp != NULL)) {
 				fr_cursor_merge(&cursor, vp);
 			} else {

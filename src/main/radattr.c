@@ -1465,7 +1465,7 @@ static void process_file(const char *root_dir, char const *filename)
 				p += 7;
 			}
 
-			if (fr_pair_list_afrom_str(autofree, p, &head) != T_EOL) {
+			if (fr_pair_list_afrom_str(autofree, p, &head, true) != T_EOL) {
 				strlcpy(output, fr_strerror(), sizeof(output));
 				continue;
 			}
@@ -1584,7 +1584,7 @@ static void process_file(const char *root_dir, char const *filename)
 				p += 12;
 			}
 
-			if (fr_pair_list_afrom_str(NULL, p, &head) != T_EOL) {
+			if (fr_pair_list_afrom_str(NULL, p, &head, true) != T_EOL) {
 				strlcpy(output, fr_strerror(), sizeof(output));
 				continue;
 			}
@@ -1727,7 +1727,7 @@ static void process_file(const char *root_dir, char const *filename)
 		if (strncmp(p, "attribute ", 10) == 0) {
 			p += 10;
 
-			if (fr_pair_list_afrom_str(NULL, p, &head) != T_EOL) {
+			if (fr_pair_list_afrom_str(NULL, p, &head, true) != T_EOL) {
 				strlcpy(output, fr_strerror(), sizeof(output));
 				continue;
 			}

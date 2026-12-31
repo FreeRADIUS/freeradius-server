@@ -212,7 +212,7 @@ parse_again:
 			 */
 			rad_assert(check_tmp == NULL);
 			rad_assert(reply_tmp == NULL);
-			parsecode = fr_pair_list_afrom_str(ctx, ptr, &check_tmp);
+			parsecode = fr_pair_list_afrom_str(ctx, ptr, &check_tmp, true);
 			if (parsecode == T_INVALID) {
 				pairlist_free(&pl);
 				ERROR("%s[%d]: Parse error (check) for entry %s: %s",
@@ -289,7 +289,7 @@ parse_again:
 		 *	Parse the reply values.  If there's a trailing
 		 *	comma, keep parsing the reply values.
 		 */
-		parsecode = fr_pair_list_afrom_str(ctx, buffer, &reply_tmp);
+		parsecode = fr_pair_list_afrom_str(ctx, buffer, &reply_tmp, true);
 		if (parsecode == T_COMMA) {
 			continue;
 		}
