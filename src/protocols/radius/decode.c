@@ -1470,8 +1470,7 @@ create_attrs:
 		vsa_len = decode_vsa_internal(ctx, &tlv_tmp,
 					      vendor_da, data, attr_len, packet_ctx, dv);
 		if (vsa_len < 0) {
-			FR_PROTO_TRACE("TLV decode failed: %s", fr_strerror());
-			fr_strerror_printf("%s: Internal sanity check %d", __FUNCTION__, __LINE__);
+			FR_PROTO_TRACE("TLV decode failed: %s", fr_strerror_peek());
 			fr_pair_list_free(&tlv_tmp);
 			return -1;
 		}
