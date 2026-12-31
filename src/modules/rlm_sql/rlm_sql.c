@@ -1102,6 +1102,17 @@ static unlang_action_t sql_get_grouplist_resume(unlang_result_t *p_result, reque
 		group_ctx->num_groups++;
 	}
 
+	/*
+	 *	The loop also stops on a database error.  rlm_sql_fetch_row() has already logged the
+	 *	error, so free the partial list, and fail.
+	 */
+	if (query_ctx->rcode != RLM_SQL_NO_MORE_ROWS) {
+		TALLOC_FREE(group_ctx->groups);
+		group_ctx->num_groups = 0;
+		talloc_free(query_ctx);
+		RETURN_UNLANG_FAIL;
+	}
+
 	talloc_free(query_ctx);
 	RETURN_UNLANG_OK;
 }
