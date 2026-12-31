@@ -76,6 +76,7 @@ static fr_dict_attr_t const *attr_cleartext_password;
 static fr_dict_attr_t const *attr_framed_mtu;
 static fr_dict_attr_t const *attr_ms_mppe_send_key;
 static fr_dict_attr_t const *attr_ms_mppe_recv_key;
+static fr_dict_attr_t const *attr_user_name;
 
 extern fr_dict_attr_autoload_t rlm_eap_pwd_dict_attr[];
 fr_dict_attr_autoload_t rlm_eap_pwd_dict_attr[] = {
@@ -83,6 +84,7 @@ fr_dict_attr_autoload_t rlm_eap_pwd_dict_attr[] = {
 	{ .out = &attr_framed_mtu, .name = "Framed-MTU", .type = FR_TYPE_UINT32, .dict = &dict_radius },
 	{ .out = &attr_ms_mppe_send_key, .name = "Vendor-Specific.Microsoft.MPPE-Send-Key", .type = FR_TYPE_OCTETS, .dict = &dict_radius },
 	{ .out = &attr_ms_mppe_recv_key, .name = "Vendor-Specific.Microsoft.MPPE-Recv-Key", .type = FR_TYPE_OCTETS, .dict = &dict_radius },
+	{ .out = &attr_user_name, .name = "User-Name", .type = FR_TYPE_STRING, .dict = &dict_radius },
 	DICT_AUTOLOAD_TERMINATOR
 };
 
@@ -280,7 +282,7 @@ static unlang_action_t mod_process(unlang_result_t *p_result, module_ctx_t const
 	switch (session->state) {
 	case PWD_STATE_ID_REQ:
 	{
-		fr_pair_t		*known_good;
+		fr_pair_t		*known_good, *vp;
 		fr_dict_attr_t const	*allowed_passwords[] = { attr_cleartext_password };
 		int			ret;
 		bool			ephemeral;
@@ -330,6 +332,17 @@ static unlang_action_t mod_process(unlang_result_t *p_result, module_ctx_t const
 		 */
 		if (!data_is_safe_for_c(session->peer_id, session->peer_id_len)) {
 			REDEBUG("Rejecting empty peer_id, or peer_id with embedded NUL bytes (zero)");
+			RETURN_UNLANG_INVALID;
+		}
+
+		/*
+		 *	The password is looked up for the User-Name.  Reject a peer_id which is not the
+		 *	same as the User-Name.
+		 */
+		vp = fr_pair_find_by_da(&request->parent->request_pairs, NULL, attr_user_name);
+		if (!vp || (vp->vp_length != session->peer_id_len) ||
+		    (memcmp(vp->vp_strvalue, session->peer_id, session->peer_id_len) != 0)) {
+			REDEBUG("Rejecting EAP-PWD-ID/Response, peer_id does not match User-Name");
 			RETURN_UNLANG_INVALID;
 		}
 
