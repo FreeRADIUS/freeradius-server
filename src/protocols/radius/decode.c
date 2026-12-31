@@ -1322,6 +1322,7 @@ static ssize_t decode_wimax(TALLOC_CTX *ctx, fr_pair_list_t *out,
 decode_it:
 	if (fr_pair_find_or_append_by_da(ctx, &vsa, out, attr_vendor_specific) < 0) {
 	oom:
+		packet_ctx->end = tmp;
 		talloc_free(head);
 		return PAIR_DECODE_OOM;
 	}
