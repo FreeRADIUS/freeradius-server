@@ -956,6 +956,14 @@ static inline rlm_rcode_t CC_HINT(nonnull) pap_auth_pbkdf2_parse_digest(REQUEST 
 		char iterations_buff[sizeof("4294967295") + 1];
 		char *qq;
 
+		/*
+		 *	The password can come from a source that the user can write to.
+		 */
+		if ((size_t) (q - p) >= sizeof(iterations_buff)) {
+			REDEBUG("PBKDF2-Password iterations field is too large");
+			goto finish;
+		}
+
 		strlcpy(iterations_buff, (char const *)p, (q - p) + 1);
 
 		iterations = strtoul(iterations_buff, &qq, 10);
@@ -979,6 +987,7 @@ static inline rlm_rcode_t CC_HINT(nonnull) pap_auth_pbkdf2_parse_digest(REQUEST 
 		}
 		if (slen != sizeof(iterations)) {
 			REDEBUG("Decoded PBKDF2-Password iterations component is wrong size");
+			goto finish;
 		}
 
 		iterations = ntohl(iterations);
@@ -1015,7 +1024,7 @@ static inline rlm_rcode_t CC_HINT(nonnull) pap_auth_pbkdf2_parse_digest(REQUEST 
 
 	p = q + 1;
 
-	if ((q - p) == 0) {
+	if ((end - p) == 0) {
 		REDEBUG("PBKDF2-Password hash component too short");
 		goto finish;
 	}
@@ -1153,6 +1162,10 @@ static rlm_rcode_t CC_HINT(nonnull) pap_auth_pbkdf2(UNUSED rlm_pap_t *inst, REQU
 			 */
 			if (*p == '{') {
 				q = memchr(p, '}', end - p);
+				if (!q) {
+					REDEBUG("PBKDF2-Password has '{' without '}'");
+					return RLM_MODULE_INVALID;
+				}
 				p = q + 1;
 			}
 			return pap_auth_pbkdf2_parse(request, p, end - p,
