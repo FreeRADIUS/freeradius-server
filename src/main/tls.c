@@ -2241,21 +2241,6 @@ static void cert_name_oneline(X509_NAME const *name, char *buf, size_t buflen)
 }
 
 /*
- *	The holder of a certificate chooses the names in the certificate.  fr_pair_make() decodes
- *	escapes in a value, which would turn the CN "adm\151n" into "admin".  The value is therefore
- *	copied verbatim.
- */
-static VALUE_PAIR *cert_name_make(TALLOC_CTX *ctx, VALUE_PAIR **certs, char const *attr, char const *value, FR_TOKEN op)
-{
-	VALUE_PAIR *vp;
-
-	vp = fr_pair_make(ctx, certs, attr, NULL, op);
-	if (vp) fr_pair_value_strcpy(vp, value);
-
-	return vp;
-}
-
-/*
  *	Create a certificate attribute from a string in the certificate, converted to UTF-8.  Some
  *	string types store each character in more than one byte, and the raw bytes are not a C string.
  */
@@ -2272,7 +2257,12 @@ static VALUE_PAIR *cert_pair_make(TALLOC_CTX *ctx, VALUE_PAIR **certs, char cons
 	if (ASN1_STRING_to_UTF8(&utf8, str) < 0) return NULL;
 #endif
 
-	vp = cert_name_make(ctx, certs, attr, (char const *) utf8, op);
+	/*
+	 *	Clearly a trusted party created the certificate, but
+	 *	we don't want those values to be accidentally (or
+	 *	erroneously) expandded.
+	 */
+	vp = fr_pair_make_exact(ctx, certs, attr, (char const *) utf8, op);
 	OPENSSL_free(utf8);
 
 	return vp;
@@ -3575,13 +3565,13 @@ int cbtls_verify(int ok, X509_STORE_CTX *ctx)
 	 */
 	cert_name_oneline(X509_get_subject_name(client_cert), subject, sizeof(subject));
 	if (certs && (lookup <= 1) && subject[0]) {
-		vp = cert_name_make(talloc_ctx, certs, cert_attr_names[FR_TLS_SUBJECT][lookup], subject, T_OP_SET);
+		vp = fr_pair_make_exact(talloc_ctx, certs, cert_attr_names[FR_TLS_SUBJECT][lookup], subject, T_OP_SET);
 		rdebug_pair(L_DBG_LVL_2, request, vp, NULL);
 	}
 
 	cert_name_oneline(X509_get_issuer_name(client_cert), issuer, sizeof(issuer));
 	if (certs && (lookup <= 1) && issuer[0]) {
-		vp = cert_name_make(talloc_ctx, certs, cert_attr_names[FR_TLS_ISSUER][lookup], issuer, T_OP_SET);
+		vp = fr_pair_make_exact(talloc_ctx, certs, cert_attr_names[FR_TLS_ISSUER][lookup], issuer, T_OP_SET);
 		rdebug_pair(L_DBG_LVL_2, request, vp, NULL);
 	}
 
@@ -3590,7 +3580,7 @@ int cbtls_verify(int ok, X509_STORE_CTX *ctx)
 	 */
 	cert_common_name(client_cert, common_name, sizeof(common_name));
 	if (certs && (lookup <= 1) && common_name[0] && subject[0]) {
-		vp = cert_name_make(talloc_ctx, certs, cert_attr_names[FR_TLS_CN][lookup], common_name, T_OP_SET);
+		vp = fr_pair_make_exact(talloc_ctx, certs, cert_attr_names[FR_TLS_CN][lookup], common_name, T_OP_SET);
 		rdebug_pair(L_DBG_LVL_2, request, vp, NULL);
 	}
 

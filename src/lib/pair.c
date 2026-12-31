@@ -1832,6 +1832,44 @@ do_add:
 	return vp;
 }
 
+/** Create a VALUE_PAIR from ASCII strings, verbatim without escaping.
+ *
+ * Converts an attribute string identifier (with an optional tag qualifier)
+ * and value string into a VALUE_PAIR.
+ *
+ * The string value is parsed according to the type of VALUE_PAIR being created.
+ *
+ * @param[in] ctx for talloc
+ * @param[in] vps list where the attribute will be added (optional)
+ * @param[in] attribute name.
+ * @param[in] value attribute value (may be NULL if value will be set later).
+ * @param[in] op to assign to new VALUE_PAIR.
+ * @return a new VALUE_PAIR.
+ */
+VALUE_PAIR *fr_pair_make_exact(TALLOC_CTX *ctx, VALUE_PAIR **vps,
+			       char const *attribute, char const *value, FR_TOKEN op)
+{
+	VALUE_PAIR *vp;
+
+	vp = fr_pair_make(ctx, NULL, attribute, NULL, op);
+	if (!vp) return NULL;
+
+	if (!value) goto do_add;
+
+	if (vp->da->type == PW_TYPE_STRING) {
+		fr_pair_value_strcpy(vp, value);
+
+	} else if (fr_pair_value_from_str(vp, value, -1) < 0) {
+		talloc_free(vp);
+		return NULL;
+	}
+
+do_add:
+	if (vps) fr_pair_add(vps, vp);
+	return vp;
+}
+
+
 /** Mark a valuepair for xlat expansion
  *
  * Copies xlat source (unprocessed) string to valuepair value,

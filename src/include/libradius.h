@@ -700,6 +700,7 @@ VALUE_PAIR	*fr_pair_afrom_ip_str(TALLOC_CTX *ctx, char const *value,
 				      DICT_ATTR const *ipv4_prefix, DICT_ATTR const *ipv6_prefix);
 int		fr_pair_value_from_str(VALUE_PAIR *vp, char const *value, size_t len);
 VALUE_PAIR	*fr_pair_make(TALLOC_CTX *ctx, VALUE_PAIR **vps, char const *attribute, char const *value, FR_TOKEN op);
+VALUE_PAIR	*fr_pair_make_exact(TALLOC_CTX *ctx, VALUE_PAIR **vps, char const *attribute, char const *value, FR_TOKEN op);
 int 		fr_pair_mark_xlat(VALUE_PAIR *vp, char const *value);
 FR_TOKEN 	fr_pair_raw_from_str(char const **ptr, VALUE_PAIR_RAW *raw);
 FR_TOKEN	fr_pair_list_afrom_str(TALLOC_CTX *ctx, char const *buffer, VALUE_PAIR **head, bool expand);
