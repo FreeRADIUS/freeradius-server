@@ -1670,6 +1670,7 @@ ssize_t fr_radius_decode_pair_value(TALLOC_CTX *ctx, fr_pair_list_t *out,
 			if (unlikely(!group_da)) {
 			tag_alloc_error:
 				TALLOC_FREE(packet_ctx->tags[tag]);
+				if (new_tag_ctx) TALLOC_FREE(packet_ctx->tags);
 				return PAIR_DECODE_OOM;
 			}
 
