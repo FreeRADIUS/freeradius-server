@@ -198,6 +198,11 @@ int fr_ldap_control_add_session_tracking(fr_ldap_connection_t *conn, request_t *
 	for (vp = fr_pair_list_head(&request->request_pairs);
 	     vp;
 	     vp = fr_pair_list_next(&request->request_pairs, vp)) {
+		/*
+		 *	A raw attribute has the same number, but is not the attribute we are looking for.
+		 */
+		if (vp->da->flags.is_unknown || vp->da->flags.is_raw) continue;
+
 		if (fr_dict_attr_is_top_level(vp->da)) switch (vp->da->attr) {
 		case FR_NAS_IP_ADDRESS:
 		case FR_NAS_IPV6_ADDRESS:
