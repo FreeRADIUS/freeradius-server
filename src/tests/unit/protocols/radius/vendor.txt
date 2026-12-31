@@ -163,5 +163,17 @@ match 1a 0b 00 00 01 37 c8 05 ab cd ef
 decode-pair -
 match  Vendor-Specific = { Microsoft = { raw.200 = 0xabcdef } }
 
+#
+#  Empty vendor attributes are ignored, wherever they are in the VSA.
+#
+decode-pair 1a 0b 00 00 00 09 01 02 01 03 61
+match Vendor-Specific = { Cisco = { AVPair = "a" } }
+
+decode-pair 1a 0b 00 00 00 09 01 03 61 01 02
+match Vendor-Specific = { Cisco = { AVPair = "a" } }
+
+decode-pair 1a 08 00 00 00 09 01 02
+match
+
 count
-match 78
+match 84

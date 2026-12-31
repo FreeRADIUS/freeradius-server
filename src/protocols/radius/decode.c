@@ -806,7 +806,7 @@ static ssize_t decode_vsa_internal(TALLOC_CTX *ctx, fr_pair_list_t *out,
 
 	FR_PROTO_TRACE("Length %u", (unsigned int)data_len);
 
-	if (data_len <= (dv->type + dv->length)) {
+	if (data_len < (dv->type + dv->length)) {
 		fr_strerror_printf("%s: Failure to call fr_radius_decode_tlv_ok", __FUNCTION__);
 		return -1;
 	}
