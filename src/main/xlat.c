@@ -1965,7 +1965,7 @@ static char *xlat_getvp(TALLOC_CTX *ctx, REQUEST *request, vp_tmpl_t const *vpt,
 	 *	We only support count and concatenate operations on lists.
 	 */
 	if (vpt->type == TMPL_TYPE_LIST) {
-		vp = tmpl_cursor_init(NULL, &cursor, request, vpt);
+		(void) tmpl_cursor_init(NULL, &cursor, request, vpt);
 		goto do_print;
 	}
 
