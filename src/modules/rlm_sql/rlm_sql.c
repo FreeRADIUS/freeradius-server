@@ -1069,7 +1069,6 @@ static unlang_action_t sql_get_grouplist_resume(unlang_result_t *p_result, reque
 	rlm_sql_grouplist_t	*entry = group_ctx->groups;
 
 	if (query_ctx->rcode != RLM_SQL_OK) {
-	error:
 		rlm_sql_print_error(inst, request, query_ctx, false);
 		talloc_free(query_ctx);
 		RETURN_UNLANG_FAIL;
@@ -1079,14 +1078,15 @@ static unlang_action_t sql_get_grouplist_resume(unlang_result_t *p_result, reque
 		(query_ctx->rcode == RLM_SQL_OK)) {
 		row = query_ctx->row;
 		if (!row[0]){
-			RDEBUG2("row[0] returned NULL");
-
 			/*
-			 *	Free the whole list, so that the caller does not use a partial list.
+			 *	The query returned a row, but the required group name is NULL.  The query is
+			 *	wrong, so we free the entire list, and return a failure.
 			 */
+			REDEBUG("Group membership query returned a NULL group name");
 			TALLOC_FREE(group_ctx->groups);
 			group_ctx->num_groups = 0;
-			goto error;
+			talloc_free(query_ctx);
+			RETURN_UNLANG_FAIL;
 		}
 
 		if (!entry) {
@@ -1114,6 +1114,9 @@ static unlang_action_t sql_get_grouplist_resume(unlang_result_t *p_result, reque
 	}
 
 	talloc_free(query_ctx);
+
+	if (!group_ctx->groups) RETURN_UNLANG_NOTFOUND;
+
 	RETURN_UNLANG_OK;
 }
 
@@ -1147,6 +1150,7 @@ static unlang_action_t sql_get_grouplist(unlang_result_t *p_result, sql_group_ct
 typedef struct {
 	fr_value_box_list_t	query;
 	sql_group_ctx_t		*group_ctx;
+	unlang_result_t		result;		//!< of the group membership query.
 } sql_group_xlat_ctx_t;
 
 /**  Compare list of groups returned from SQL query to xlat argument.
@@ -1162,6 +1166,22 @@ static xlat_action_t sql_group_xlat_query_resume(TALLOC_CTX *ctx, fr_dcursor_t *
 	char const		*name = arg->vb_strvalue;
 	fr_value_box_t		*vb;
 	rlm_sql_grouplist_t	*entry;
+
+	switch (xlat_ctx->result.rcode) {
+	case RLM_MODULE_FAIL:
+		talloc_free(xlat_ctx);
+		return XLAT_ACTION_FAIL;
+
+	/*
+	 *	The user is not in any group.
+	 */
+	case RLM_MODULE_NOTFOUND:
+		talloc_free(xlat_ctx);
+		return XLAT_ACTION_DONE;
+
+	default:
+		break;
+	}
 
 	fr_skip_whitespace(name);
 
@@ -1203,7 +1223,9 @@ static xlat_action_t sql_group_xlat_resume(UNUSED TALLOC_CTX *ctx, UNUSED fr_dcu
 
 	if (unlang_xlat_yield(request, sql_group_xlat_query_resume, NULL, FR_SIGNAL_NONE, xlat_ctx) != XLAT_ACTION_YIELD) return XLAT_ACTION_FAIL;
 
-	if (sql_get_grouplist(NULL, xlat_ctx->group_ctx, thread->trunk, request) != UNLANG_ACTION_PUSHED_CHILD) {
+	xlat_ctx->result = UNLANG_RESULT_NOT_SET;
+
+	if (sql_get_grouplist(&xlat_ctx->result, xlat_ctx->group_ctx, thread->trunk, request) != UNLANG_ACTION_PUSHED_CHILD) {
 		return XLAT_ACTION_FAIL;
 	}
 
@@ -1360,11 +1382,27 @@ static unlang_action_t CC_HINT(nonnull)  mod_autz_group_resume(unlang_result_t *
 			return UNLANG_ACTION_PUSHED_CHILD;
 		}
 
+		/*
+		 *	We didn't run a query, so we de didn't do a group lookup.
+		 */
 		group_ctx = autz_ctx->group_ctx;
-
-		FALL_THROUGH;
+		goto group_list_done;
 
 	case SQL_AUTZ_GROUP_MEMB_RESUME:
+		switch (p_result->rcode) {
+		case RLM_MODULE_FAIL:
+			talloc_free(group_ctx->query);
+			RETURN_UNLANG_FAIL;
+
+		/*
+		 *	The user is not in any group.
+		 */
+		case RLM_MODULE_NOTFOUND:
+		default:
+			break;
+		}
+
+	group_list_done:
 		talloc_free(group_ctx->query);
 
 		if (group_ctx->num_groups == 0) {
