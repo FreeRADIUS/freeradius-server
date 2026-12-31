@@ -697,6 +697,7 @@ open_file:
 				fr_cursor_merge(&cursor, vp);
 			} else {
 				DEBUG("detail (%s): Failed reading VP from line - %s", data->name, buffer);
+				fr_pair_list_free(&data->vps);
 				goto cleanup;
 			}
 		}
