@@ -672,7 +672,7 @@ static bool eappeap_username(REQUEST *request, peap_tunnel_t *t, uint8_t const *
 		return false;
 	}
 
-	if (vp->da->flags.is_unknown) {
+	if (vp && (vp->da->flags.is_unknown)) {
 		REDEBUG("Rejecting inner identity with embedded NUL bytes (zero)");
 		talloc_free(vp);
 		return false;
