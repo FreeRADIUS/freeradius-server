@@ -336,7 +336,7 @@ static void control_socket_dispatch(fr_control_t *c, struct mmsghdr *mmh, fr_con
 /** Take a batch of datagrams off the wakeup socket, then dispatch every queued message
  *
  * Each datagram is a wakeup, announcing that a message was queued while
- * we were asleep, or a message carying file descriptors in its metdata.
+ * we were asleep, or a message carrying file descriptors in its metadata.
  */
 static void control_read(UNUSED fr_event_list_t *el, int fd, UNUSED int flags, void *uctx)
 {

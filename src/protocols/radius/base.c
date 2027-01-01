@@ -911,7 +911,7 @@ int fr_radius_verify(uint8_t *packet, uint8_t const *vector,
 	 *	See what we need to do in order to verify the packet.
 	 *
 	 *	Note that fr_radius_packet_ok() also does these checks, but it's worth re-doing them here so
-	 *	that potential API mis-use is safe.  i.e. we do "defense in depth".
+	 *	that potential API misuse is safe.  i.e. we do "defense in depth".
 	 */
 	while (attr < end) {
 		if ((end - attr) < 2) goto invalid_attribute;
@@ -1441,7 +1441,7 @@ ssize_t	fr_radius_decode_scratch(TALLOC_CTX *ctx, fr_pair_list_t *out,
 		 *	The BlastRADIUS mitigations are only applied to Access-* packets and Protocol-Error.
 		 *
 		 *	@todo - Replies to Status-Server don't need Message-Authenticator, because the Status-Server
-		 *	packets alwys contain Message-Authenticator, and always verify it.
+		 *	packets always contain Message-Authenticator, and always verify it.
 		 *
 		 *	limit_proxy_state applies only to requests.
 		 */

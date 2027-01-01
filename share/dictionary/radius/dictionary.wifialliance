@@ -124,8 +124,8 @@ ATTRIBUTE HS20-Terms-and-Conditions-Filename    7 octets
 #  | Timestamp
 #  +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 #
-#  Timestamp: The time used to identify the current verson of the T&C file by the 
-#  adminstrator. The format is defined as the AVP Data Format “Time”
+#  Timestamp: The time used to identify the current version of the T&C file by the 
+#  administrator. The format is defined as the AVP Data Format “Time”
 #
 ATTRIBUTE HS20-Timestamp        8 octets
 

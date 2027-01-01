@@ -502,7 +502,7 @@ static bool fr_bio_tls_pending(fr_bio_tls_t *my)
 
 	/*
 	 *	For DTLS, OpenSSL reads one datagram, which can hold many records.  OpenSSL then decrypts
-	 *	one record at a time.  SSL_pending() doesn't cound the records which are still encrypted.
+	 *	one record at a time.  SSL_pending() doesn't count the records which are still encrypted.
 	 *
 	 *	For TLS, SSL_has_pending() is also true for a partial record, which needs more data from the
 	 *	peer.

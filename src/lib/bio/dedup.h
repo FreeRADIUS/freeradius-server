@@ -89,7 +89,7 @@ typedef void (*fr_bio_dedup_receive_t)(fr_bio_t *bio, fr_bio_dedup_entry_t *item
  *  The dedup bio has already removed the entry from the dedup tree.  The callback must not remove the
  *  entry from the dedup tree.
  *
- *  The callback function should clean up any additonal resources associated with the packet.  The resources
+ *  The callback function should clean up any additional resources associated with the packet.  The resources
  *  MUST NOT be released until the data is either "released" or "cancelled".
  *
  *  The packet will be cancelled after this call returns.  The cancellation callback will NOT be run.

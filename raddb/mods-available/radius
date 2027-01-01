@@ -274,7 +274,7 @@ radius {
 	#  sending new packets on that connection.
 	#
 	#  If `status_check` is set, then the connection is marked
-	#  alive or dead based on the confituration of the
+	#  alive or dead based on the configuration of the
 	#  `status_check` section.
 	#
 	#  Otherwise (no `status_check` section), the module depends

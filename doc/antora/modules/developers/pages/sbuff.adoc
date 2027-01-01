@@ -186,7 +186,7 @@ buff will have no parent.
   to read.
 * with a context for allocation, an initial buffer size, and a maximum
   buffer size. The sbuff will be extensible and mutable; an attempt to
-  write more bytes than reamain will cause an attempt to extend it,
+  write more bytes than remain will cause an attempt to extend it,
   subject to the maximum buffer size.
 
 * Given a buffer and either an end pointer or size, one can create a

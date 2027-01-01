@@ -367,7 +367,7 @@ static void CC_HINT(nonnull) status_check_alloc(bio_handle_t *h)
 	 *	Always add an Event-Timestamp, and update its value every time we send a packet.
 	 *
 	 *	The retry code will later update the timestamp, too, but updating it here means that the debug
-	 *	output doesn't show a zero-value Event-Timstamp.
+	 *	output doesn't show a zero-value Event-Timestamp.
 	 */
 	vp = fr_pair_find_by_da(&request->request_pairs, NULL, attr_event_timestamp);
 	if (!vp) {
@@ -811,7 +811,7 @@ static void conn_tls_start(UNUSED fr_timer_list_t *tl, UNUSED fr_time_t now, voi
  *
  * The request outlives the handle, so the worker frees the tracker after the handle.
  *
- * The request associated witht the connection is detached, which means that the worker owns the request.  The
+ * The request associated with the connection is detached, which means that the worker owns the request.  The
  * handle frees the request by cancelling it.  However, when the server shuts down, the worker frees the
  * request while the handle still exists.  We therefore have to disassociate the pointers, otherwise the
  * handle keeps a reference to the freed request, TLS BIO, and the timer.
@@ -2194,7 +2194,7 @@ static void status_check_enqueue(trunk_connection_t *tconn, bio_handle_t *h, boo
  *
  *  An open connection that is already zombie, or that is running status checks, stays zombie.
  *
- *  When the connection becomes zombie, teh connectin is marked as inactive.
+ *  When the connection becomes zombie, the connection is marked as inactive.
  *
  *  The value of `status_check` decides how the zombie state ends:
  *

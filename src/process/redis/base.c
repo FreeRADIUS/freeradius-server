@@ -247,7 +247,7 @@ static ssize_t fr_redis_cluster_shards_slots_to_pairs(redisReply *reply, fr_pair
 /** Convert the "nodes" array in CLUSTER SHARDS replies into pairs
  *
  * @param reply		Redis reply containing the "nodes" array.
- * @param shard_vp	Pair representing shard to build ndoes pairs under.
+ * @param shard_vp	Pair representing shard to build nodes pairs under.
  * @return
  *	- number of nodes found
  *	- -1 on error
@@ -420,7 +420,7 @@ static ssize_t fr_redis_cluster_shards_nodes_to_pairs(redisReply *reply, fr_pair
 	return 0;
 }
 
-/** Convert the reply to CLUSER SLOTS into pairs
+/** Convert the reply to CLUSTER SLOTS into pairs
  *
  * The CLUSTER SLOTS reply structure
  @verbatim
@@ -1063,7 +1063,7 @@ RECV(cluster_map_bootstrap)
 		 *	cluster, check the max_nodes match or array sizes will get messy.
 		 */
 		fr_fatal_assert_msg(vp->vp_uint8 == cluster->conf->max_nodes,
-				    "Max nodes (%d) mis-match with existing cluster configured with %d",
+				    "Max nodes (%d) mismatch with existing cluster configured with %d",
 				    vp->vp_uint8, cluster->conf->max_nodes);
 
 		/*

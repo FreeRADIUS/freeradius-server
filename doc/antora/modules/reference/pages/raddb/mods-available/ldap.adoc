@@ -544,7 +544,7 @@ dereference:: Control under which situations aliases are followed.
 
 May be one of 'never', 'searching', 'finding' or 'always'
 
-Defaukt is libldap's default, which is usually 'never'.
+Default is libldap's default, which is usually 'never'.
 
 NOTE: `LDAP_OPT_DEREF` is set to this value.
 
@@ -1031,7 +1031,7 @@ if (%ldap.group('cn=group1,ou=Groups,dc=example,dc=org')) {
 === %ldap.profile(...)
 
 Retrieve an LDAP object representing an RADIUS profile and apply the
-attriubte updates as configured in the module `update` section. This
+attribute updates as configured in the module `update` section. This
 can be useful when additional profiles need to be applied to a
 subscriber beyond those directly associated with their LDAP entry.
 

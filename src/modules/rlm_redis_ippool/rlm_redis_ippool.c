@@ -2361,14 +2361,14 @@ static void ipaddr_inc(fr_ipaddr_t *addr, uint8_t prefix)
 	}
 }
 
-/** Parse argments provided to IP pool manipulation xlats which work on subnets
+/** Parse arguments provided to IP pool manipulation xlats which work on subnets
  *
  * @param[out] start		Where to write the start address.
  * @param[out] end		Where to write the end address.
  * @param[out] prefix_out	Where to write the parsed value of prefix.
  * @param[out] num_addr		Where to write the number of addresses
  * @param[in] subnet		to parse.
- * @param[in] prefix_in		optinal prefix argument.
+ * @param[in] prefix_in		optional prefix argument.
  */
 static int redis_ippool_subnet_arg_parse(fr_value_box_t *start, fr_value_box_t *end,
 					 uint8_t *prefix_out, size_t *num_addr,
@@ -2479,13 +2479,13 @@ static int redis_ippool_subnet_arg_parse(fr_value_box_t *start, fr_value_box_t *
 	return 0;
 }
 
-/** Parse argments provided to IP pool manipulation xlats which work on start and end addresses
+/** Parse arguments provided to IP pool manipulation xlats which work on start and end addresses
  *
  * @param[out] prefix_out	Where to write the parsed value of prefix.
  * @param[out] num_addr		Where to write the number of addresses
  * @param[in] start		The provided start address.
  * @param[in] end		The provided end address.
- * @param[in] prefix_in		optinal prefix argument.
+ * @param[in] prefix_in		optional prefix argument.
  */
 static int redis_ippool_addresses_arg_parse(uint8_t *prefix_out, size_t *num_addr,
 					    fr_value_box_t *start, fr_value_box_t *end, fr_value_box_t *prefix_in)

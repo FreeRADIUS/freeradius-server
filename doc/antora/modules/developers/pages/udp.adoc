@@ -19,7 +19,7 @@ and split them evenly across all sockets.  Even better, the kernel
 hashes src/dst ip/port, so packets to/from the same IP/port all go to
 the same socket.  Which helps a lot with RADIUS de-dup issues.
 
-Cloudfare has some notes:
+Cloudflare has some notes:
 https://blog.cloudflare.com/how-to-achieve-low-latency/
 
 Turn server has some notes:

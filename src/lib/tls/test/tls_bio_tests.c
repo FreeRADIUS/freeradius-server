@@ -247,7 +247,7 @@ static void test_over_send(void)
 	talloc_free(bd);
 }
 
-/** Vary the datagram length, so that a mis-ordered queue is visible
+/** Vary the datagram length, so that a misordered queue is visible
  *
  * A test which writes the same length every time cannot tell a correctly
  * ordered queue from a shuffled one.  The period is 7 and the test below
