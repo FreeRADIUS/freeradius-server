@@ -8,18 +8,10 @@ FROM ${from} AS build
 
 ARG DEBIAN_FRONTEND=noninteractive
 
-#
-#  Install add-apt-repository
-#
-RUN apt-get update && \
-    apt-get install -y software-properties-common gnupg2 procps && \
-    apt-get clean && \
-    rm -r /var/lib/apt/lists/*
-
 
 RUN apt-get update && \
 #  Development utilities
-    apt-get install -y devscripts equivs git quilt rsync fakeroot curl && \
+    apt-get install -y devscripts equivs git quilt rsync fakeroot curl procps && \
 #  Compilers
     apt-get install -y g++ llvm clang lldb && \
 #  eapol_test dependencies
