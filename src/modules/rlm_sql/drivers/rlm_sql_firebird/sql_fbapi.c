@@ -59,11 +59,27 @@ static void fb_set_sqlda(XSQLDA *sqlda) {
 	}
 }
 
+/*
+ *	Use the bounded Firebird API when available, but retain the
+ *	InterBase-compatible interface for older SDKs.
+ */
+#ifdef HAVE_FB_INTERPRET
+#  define FB_INTERPRET_COMPAT(buffer, length, status) fb_interpret(buffer, length, status)
+#else
+#  define FB_INTERPRET_COMPAT(buffer, length, status) isc_interprete(buffer, status)
+#endif
+
+#ifndef HAVE_FB_INTERPRET
 DIAG_OFF(deprecated-declarations)
+#endif
 int fb_error(rlm_sql_firebird_conn_t *conn)
 {
 	ISC_SCHAR error[2048];	/* Only 1024 bytes should be written to this, but were playing it extra safe */
+#ifdef HAVE_FB_INTERPRET
+	ISC_STATUS const *pstatus;
+#else
 	ISC_STATUS *pstatus;
+#endif
 
 	conn->sql_code = 0;
 
@@ -82,22 +98,15 @@ int fb_error(rlm_sql_firebird_conn_t *conn)
 
 		/*
 		 *	pstatus is a pointer into the status array which is
-		 *	advanced by isc_interprete. It's initialised to the
+		 *	advanced by the error interpreter. It's initialised to the
 		 *	first element of the status array.
 		 */
 		pstatus = &conn->status[0];
 
-		/*
-		 *	It's deprecated because the size of the buffer isn't
-		 *	passed and this isn't safe. But as were passing a very
-		 *	large buffer it's unlikely this will be an issue, and
-		 *	allows us to maintain compatibility with the interbase
-		 *	API.
-		 */
-		isc_interprete(&error[0], &pstatus);
+		FB_INTERPRET_COMPAT(&error[0], sizeof(error), &pstatus);
 		conn->error = talloc_typed_asprintf(conn, "%s. ", &error[0]);
 
-		while (isc_interprete(&error[0], &pstatus)) {
+		while (FB_INTERPRET_COMPAT(&error[0], sizeof(error), &pstatus)) {
 			conn->error = talloc_asprintf_append(conn->error, "%s. ", &error[0]);
 		}
 
@@ -106,7 +115,11 @@ int fb_error(rlm_sql_firebird_conn_t *conn)
 
 	return conn->sql_code;
 }
+#ifndef HAVE_FB_INTERPRET
 DIAG_ON(deprecated-declarations)
+#endif
+
+#undef FB_INTERPRET_COMPAT
 
 void fb_free_sqlda(XSQLDA *sqlda)
 {

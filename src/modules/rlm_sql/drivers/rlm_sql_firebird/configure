@@ -2310,6 +2310,7 @@ fi
 
 SMART_LIBS=
 SMART_CLFAGS=
+firebird_cflags=
 
 
 fail=
@@ -3810,6 +3811,41 @@ fail="$fail ibase.h"
 
 fi
 
+{ printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking whether fb_interpret is declared and linkable" >&5
+printf %s "checking whether fb_interpret is declared and linkable... " >&6; }
+cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+/* end confdefs.h.  */
+#include <ibase.h>
+int
+main (void)
+{
+
+	/* fb_interpret() rejects buffers smaller than 50 bytes. */
+	ISC_SCHAR buffer[50];
+	ISC_STATUS const *status = 0;
+	return fb_interpret(buffer, sizeof(buffer), &status);
+
+  ;
+  return 0;
+}
+_ACEOF
+if ac_fn_c_try_link "$LINENO"
+then :
+
+	firebird_cflags="-DHAVE_FB_INTERPRET"
+	{ printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: yes" >&5
+printf '%s\n' "yes" >&6; }
+
+else case e in #(
+  e)
+	{ printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: no" >&5
+printf '%s\n' "no" >&6; }
+ ;;
+esac
+fi
+rm -f core conftest.err conftest.$ac_objext conftest.beam \
+    conftest$ac_exeext conftest.$ac_ext
+
 
 	targetname=rlm_sql_firebird
 else
@@ -3862,7 +3898,7 @@ rm "config.report.tmp"
 
 
 mod_ldflags="$SMART_LIBS"
-mod_cflags="$SMART_CPPFLAGS"
+mod_cflags="$SMART_CPPFLAGS $firebird_cflags"
 
 
 
