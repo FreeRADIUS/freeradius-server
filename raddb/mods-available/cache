@@ -105,6 +105,39 @@ cache {
 
 	#  The key used to index the cache.  It is dynamically expanded
 	#  at run time.
+	#
+	#  A key can be just an attribute, in which case the value is
+	#  used as-is:
+	#
+	#	key = "%{User-Name}"
+	#
+	#  A key can also be composed of multiple attributes, for
+	#  example:
+	#
+	#	key = "%{User-Name}%{Calling-Station-Id}"
+	#
+	#  For this case, the key is created by expanding each piece
+	#  in isolation, adding a length, and merging that hash in
+	#  with the previous data via:
+	#
+	#	hash = MD5(previous hash, MD5(length, expansion))
+	#
+	#  This process ensures that adversarial inputs are handled
+	#  securely.  Previous version (earlier than 3.2.12), needed
+	#  to use MD5 explicitly, as in:
+	#
+	#	key = "%{md5:...}"
+	#
+	#  This configuration is no longer necessary, and the
+	#  %{md:..} wrapper should be removed.
+	#
+	#  If an expansion is missing or fails, the module uses either
+	#  a zero-length string, or a place-holder value as necessary.
+	#
+	#  This process means that is is more difficult for external
+	#  systems to calculate the hash, but there should not be a
+	#  need for those systems to do that.
+	#
 	key = "%{User-Name}"
 
 	#  The TTL of cache entries, in seconds.  Entries older than this

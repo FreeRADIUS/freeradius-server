@@ -28,6 +28,7 @@ RCSID("$Id$")
 #include <freeradius-devel/modpriv.h>
 #include <freeradius-devel/modcall.h>
 #include <freeradius-devel/rad_assert.h>
+#include <freeradius-devel/md5.h>
 
 #include "rlm_cache.h"
 
@@ -426,6 +427,110 @@ static int cache_verify(vp_map_t *map, void *ctx)
 	return 0;
 }
 
+
+/** Hash the expansion of each part of a key into a running digest
+ *
+ *  For each part, we calculate:
+ *
+ *	digest = MD5(previous digest, MD5(length, expansion))
+ *
+ *  Where "length" is the 8 octet length of "expansion", in network byte order.
+ *
+ *  This process (which includes length) makes the hash calculation be robust in the face of adversarial
+ *  inputs, such as with embedded NULs.
+ *
+ *  A particular expansion may fail, in which case we omit "expansion", and just hash 8 octets of zero.
+ *
+ * @param[in] request the current request.
+ * @param[in] node the first part of the key.
+ * @param[in,out] digest the running digest.
+ * @return the number of parts which produced a value.
+ */
+static int cache_key_hash(REQUEST *request, xlat_exp_t const *node, uint8_t digest[MD5_DIGEST_LENGTH])
+{
+	char		*value;
+	size_t		len;
+	int		i, found;
+	uint8_t		length[8];
+	uint8_t		inner[MD5_DIGEST_LENGTH];
+	FR_MD5_CTX	ctx;
+
+	if (!node) return 0;
+
+	value = xlat_node_aprint(request, request, node);
+	if (value) {
+		len = strlen(value);
+		for (i = sizeof(length) - 1; i >= 0; i--) {
+			length[i] = len & 0xff;
+			len >>= 8;
+		}
+
+		fr_md5_init(&ctx);
+		fr_md5_update(&ctx, length, sizeof(length));
+		fr_md5_update(&ctx, (uint8_t const *) value, strlen(value));
+		fr_md5_final(inner, &ctx);
+		fr_md5_destroy(&ctx);
+
+		talloc_free(value);
+		found = 1;
+
+	} else {
+		memset(inner, 0, 8);
+		found = 0;
+	}
+
+	fr_md5_init(&ctx);
+	fr_md5_update(&ctx, digest, MD5_DIGEST_LENGTH);
+	fr_md5_update(&ctx, inner, found ? sizeof(inner) : 8);
+	fr_md5_final(digest, &ctx);
+	fr_md5_destroy(&ctx);
+
+	return found + cache_key_hash(request, xlat_node_next(node), digest);
+}
+
+/** Expand the key of the cache
+ *
+ *  When inst->key has one xlat node, such as "%{User-Name}", we just return the expansion of that node.
+ *
+ *  When inst->key contains multiple xlat nodes, we return a 32 lowecase hex characters of the digest,
+ *  calculated via the above method.
+ *
+ *  If none of the expansions succeed, we return an empty key.
+ *
+ * @param[out] out where to write the key.
+ * @param[in] outlen the size of out.
+ * @param[in] inst the module instance.
+ * @param[in] request the current request.
+ * @return
+ *	- The length of the key.  The caller must reject a key of zero length as
+ *	  invalid.
+ *	- -1 on error.
+ */
+static ssize_t cache_key(char *out, size_t outlen, rlm_cache_t const *inst, REQUEST *request)
+{
+	uint8_t digest[MD5_DIGEST_LENGTH];
+
+	if (!inst->key_xlat) return radius_xlat(out, outlen, request, inst->key, NULL, NULL);
+
+	if (outlen < ((sizeof(digest) * 2) + 1)) return -1;
+
+	memset(digest, 0, sizeof(digest));
+
+	/*
+	 *	Because a digest of only placeholders is the same for every
+	 *	request, hashing the placeholders would make every request
+	 *	with no values share one cache entry.  Write an empty key
+	 *	instead, the same as a one-part key whose expansion is
+	 *	empty.  mod_cache_it() then rejects the empty key as invalid.
+	 */
+	if (cache_key_hash(request, inst->key_xlat, digest) == 0) {
+		*out = '\0';
+		return 0;
+	}
+
+	return fr_bin2hex(out, digest, sizeof(digest));
+}
+
 /*
  *	Do caching checks.  Since we can update ANY VP list, we do
  *	exactly the same thing for all sections (autz / auth / etc.)
@@ -447,7 +552,7 @@ static rlm_rcode_t CC_HINT(nonnull) mod_cache_it(void *instance, REQUEST *reques
 
 	int ttl = inst->ttl;
 
-	if (radius_xlat(buffer, sizeof(buffer), request, inst->key, NULL, NULL) < 0) return RLM_MODULE_FAIL;
+	if (cache_key(buffer, sizeof(buffer), inst, request) < 0) return RLM_MODULE_FAIL;
 
 	if (buffer[0] == '\0') {
 		REDEBUG("Zero length key string is invalid");
@@ -776,6 +881,31 @@ static int mod_instantiate(CONF_SECTION *conf, void *instance)
 	}
 
 	rad_assert(inst->key && *inst->key);
+
+	/*
+	 *	Split the key into parts.  cache_key() hashes a key with
+	 *	more than one part.  Because xlat_tokenize() writes into
+	 *	the input string, and the parts point into the input
+	 *	string, mod_instantiate() tokenizes a copy of inst->key.
+	 *	The copy is the talloc parent of the parts.
+	 */
+	{
+		char		*tokens;
+		char const	*error = NULL;
+		xlat_exp_t	*head = NULL;
+
+		tokens = talloc_typed_strdup(inst, inst->key);
+		if (xlat_tokenize(tokens, tokens, &head, &error) < 0) {
+			cf_log_err_cs(conf, "Failed parsing 'key': %s", error);
+			return -1;
+		}
+
+		if (head && xlat_node_next(head)) {
+			inst->key_xlat = head;
+		} else {
+			talloc_free(tokens);
+		}
+	}
 
 	if (inst->ttl == 0) {
 		cf_log_err_cs(conf, "Must set 'ttl' to non-zero");

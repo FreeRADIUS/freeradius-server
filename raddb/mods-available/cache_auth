@@ -33,7 +33,13 @@
 #
 cache cache_auth_accept {
 	driver = "rlm_cache_rbtree"
-	key = "%{md5:%{%{Stripped-User-Name}:-%{User-Name}}%{User-Password}}"
+
+	#
+	#  The key is the users name + password.  If either changes,
+	#  then the cache entry will no longer match, and will
+	#  eventually expire.
+	#
+	key = "%{%{Stripped-User-Name}:-%{User-Name}}%{User-Password}"
 	ttl = 7200
 	update {
 		#	
@@ -69,7 +75,7 @@ cache cache_auth_accept {
 #
 cache cache_auth_reject {
         driver = "rlm_cache_rbtree"
-        key = "%{md5:%{Calling-Station-Id}%{Stripped-User-Name}%{User-Password}}"
+        key = "%{Calling-Station-Id}%{%{Stripped-User-Name}:-%{User-Name}}%{User-Password}"
         ttl = 3600
         update {
 		#	

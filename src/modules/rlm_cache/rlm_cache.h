@@ -55,6 +55,7 @@ typedef struct rlm_cache_t {
 	void			*driver;		//!< Driver module instance data.
 
 	char const		*key;
+	xlat_exp_t		*key_xlat;		//!< Parts of the key, or NULL when the key has one part.
 	uint32_t		ttl;			//!< How long an entry is valid for.
 	uint32_t		max_entries;		//!< Maximum entries allowed.
 	int32_t			epoch;			//!< Time after which entries are considered valid.
