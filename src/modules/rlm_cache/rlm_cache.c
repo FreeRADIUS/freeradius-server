@@ -671,8 +671,19 @@ finish:
 static ssize_t CC_HINT(nonnull) cache_xlat(void *instance, REQUEST *request,
 					   char const *fmt, char *out, size_t freespace);
 
-/*
- *	Allow single attribute values to be retrieved from the cache.
+/** Allow single attribute values to be retrieved from the cache.
+ *
+ * Example: "%{cache:reply:Reply-Message}"
+ *
+ * The argument is an attribute name with an optional list qualifier
+ * (request, reply, control, or session-state).  The default list is request.
+ *
+ * It looks up entries via the configured cache key.
+ *
+ * It writes the value of the first instance of the attribute in the
+ * named list of the entry.  When there is no entry, or the entry does
+ * not hold the attribute, it writes an empty string.
+ * cache_xlat() returns -1 when the key is empty.
  */
 static ssize_t cache_xlat(void *instance, REQUEST *request,
 			  char const *fmt, char *out, size_t freespace)
@@ -685,6 +696,7 @@ static ssize_t cache_xlat(void *instance, REQUEST *request,
 	pair_lists_t		list;
 	DICT_ATTR const		*target;
 	char const		*p = fmt;
+	char			key[1024];
 	size_t			len;
 	int			ret = 0;
 
@@ -701,9 +713,16 @@ static ssize_t cache_xlat(void *instance, REQUEST *request,
 		return -1;
 	}
 
+	if (cache_key(key, sizeof(key), inst, request) < 0) return -1;
+
+	if (key[0] == '\0') {
+		REDEBUG("Zero length key string is invalid");
+		return -1;
+	}
+
 	if (cache_acquire(&handle, inst, request) < 0) return -1;
 
-	switch (cache_find(&c, inst, request, &handle, fmt)) {
+	switch (cache_find(&c, inst, request, &handle, key)) {
 	case RLM_MODULE_OK:		/* found */
 		break;
 
@@ -752,6 +771,7 @@ static ssize_t cache_xlat(void *instance, REQUEST *request,
 		ret = -1;
 		goto finish;
 	}
+	ret = len;
 
 finish:
 	cache_free(inst, &c);

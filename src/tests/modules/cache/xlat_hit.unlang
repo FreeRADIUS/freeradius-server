@@ -1,0 +1,96 @@
+#
+#  %{cache:...} finds the cache entry of the request with the configured
+#  key of the "cache" instance.  %{cache:...} then returns one attribute
+#  from the entry.  The argument names the attribute, and is not the key.
+#
+update control {
+	&Cleartext-Password := "hello"
+	&Tmp-String-0 := "stored"
+}
+
+#
+#  The key of the "cache" instance is "%{User-Name}".  The "cache"
+#  instance creates an entry with the key "bob", the User-Name in
+#  xlat_hit.attrs.  The entry holds control:Tmp-String-0.
+#
+cache
+
+#
+#  Remove control:Tmp-String-0 from the request, so that the cache entry
+#  holds the only copy of control:Tmp-String-0.
+#
+update control {
+	&Tmp-String-0 !* ANY
+}
+
+if ("%{cache:control:Tmp-String-0}" != "stored") {
+	update reply {
+		&Filter-Id += "fail 1"
+	}
+}
+
+#
+#  Because the request list of the entry does not hold Reply-Message,
+#  %{cache:Reply-Message} returns an empty string.
+#
+if ("%{cache:Reply-Message}" != "") {
+	update reply {
+		&Filter-Id += "fail 2"
+	}
+}
+
+#
+#  The key of the "cache_parts" instance is "%{User-Name}%{User-Password}".
+#  Because the key has more than one part, cache_key() hashes the parts.
+#  %{cache_parts:...} finds the entry with the same hashed key that the
+#  "cache_parts" instance uses when the instance runs in a section.
+#
+update control {
+	&Tmp-String-0 := "parts"
+}
+
+cache_parts
+
+update control {
+	&Tmp-String-0 !* ANY
+}
+
+if ("%{cache_parts:control:Tmp-String-0}" != "parts") {
+	update reply {
+		&Filter-Id += "fail 3"
+	}
+}
+
+#
+#  The pair "bo" and "bhello" joins to the same text, "bobhello", as the
+#  pair "bob" and "hello".  Because cache_key() hashes the length of each
+#  part, the two pairs produce different keys.  %{cache_parts:...} does not
+#  find the entry for "bob" and "hello", and returns an empty string.
+#
+update request {
+	&User-Name := "bo"
+	&User-Password := "bhello"
+}
+
+if ("%{cache_parts:control:Tmp-String-0}" != "") {
+	update reply {
+		&Filter-Id += "fail 4"
+	}
+}
+
+if (!&reply:Filter-Id) {
+	update reply {
+		&Filter-Id := "ok"
+	}
+}
+
+#
+#  The "fail 4" check changed User-Name and User-Password.  Restore
+#  User-Name and User-Password to the values in xlat_hit.attrs, so that
+#  the request authenticates against control:Cleartext-Password.
+#  xlat_hit.attrs expects an Access-Accept.
+#
+update request {
+	&User-Name := "bob"
+	&User-Password := "hello"
+}
