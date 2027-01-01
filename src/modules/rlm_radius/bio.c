@@ -811,7 +811,7 @@ static void conn_tls_start(UNUSED fr_timer_list_t *tl, UNUSED fr_time_t now, voi
  *
  * The request outlives the handle, so the worker frees the tracker after the handle.
  *
- * The request associated witht the connection is detached, which means that the worker owns the request.  The
+ * The request associated with the connection is detached, which means that the worker owns the request.  The
  * handle frees the request by cancelling it.  However, when the server shuts down, the worker frees the
  * request while the handle still exists.  We therefore have to disassociate the pointers, otherwise the
  * handle keeps a reference to the freed request, TLS BIO, and the timer.
@@ -2194,7 +2194,7 @@ static void status_check_enqueue(trunk_connection_t *tconn, bio_handle_t *h, boo
  *
  *  An open connection that is already zombie, or that is running status checks, stays zombie.
  *
- *  When the connection becomes zombie, teh connectin is marked as inactive.
+ *  When the connection becomes zombie, the connection is marked as inactive.
  *
  *  The value of `status_check` decides how the zombie state ends:
  *
@@ -3786,7 +3786,7 @@ static xlat_action_t xlat_radius_replicate(UNUSED TALLOC_CTX *ctx, UNUSED fr_dcu
 	}
 
 	/*
-	 *	Warn if we're not replicating accounting data.  It likely won't wokr/
+	 *	Warn if we're not replicating accounting data.  It likely won't work/
 	 */
 	if (request->packet->code != FR_RADIUS_CODE_ACCOUNTING_REQUEST) {
 		RWDEBUG("Replication of packets other then Accounting-Request will likely not do what you want.");

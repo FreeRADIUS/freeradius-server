@@ -436,7 +436,7 @@ static connection_state_t _sql_connection_init(void **h, connection_t *conn, voi
 					     config->sql_port, NULL, sql_flags);
 
 	if ((mysql_get_socket(&c->db) < 0) || (sql_mysql_fd_track(c, NULL) < 0)) {
-		ERROR("Could't connect to MySQL server %s@%s:%s", config->sql_login,
+		ERROR("Couldn't connect to MySQL server %s@%s:%s", config->sql_login,
 		      config->sql_server, config->sql_db);
 		ERROR("MySQL error: %s", mysql_error(&c->db));
 	error:

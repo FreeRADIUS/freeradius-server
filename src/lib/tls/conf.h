@@ -140,7 +140,7 @@ typedef enum {
 
 /** TLS 1.3 block sizes are a multiple of 16
  *
- * If we padd to any other multiple, then it will end up being 16 anyways.
+ * If we pad to any other multiple, then it will end up being 16 anyways.
  */
 #define FR_TLS_BLOCK_PADDING_MULTIPLE (16)
 

@@ -5,7 +5,7 @@ Calculate dynamic PSKs
 
 This module needs the following attributes as input:
 
-The attributes where data is found can be amened using configuration
+The attributes where data is found can be amended using configuration
 options below, e.g. if you need to use different VSAs for the anonce
 and EAPoL key msg.
 

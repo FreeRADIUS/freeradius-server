@@ -5,7 +5,7 @@ subrequest ::Access-Request {
 	call auth { }
 }
 
-#  By the 2rd call, rate limiting should have kicked in, so control.Rate-Limit will be set.
+#  By the 2nd call, rate limiting should have kicked in, so control.Rate-Limit will be set.
 subrequest ::Access-Request {
 	request += parent.request
 	%packet.id(2)

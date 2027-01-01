@@ -227,7 +227,7 @@ static connection_state_t _sql_connection_init(void **h, connection_t *conn, voi
 	}
 
 	/*
-	 *	Allocate a server handle and attache to a connection from the pool
+	 *	Allocate a server handle and attach to a connection from the pool
 	 */
 	if (OCIHandleAlloc((dvoid *)inst->env, (dvoid **)&c->srv, (ub4)OCI_HTYPE_SERVER, 0, NULL) != OCI_SUCCESS) {
 		ERROR("Couldn't allocate Oracle SERVER handle");

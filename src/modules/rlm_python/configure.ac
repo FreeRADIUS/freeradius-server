@@ -89,7 +89,7 @@ else
 	AC_MSG_NOTICE([${PYTHON_CONFIG_BIN}'s ldflags were "${python_ldflags}"])
 
 	dnl # Strip -Wl,-O1... Is -O even a valid linker flag??
-	dnl # Strip -Wl,-Bsymbolic-functions as thats not always supported or required
+	dnl # Strip -Wl,-Bsymbolic-functions as that's not always supported or required
 	dnl # Strip -Xlinker -export-dynamic as it causes weird linking issues on Linux
 	dnl #   See: https://bugs.python.org/issue36508
 	mod_ldflags=`echo $python_ldflags | sed -e '\

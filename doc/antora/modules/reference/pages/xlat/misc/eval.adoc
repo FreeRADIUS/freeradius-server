@@ -37,7 +37,7 @@ not bob!
 ----
 ====
 
-.Evalute an expression
+.Evaluate an expression
 ====
 [source,unlang]
 ----

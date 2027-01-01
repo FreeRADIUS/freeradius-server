@@ -33,7 +33,7 @@ recv Access-Request {
 	#
 	#  Since the User-Name is populated by cached session data, this is
 	#  unlikely to need checking, since it would have been validated during
-	#  the original authentcation.
+	#  the original authentication.
 	#
 	#  See policy.d/filter for the definition of the filter_username
 	#  policy.

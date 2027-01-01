@@ -504,7 +504,7 @@ static ssize_t fr_der_decode_oid_to_stack(uint64_t subidentifier, void *uctx, UN
  *  * grouped attributes with refs are dereferenced, so that the unknown one is created with the
  *    correct parent
  *  * the der type / tag need to be associated with the new da, so that it can be encoded correctly.
- *  * we also need to remember the option numver and class, so they can be encoded, too.
+ *  * we also need to remember the option number and class, so they can be encoded, too.
  *
  * @param[in] ctx	allocation context.  For #FR_TYPE_ATTR should be the parent #fr_pair_t
  * @param[in] parent	Parent da.  If it has a ref, the ref is resolved.

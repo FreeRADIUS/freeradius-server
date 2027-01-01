@@ -161,7 +161,7 @@ static fr_redis_async_rcode_t rediswho_command(rlm_rediswho_thread_t *thread, re
 	va_end(ap);
 
 	if (cmd_len < 0) {
-		RERROR("Failed formatting redis commmand");
+		RERROR("Failed formatting redis command");
 		return REDIS_ASYNC_RCODE_ERROR;
 	}
 	if (fr_redis_command_preformatted_add(rctx->cmds, rctx->cmd_str, cmd_len, rediswho_results,

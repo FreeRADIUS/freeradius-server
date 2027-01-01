@@ -285,7 +285,7 @@ void unlang_subrequest_detach_and_free(request_t **child)
 	request_t *request = *child;
 
 	/*
-	 *	The interpeter is told about this subrequest via interpret_child_init() in
+	 *	The interpreter is told about this subrequest via interpret_child_init() in
 	 *	unlang_subrequest_child_push_and_detach() etc.  The subrequest is managed by the interpreter,
 	 *	and we therefore have to remove it from the interpreter.  Otherwise, simply calling
 	 *	talloc_free() will leave a dangling pointer in the interpreter scheduler.
