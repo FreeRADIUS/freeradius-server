@@ -359,8 +359,9 @@ pid_t radius_start_program(char const *cmd, REQUEST *request, bool exec_wait,
  * @param pid pid of child, will be reaped if it dies.
  * @param timeout amount of time to wait, in seconds.
  * @param answer buffer to write into.
- * @param left length of buffer.
- * @return -1 on error, or length of output.
+ * @param left size of answer.  radius_readfrom_program() reads at most
+ *	left - 1 bytes, and always NUL-terminates answer.
+ * @return -1 on error, or length of output, not counting the NUL.
  */
 int radius_readfrom_program(int fd, pid_t pid, int timeout,
 			    char *answer, int left)
@@ -372,6 +373,12 @@ int radius_readfrom_program(int fd, pid_t pid, int timeout,
 #ifdef O_NONBLOCK
 	bool nonblock = true;
 #endif
+
+	/*
+	 *	Leave room for the NUL.
+	 */
+	rad_assert(left > 0);
+	left--;
 
 #ifdef O_NONBLOCK
 	/*
@@ -399,7 +406,7 @@ int radius_readfrom_program(int fd, pid_t pid, int timeout,
 	 *	until the message is full.
 	 */
 	gettimeofday(&start, NULL);
-	while (1) {
+	while (left > 0) {
 		int rcode;
 		fd_set fds;
 		struct timeval when, elapsed, wake;
@@ -483,6 +490,8 @@ int radius_readfrom_program(int fd, pid_t pid, int timeout,
 	while ((done > 0) && (answer[done - 1] == '\n')) {
 		answer[--done] = '\0';
 	}
+
+	answer[done] = '\0';
 
 	return done;
 }
@@ -586,7 +595,7 @@ int radius_exec_program(TALLOC_CTX *ctx, char *out, size_t outlen, VALUE_PAIR **
 
 		if (fr_pair_list_afrom_str(ctx, answer, output_pairs, false) == T_INVALID) {
 			RERROR("Failed parsing output from: %s: %s", cmd, fr_strerror());
-			if (out) strlcpy(out, answer, len);
+			if (out) strlcpy(out, answer, outlen);
 			ret = -1;
 		}
 

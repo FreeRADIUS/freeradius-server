@@ -1,0 +1,30 @@
+#
+#  exec_long runs "/usr/bin/printf %%06000d 0".  The printf command writes
+#  6000 zeros.  radius_exec_program() reads at most 4095 bytes of the
+#  output into a 4096-byte buffer.  Because the output does not parse as
+#  attributes, radius_exec_program() copies the output into the 1024-byte
+#  output buffer of the exec module.  radius_exec_program() then returns
+#  an error, and exec_long returns fail.
+#
+#  The test passes when exec_long returns fail.  A read or a copy past
+#  the end of either buffer can crash the server during this test.
+#
+exec_long {
+	fail = 1
+}
+
+if (!fail) {
+	update reply {
+		&Filter-Id += "fail 1"
+	}
+}
+
+if (!&reply:Filter-Id) {
+	update reply {
+		&Filter-Id := "ok"
+	}
+}
+
+update control {
+	&Cleartext-Password := "hello"
+}
