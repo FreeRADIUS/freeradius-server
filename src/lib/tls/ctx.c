@@ -513,6 +513,205 @@ int tls_ctx_version_set(UNUSED int *ctx_options, SSL_CTX *ctx, fr_tls_conf_t con
 	return 0;
 }
 
+/** Load the CAs which verify the peer, and our own certificate chains
+ *
+ * If there is no `ca_file` or `ca_path`, then the system CAs are used.
+ *
+ * @param[in] ctx	to configure.
+ * @param[in] conf	to read the CAs and the chains from.
+ * @param[in] client	Whether we are the client, so that the peer is a server.
+ * @return
+ *	- 0 on success.
+ *	- -1 on failure.
+ */
+static int tls_ctx_certs_load(SSL_CTX *ctx, fr_tls_conf_t const *conf, bool client)
+{
+	X509_STORE	*verify_store;
+
+	/*
+	 *	Initialise a separate store for verifying user
+	 *      certificates.
+	 *
+	 *      This makes the configuration cleaner as there's
+	 *	no mixing of chain certs and user certs.
+	 */
+	MEM(verify_store = X509_STORE_new());
+
+	/* Sets OpenSSL's (CERT *)->verify_store, overring (SSL_CTX *)->cert_store */
+	SSL_CTX_set0_verify_cert_store(ctx, verify_store);
+
+	/* This isn't accessible to use later, i.e. there's no SSL_CTX_get0_verify_cert_store */
+	SSL_CTX_set_ex_data(ctx, FR_TLS_EX_CTX_INDEX_VERIFY_STORE, verify_store);
+
+	/*
+	 *	Load the CAs we trust
+	 */
+	if (conf->ca_file || conf->ca_path) {
+		/*
+		 *	This adds all the certificates to the store for conf->ca_file
+		 *      and adds a dynamic lookup for conf->ca_path.
+		 *
+		 *      It's also possible to add extra virtual server lookups
+		 */
+		if (!X509_STORE_load_locations(verify_store, conf->ca_file, conf->ca_path)) {
+			fr_tls_log_perror(NULL, "Failed reading Trusted root CA list \"%s\"",
+				      conf->ca_file ? conf->ca_file : conf->ca_path);
+			return -1;
+		}
+
+		/*
+		 *	These set the default parameters of the store when the
+		 *      store is involved in building chains.
+		 *
+		 *	The store validates the peer's certificate, so
+		 *	the certificate purpose is the _peer's_
+		 *	certificate purpose, which the opposite of us.
+		 *
+		 *	If we're a server, then we check that the peer is a client.
+		 *	If we're a client, then we check the peer is a server.
+		 */
+		X509_STORE_set_purpose(verify_store, client ? X509_PURPOSE_SSL_SERVER : X509_PURPOSE_SSL_CLIENT);
+
+		/*
+		 *	Sets the list of CAs we send to the peer if we're
+		 *	requesting a certificate.
+		 *
+		 *	This does not change the trusted certificate authorities,
+		 *	those are set above with SSL_CTX_load_verify_locations.
+		 */
+		if (conf->ca_file) SSL_CTX_set_client_CA_list(ctx, SSL_load_client_CA_file(conf->ca_file));
+	} else {
+		X509_STORE_set_default_paths(verify_store);
+	}
+
+	/*
+	 *	Load our certificate chains and keys
+	 */
+	if (conf->chains) {
+		size_t chains_conf = talloc_array_length(conf->chains);
+
+		/*
+		 *	Load our keys and certificates
+		 *
+		 *	If certificates are of type PEM then we can make use
+		 *	of cert chain authentication using openssl api call
+		 *	SSL_CTX_use_certificate_chain_file.  Please see how
+		 *	the cert chain needs to be given in PEM from
+		 *	openSSL.org
+		 */
+		{
+			size_t i;
+
+			for (i = 0; i < chains_conf; i++) {
+				if (tls_ctx_load_cert_chain(ctx, conf->chains[i], false) < 0) return -1;
+			}
+		}
+
+		/*
+		 *	Print out our certificate chains.
+		 *
+		 *	There may be up to three, one for RSA, DH, DSA and EC.
+		 *	OpenSSL internally and transparently stores completely
+		 *	separate and distinct RSA/DSA/DH/ECC key pairs and chains.
+		 */
+		if (DEBUG_ENABLED2) {
+			size_t chains_set = 0;
+			int ret;
+
+			/*
+			 *	Iterate over the different chain types we have
+			 *	RSA, DSA, DH, EC etc...
+			 */
+			for (ret = SSL_CTX_set_current_cert(ctx, SSL_CERT_SET_FIRST);
+			     ret == 1;
+			     ret = SSL_CTX_set_current_cert(ctx, SSL_CERT_SET_NEXT)) chains_set++;
+
+			/*
+			 *	Check for discrepancies
+			 */
+
+			DEBUG3("Found %zu server certificate chain(s)", chains_set);
+
+			if (chains_set != chains_conf) {
+				WARN("Number of chains configured (%zu) does not match chains set (%zu)",
+				      chains_conf, chains_set);
+				if (chains_conf > chains_set) WARN("Only one chain per key type is allowed, "
+								   "check config for duplicates");
+			}
+
+			for (ret = SSL_CTX_set_current_cert(ctx, SSL_CERT_SET_FIRST);
+			     ret == 1;
+			     ret = SSL_CTX_set_current_cert(ctx, SSL_CERT_SET_NEXT)) {
+			     	STACK_OF(X509)	*our_chain;
+				X509		*our_cert;
+
+				our_cert = SSL_CTX_get0_certificate(ctx);
+
+				/*
+				 *	The pkey type of the server certificate
+				 *	determines which pkey slot OpenSSL
+				 *	uses to store the chain.
+				 */
+				DEBUG3("%s chain", fr_tls_utils_x509_pkey_type(our_cert));
+				if (!SSL_CTX_get0_chain_certs(ctx, &our_chain)) {
+					fr_tls_log_perror(NULL, "Failed retrieving chain certificates");
+					return -1;
+				}
+
+				if (DEBUG_ENABLED3) fr_tls_chain_log(NULL, L_DBG, our_chain, our_cert);
+			}
+			(void)SSL_CTX_set_current_cert(ctx, SSL_CERT_SET_FIRST);	/* Reset */
+		}
+	}
+
+	return 0;
+}
+
+/** Set the groups, the signature algorithms, and the limits on the peer's certificates
+ *
+ * `group_list` replaces any groups set by `ecdh_curve`, so this must be called after ctx_ecdh_curve_set().
+ *
+ * @param[in] ctx	to configure.
+ * @param[in] conf	to read the settings from.
+ * @return
+ *	- 0 on success.
+ *	- -1 on failure.
+ */
+static int tls_ctx_handshake_set(SSL_CTX *ctx, fr_tls_conf_t const *conf)
+{
+	/*
+	 *	Set the maximum size of a certificate that OpenSSL will accept.
+	 */
+	SSL_CTX_set_max_cert_list(ctx, conf->max_cert_list);
+
+	if (conf->verify_depth) SSL_CTX_set_verify_depth(ctx, conf->verify_depth);
+
+	/*
+	 *	Set the supported groups if configured.
+	 *
+	 *	For TLS 1.3 this can help reduce round trips if the list
+	 *	includes a group the client predicted in the key_share extension.
+	 */
+	if (conf->group_list) {
+		if (!SSL_CTX_set1_groups_list(ctx, UNCONST(char *,conf->group_list))) {
+			fr_tls_log_perror(NULL, "Failed setting group list");
+			return -1;
+		}
+	}
+
+	/*
+	 *	Set the list of supported signature algorithms.
+	 */
+	if (conf->signature_algorithms && *conf->signature_algorithms) {
+		if (!SSL_CTX_set1_sigalgs_list(ctx, UNCONST(char *, conf->signature_algorithms))) {
+			fr_tls_log_perror(NULL, "Failed setting signature_algorithms");
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
 /** Create SSL context
  *
  * - Load the trusted CAs
@@ -528,7 +727,6 @@ int tls_ctx_version_set(UNUSED int *ctx_options, SSL_CTX *ctx, fr_tls_conf_t con
 SSL_CTX *fr_tls_ctx_alloc(fr_tls_conf_t const *conf, bool client)
 {
 	SSL_CTX		*ctx;
-	X509_STORE	*verify_store = NULL;
 	int		ctx_options = 0;
 	int		mode= SSL_MODE_ASYNC;
 
@@ -650,141 +848,7 @@ SSL_CTX *fr_tls_ctx_alloc(fr_tls_conf_t const *conf, bool client)
 
 	SSL_CTX_set_mode(ctx, mode);
 
-	/*
-	 *	Initialise a separate store for verifying user
-	 *      certificates.
-	 *
-	 *      This makes the configuration cleaner as there's
-	 *	no mixing of chain certs and user certs.
-	 */
-	MEM(verify_store = X509_STORE_new());
-
-	/* Sets OpenSSL's (CERT *)->verify_store, overring (SSL_CTX *)->cert_store */
-	SSL_CTX_set0_verify_cert_store(ctx, verify_store);
-
-	/* This isn't accessible to use later, i.e. there's no SSL_CTX_get0_verify_cert_store */
-	SSL_CTX_set_ex_data(ctx, FR_TLS_EX_CTX_INDEX_VERIFY_STORE, verify_store);
-
-	/*
-	 *	Load the CAs we trust
-	 */
-	if (conf->ca_file || conf->ca_path) {
-		/*
-		 *	This adds all the certificates to the store for conf->ca_file
-		 *      and adds a dynamic lookup for conf->ca_path.
-		 *
-		 *      It's also possible to add extra virtual server lookups
-		 */
-		if (!X509_STORE_load_locations(verify_store, conf->ca_file, conf->ca_path)) {
-			fr_tls_log_perror(NULL, "Failed reading Trusted root CA list \"%s\"",
-				      conf->ca_file ? conf->ca_file : conf->ca_path);
-			goto error;
-		}
-
-		/*
-		 *	These set the default parameters of the store when the
-		 *      store is involved in building chains.
-		 *
-		 *	The store validates the peer's certificate, so
-		 *	the certificate purpose is the _peer's_
-		 *	certificate purpose, which the opposite of us.
-		 *
-		 *	If we're a server, then we check that the peer is a client.
-		 *	If we're a client, then we check the peer is a server.
-		 */
-		X509_STORE_set_purpose(verify_store, client ? X509_PURPOSE_SSL_SERVER : X509_PURPOSE_SSL_CLIENT);
-
-		/*
-		 *	Sets the list of CAs we send to the peer if we're
-		 *	requesting a certificate.
-		 *
-		 *	This does not change the trusted certificate authorities,
-		 *	those are set above with SSL_CTX_load_verify_locations.
-		 */
-		if (conf->ca_file) SSL_CTX_set_client_CA_list(ctx, SSL_load_client_CA_file(conf->ca_file));
-	} else {
-		X509_STORE_set_default_paths(verify_store);
-	}
-
-	/*
-	 *	Load our certificate chains and keys
-	 */
-	if (conf->chains) {
-		size_t chains_conf = talloc_array_length(conf->chains);
-
-		/*
-		 *	Load our keys and certificates
-		 *
-		 *	If certificates are of type PEM then we can make use
-		 *	of cert chain authentication using openssl api call
-		 *	SSL_CTX_use_certificate_chain_file.  Please see how
-		 *	the cert chain needs to be given in PEM from
-		 *	openSSL.org
-		 */
-		{
-			size_t i;
-
-			for (i = 0; i < chains_conf; i++) {
-				if (tls_ctx_load_cert_chain(ctx, conf->chains[i], false) < 0) goto error;
-			}
-		}
-
-		/*
-		 *	Print out our certificate chains.
-		 *
-		 *	There may be up to three, one for RSA, DH, DSA and EC.
-		 *	OpenSSL internally and transparently stores completely
-		 *	separate and distinct RSA/DSA/DH/ECC key pairs and chains.
-		 */
-		if (DEBUG_ENABLED2) {
-			size_t chains_set = 0;
-			int ret;
-
-			/*
-			 *	Iterate over the different chain types we have
-			 *	RSA, DSA, DH, EC etc...
-			 */
-			for (ret = SSL_CTX_set_current_cert(ctx, SSL_CERT_SET_FIRST);
-			     ret == 1;
-			     ret = SSL_CTX_set_current_cert(ctx, SSL_CERT_SET_NEXT)) chains_set++;
-
-			/*
-			 *	Check for discrepancies
-			 */
-
-			DEBUG3("Found %zu server certificate chain(s)", chains_set);
-
-			if (chains_set != chains_conf) {
-				WARN("Number of chains configured (%zu) does not match chains set (%zu)",
-				      chains_conf, chains_set);
-				if (chains_conf > chains_set) WARN("Only one chain per key type is allowed, "
-								   "check config for duplicates");
-			}
-
-			for (ret = SSL_CTX_set_current_cert(ctx, SSL_CERT_SET_FIRST);
-			     ret == 1;
-			     ret = SSL_CTX_set_current_cert(ctx, SSL_CERT_SET_NEXT)) {
-			     	STACK_OF(X509)	*our_chain;
-				X509		*our_cert;
-
-				our_cert = SSL_CTX_get0_certificate(ctx);
-
-				/*
-				 *	The pkey type of the server certificate
-				 *	determines which pkey slot OpenSSL
-				 *	uses to store the chain.
-				 */
-				DEBUG3("%s chain", fr_tls_utils_x509_pkey_type(our_cert));
-				if (!SSL_CTX_get0_chain_certs(ctx, &our_chain)) {
-					fr_tls_log_perror(NULL, "Failed retrieving chain certificates");
-					goto error;
-				}
-
-				if (DEBUG_ENABLED3) fr_tls_chain_log(NULL, L_DBG, our_chain, our_cert);
-			}
-			(void)SSL_CTX_set_current_cert(ctx, SSL_CERT_SET_FIRST);	/* Reset */
-		}
-	}
+	if (tls_ctx_certs_load(ctx, conf, client) < 0) goto error;
 
 #ifdef PSK_MAX_IDENTITY_LEN
 post_ca:
@@ -852,19 +916,11 @@ post_ca:
 	SSL_CTX_set_info_callback(ctx, fr_tls_session_info_cb);
 
 	/*
-	 *	Set the maximum size of a certificate that OpenSSL will accept.
-	 */
-	SSL_CTX_set_max_cert_list(ctx, conf->max_cert_list);
-
-	/*
 	 *	SSL_ctx_set_verify is now called in the session
 	 *	alloc functions so they can set custom behaviour
 	 *	depending on the code area the SSL * will be used
 	 *	and whether we're acting as a client or server.
 	 */
-	if (conf->verify_depth) {
-		SSL_CTX_set_verify_depth(ctx, conf->verify_depth);
-	}
 
 #ifdef HAVE_OPENSSL_OCSP_H
 	/*
@@ -922,28 +978,7 @@ DIAG_OFF_OPTIONAL(used-but-marked-unused)	/* fix spurious warnings for ERR_GET m
 DIAG_ON_OPTIONAL(used-but-marked-unused)
        }
 
-	/*
-	 *	Set the supported groups if configured.
-	 *
-	 *	For TLS 1.3 this can help reduce round trips if the list
-	 *	includes a group the client predicted in the key_share extension.
-	 */
-	if (conf->group_list) {
-		if (!SSL_CTX_set1_groups_list(ctx, UNCONST(char *,conf->group_list))) {
-			fr_tls_log_perror(NULL, "Failed setting group list");
-			goto error;
-		}
-	}
-
-	/*
-	 *	Set the list of supported signature algorithms.
-	 */
-	if (conf->signature_algorithms && *conf->signature_algorithms) {
-		if (!SSL_CTX_set1_sigalgs_list(ctx, UNCONST(char *, conf->signature_algorithms))) {
-			fr_tls_log_perror(NULL, "Failed setting signature_algorithms");
-			goto error;
-		}
-	}
+	if (tls_ctx_handshake_set(ctx, conf) < 0) goto error;
 
 	/*
 	 *	Print the actual cipher list
