@@ -153,6 +153,40 @@ char const *fr_openssl_version_expanded(void)
 	return buffer;
 }
 
+/** Whether an OpenSSL version keeps every finished QUIC stream until its connection closes
+ *
+ * OpenSSL 4.0.0 to 4.0.3 and 4.1.0 only free a stream whose receive side has finished if they
+ * have sent STOP_SENDING for it, which they never do when the peer sent everything.  A long-lived
+ * QUIC connection then uses more memory, and more CPU, with every stream.  OpenSSL 4.0.4 and 4.1.1
+ * fix this.
+ *
+ * The caller passes the version, usually OpenSSL_version_num(), so that the check can be tested.
+ *
+ * @param[in] v	an OpenSSL version number, in the 0xMNN00PP0 layout of OpenSSL 3 and later.
+ * @return
+ *	- The affected range, as a string, if the version is affected.
+ *	- NULL if it is not.
+ */
+char const *fr_openssl_quic_stream_leak(uint32_t v)
+{
+	static const struct {
+		uint32_t	low;
+		uint32_t	high;
+	} affected[] = {
+		{ 0x40000000, 0x4000003f },		/* 4.0.0 - 4.0.3 */
+		{ 0x40100000, 0x4010000f },		/* 4.1.0 */
+	};
+	size_t i;
+
+	for (i = 0; i < NUM_ELEMENTS(affected); i++) {
+		if ((v >= affected[i].low) && (v <= affected[i].high)) {
+			return fr_openssl_version_range(affected[i].low, affected[i].high);
+		}
+	}
+
+	return NULL;
+}
+
 #  ifdef ENABLE_OPENSSL_VERSION_CHECK
 typedef struct {
 	uint32_t	high;		//!< The last version number this defect affected.
@@ -255,5 +289,10 @@ char const *fr_openssl_version_basic(void)
 char const *fr_openssl_version_expanded(void)
 {
 	return "not linked";
+}
+
+char const *fr_openssl_quic_stream_leak(UNUSED uint32_t v)
+{
+	return NULL;
 }
 #endif /* ifdef WITH_TLS */

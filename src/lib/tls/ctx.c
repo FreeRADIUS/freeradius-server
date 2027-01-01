@@ -1036,4 +1036,138 @@ DIAG_ON_OPTIONAL(used-but-marked-unused)
 
 	return ctx;
 }
+
+#ifdef WITH_TLS_QUIC
+/** Create an SSL context for QUIC
+ *
+ * QUIC uses TLS 1.3 only, and OpenSSL's QUIC objects have no #fr_tls_session_t attached to them.  So this
+ * function does not install the session, ticket, ALPN, or info callbacks which fr_tls_ctx_alloc() installs,
+ * as those callbacks expect a #fr_tls_session_t.  Instead, OpenSSL verifies the peer certificate against the
+ * configured CA, and the caller sets any ALPN handling.
+ *
+ * - Load the trusted CAs.  A server MUST be given `ca_file` or `ca_path`, as it authenticates its clients
+ *   with them.  Falling back to the system CAs would accept a client certificate from any public CA.
+ * - Load the certificate chains.  A server MUST have at least one.
+ * - Require TLS 1.3, and disable session tickets, session caching, and early data (0-RTT).
+ * - Require a peer certificate.  A server fails the handshake if the client has none.
+ *
+ * @param conf		to read settings from.
+ * @param client	If true SSL_CTX will be configured as a client context.
+ * @return
+ *	- A new SSL_CTX on success.
+ *	- NULL on failure.
+ */
+SSL_CTX *fr_tls_ctx_alloc_quic(fr_tls_conf_t const *conf, bool client)
+{
+	SSL_CTX		*ctx;
+	X509_STORE	*verify_store;
+	size_t		i, chains_conf;
+
+#ifdef PSK_MAX_IDENTITY_LEN
+	if (conf->psk.identity || conf->load_psk) {
+		ERROR("TLS-PSK is not supported with QUIC.  Use certificates");
+		return NULL;
+	}
+#endif
+
+	if (conf->tls_max_version > (float) 0.0 && conf->tls_max_version < (float) 1.3) {
+		ERROR("QUIC requires TLS 1.3, but tls_max_version is %f", (double) conf->tls_max_version);
+		return NULL;
+	}
+
+	chains_conf = conf->chains ? talloc_array_length(conf->chains) : 0;
+
+	if (!client) {
+		if (!conf->ca_file && !conf->ca_path) {
+			ERROR("A QUIC server requires 'ca_file' or 'ca_path', which are used to verify client certificates");
+			return NULL;
+		}
+
+		if (chains_conf == 0) {
+			ERROR("A QUIC server requires a certificate 'chain'");
+			return NULL;
+		}
+	}
+
+	ctx = SSL_CTX_new(client ? OSSL_QUIC_client_method() : OSSL_QUIC_server_method());
+	if (!ctx) {
+		fr_tls_log_perror(NULL, "Failed creating QUIC TLS context");
+		return NULL;
+	}
+
+	SSL_CTX_set_ex_data(ctx, FR_TLS_EX_INDEX_CONF, UNCONST(void *, conf));
+
+	/*
+	 *	Users specify the complete chains, as in fr_tls_ctx_alloc().
+	 */
+	SSL_CTX_set_mode(ctx, SSL_MODE_NO_AUTO_CHAIN);
+
+	/*
+	 *	A separate store for verifying peer certificates, as in fr_tls_ctx_alloc().
+	 */
+	MEM(verify_store = X509_STORE_new());
+	SSL_CTX_set0_verify_cert_store(ctx, verify_store);
+	SSL_CTX_set_ex_data(ctx, FR_TLS_EX_CTX_INDEX_VERIFY_STORE, verify_store);
+
+	if (conf->ca_file || conf->ca_path) {
+		if (!X509_STORE_load_locations(verify_store, conf->ca_file, conf->ca_path)) {
+			fr_tls_log_perror(NULL, "Failed reading Trusted root CA list \"%s\"",
+					  conf->ca_file ? conf->ca_file : conf->ca_path);
+		error:
+			SSL_CTX_free(ctx);
+			return NULL;
+		}
+
+		/*
+		 *	The store checks the purpose of the _peer's_ certificate.
+		 */
+		X509_STORE_set_purpose(verify_store, client ? X509_PURPOSE_SSL_SERVER : X509_PURPOSE_SSL_CLIENT);
+
+		if (conf->ca_file) SSL_CTX_set_client_CA_list(ctx, SSL_load_client_CA_file(conf->ca_file));
+	} else {
+		X509_STORE_set_default_paths(verify_store);
+	}
+
+	for (i = 0; i < chains_conf; i++) {
+		if (tls_ctx_load_cert_chain(ctx, conf->chains[i], false) < 0) goto error;
+	}
+
+	/*
+	 *	QUIC is TLS 1.3 only.  OpenSSL enforces that, and a QUIC SSL_CTX reports no protocol
+	 *	versions, but we say so explicitly in case that changes.
+	 */
+	if (!SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION)) {
+		fr_tls_log_perror(NULL, "Failed setting TLS minimum version");
+		goto error;
+	}
+
+	if (conf->cipher_suites && !SSL_CTX_set_ciphersuites(ctx, conf->cipher_suites)) {
+		fr_tls_log_perror(NULL, "Failed setting cipher_suites");
+		goto error;
+	}
+
+	if (conf->group_list && !SSL_CTX_set1_groups_list(ctx, UNCONST(char *, conf->group_list))) {
+		fr_tls_log_perror(NULL, "Failed setting group list");
+		goto error;
+	}
+
+	SSL_CTX_set_max_cert_list(ctx, conf->max_cert_list);
+	if (conf->verify_depth) SSL_CTX_set_verify_depth(ctx, conf->verify_depth);
+
+	/*
+	 *	No session resumption.  Resumption is not needed for long-lived RADIUS connections, and the
+	 *	ticket callbacks need a #fr_tls_session_t.  This also means that there is no early data.
+	 */
+	SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
+	SSL_CTX_set_options(ctx, SSL_OP_NO_TICKET);
+
+	/*
+	 *	Both ends always verify the peer certificate.  A server also fails the handshake when the
+	 *	client sends no certificate.
+	 */
+	SSL_CTX_set_verify(ctx, client ? SSL_VERIFY_PEER : (SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT), NULL);
+
+	return ctx;
+}
+#endif
 #endif

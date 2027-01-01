@@ -172,6 +172,15 @@ static inline fr_tls_conf_t *fr_tls_ctx_conf(SSL_CTX *ssl_ctx)
 SSL_CTX		*fr_tls_ctx_alloc(fr_tls_conf_t const *conf, bool client);
 
 /*
+ *	RADIUS/QUIC needs OpenSSL's QUIC server API, and SSL_get_peer_addr(), which arrived in OpenSSL 4.0.
+ */
+#if !defined(OPENSSL_NO_QUIC) && (OPENSSL_VERSION_NUMBER >= 0x40000000L)
+#  define WITH_TLS_QUIC 1
+#  include <openssl/quic.h>
+SSL_CTX		*fr_tls_ctx_alloc_quic(fr_tls_conf_t const *conf, bool client);
+#endif
+
+/*
  *	tls/base.c
  */
 int		fr_openssl_thread_init(size_t async_pool_size_init, size_t async_pool_size_max);

@@ -42,6 +42,7 @@ int 		fr_openssl_version_consistent(void);
 char const	*fr_openssl_version_basic(void);
 char const	*fr_openssl_version_range(uint32_t low, uint32_t high);
 char const	*fr_openssl_version_expanded(void);
+char const	*fr_openssl_quic_stream_leak(uint32_t v);
 
 #ifdef ENABLE_OPENSSL_VERSION_CHECK
 int		fr_openssl_version_check(char const *acknowledged);
