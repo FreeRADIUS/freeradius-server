@@ -2821,3 +2821,45 @@ ssize_t radius_axlat_struct(char **out, REQUEST *request, xlat_exp_t const *xlat
 	*out = NULL;
 	return xlat_expand_struct(out, 0, request, xlat, escape, ctx);
 }
+
+/** Return the "next" xlat node.
+ *
+ * @param[in] node the current node.
+ * @return
+ *	- The next node.
+ *	- NULL at the end of the list.
+ */
+xlat_exp_t const *xlat_node_next(xlat_exp_t const *node)
+{
+	return node->next;
+}
+
+/** Expand a single node of an xlat list
+ *
+ * radius_axlat_struct() expands not only the current node, but also every node after the node, and joins the
+ * results.  Some callers don't need this.
+ *
+ * An alternation, or a module call with arguments, is still one node.
+ * xlat_node_aprint() expands the node, and its children.
+ *
+ * Ths function can return no value when:
+ *
+ *   1. The node is an attribute which is not in the request.
+ *   2. The node expands to a zero-length string.
+ *   3. The expansion of the node fails, for example when a module xlat
+ *      returns a negative value.
+ *
+ * xlat_node_aprint() returns NULL in all three cases, which means that a caller cannot distinguish them.
+ *
+ * @param[in] ctx to allocate the expansion in.
+ * @param[in] request the current request.
+ * @param[in] node to expand.
+ * @return
+ *	- The expansion of the node, as a NUL-terminated string of at least one
+ *	  character.
+ *	- NULL if the node produces no value, or if an allocation fails.
+ */
+char *xlat_node_aprint(TALLOC_CTX *ctx, REQUEST *request, xlat_exp_t const *node)
+{
+	return xlat_aprint(ctx, request, node, NULL, NULL, 0);
+}

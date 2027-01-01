@@ -57,6 +57,10 @@ ssize_t xlat_tokenize(TALLOC_CTX *ctx, char *fmt, xlat_exp_t **head, char const 
 
 size_t xlat_sprint(char *buffer, size_t bufsize, xlat_exp_t const *node);
 
+xlat_exp_t const *xlat_node_next(xlat_exp_t const *node) CC_HINT(nonnull);
+
+char *xlat_node_aprint(TALLOC_CTX *ctx, REQUEST *request, xlat_exp_t const *node) CC_HINT(nonnull (2, 3));
+
 int		xlat_register(char const *module, xlat_func_t func, xlat_escape_t escape,
 			      void *instance);
 int		xlat_register_raw(char const *module, xlat_func_t func, void *instance);
