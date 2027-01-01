@@ -1,0 +1,96 @@
+#
+#  The key of cache_md5 is "%{md5:%{User-Name}%{User-Password}}".
+#  %{md5:...} joins the User-Name and the User-Password before hashing.
+#  The User-Name "bob2" with the User-Password "secret" joins to
+#  "bob2secret", the same text as "bob" with "2secret".
+#
+#  When the server loads the configuration, the cache module replaces
+#  the key with the contents of the %{md5:...}.  For each request, the
+#  module then hashes each part of the key separately.  This test
+#  checks that the two pairs of values produce different keys.
+#
+update control {
+	&Cleartext-Password := "secret"
+	&Tmp-String-0 := "stored"
+}
+
+#
+#  Store an entry for the User-Name "bob2" and the User-Password
+#  "secret" from md5_unwrap.attrs.  The module creates the entry,
+#  merges the entry into the request, and returns "updated".
+#
+cache_md5
+if (!updated) {
+	update reply {
+		&Filter-Id += "fail 1"
+	}
+}
+
+#
+#  With Cache-Status-Only set, the same User-Name and
+#  User-Password find the entry, and the module returns "ok".
+#
+update control {
+	&Cache-Status-Only := yes
+}
+cache_md5
+if (!ok) {
+	update reply {
+		&Filter-Id += "fail 2"
+	}
+}
+
+#
+#  The User-Name "bob" and the User-Password "2secret" do not
+#  find the entry for "bob2" and "secret", and the module
+#  returns "notfound".
+#
+update request {
+	&User-Name := "bob"
+	&User-Password := "2secret"
+}
+update control {
+	&Cache-Status-Only := yes
+}
+cache_md5
+if (!notfound) {
+	update reply {
+		&Filter-Id += "fail 3"
+	}
+}
+
+#
+#  With User-Name and User-Password removed, neither part produces
+#  a value.  The key is invalid, and the module returns "invalid".
+#  Because "invalid" stops the section by default, the test sets
+#  the "invalid" action to 1.
+#
+update request {
+	&User-Name !* ANY
+	&User-Password !* ANY
+}
+cache_md5 {
+	invalid = 1
+}
+if (!invalid) {
+	update reply {
+		&Filter-Id += "fail 4"
+	}
+}
+
+if (!&reply:Filter-Id) {
+	update reply {
+		&Filter-Id := "ok"
+	}
+}
+
+#
+#  The test removed User-Name and User-Password above.  Restore the
+#  values from md5_unwrap.attrs, so that the request authenticates
+#  against the Cleartext-Password in the control list, and the test
+#  gets the Access-Accept which md5_unwrap.attrs expects.
+#
+update request {
+	&User-Name := "bob2"
+	&User-Password := "secret"
+}

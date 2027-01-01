@@ -1,0 +1,8 @@
+#
+#  Test the "cache" module
+#
+User-Name = "bob2"
+User-Password = "secret"
+
+Response-Packet-Type == Access-Accept
+Filter-Id == "ok"

@@ -790,6 +790,70 @@ static int mod_detach(void *instance)
 }
 
 
+/** Return the contents of a %{md5:...} which wraps the whole key
+ *
+ * cache_key_md5_contents() scans the key with the rules which xlat_tokenize()
+ * applies to the argument of a module call:
+ *
+ *	- A backslash escapes the next character.
+ *	- "%{" opens a nested expansion.
+ *	- '%' with any other character is a two-character escape, such as "%%"
+ *	  or "%}".
+ *	- '}' closes the innermost expansion.
+ *
+ * Because the scan follows the same rules, the function finds the same '}'
+ * which xlat_tokenize() treats as closing the "%{md5:".
+ *
+ * The function returns the contents only when the '}' which closes the
+ * "%{md5:" is the last character of the key.  For the key
+ * "%{md5:%{User-Name}}%{md5:%{User-Password}}", the function returns NULL.
+ *
+ * @param[in] ctx to allocate the contents in.
+ * @param[in] key the configured key.
+ * @return
+ *	- The contents of the %{md5:...}.
+ *	- NULL if %{md5:...} does not wrap the whole key, or if the contents
+ *	  are empty.
+ */
+static char *cache_key_md5_contents(TALLOC_CTX *ctx, char const *key)
+{
+	char const	*start, *p;
+	int		depth = 1;
+
+	if (strncmp(key, "%{md5:", 6) != 0) return NULL;
+
+	start = p = key + 6;
+	while (*p) {
+		if (*p == '\\') {
+			if (!p[1]) return NULL;
+			p += 2;
+			continue;
+		}
+
+		if ((p[0] == '%') && (p[1] == '{')) {
+			depth++;
+			p += 2;
+			continue;
+		}
+
+		if ((p[0] == '%') && p[1]) {
+			p += 2;
+			continue;
+		}
+
+		if (*p == '}') {
+			depth--;
+			if (depth == 0) break;
+		}
+
+		p++;
+	}
+
+	if ((*p != '}') || (p[1] != '\0') || (p == start)) return NULL;
+
+	return talloc_strndup(ctx, start, p - start);
+}
+
 static int mod_bootstrap(CONF_SECTION *conf, void *instance)
 {
 	rlm_cache_t *inst = instance;
@@ -803,6 +867,34 @@ static int mod_bootstrap(CONF_SECTION *conf, void *instance)
 	 *	Register the cache xlat function
 	 */
 	xlat_register(inst->name, cache_xlat, NULL, inst);
+
+	/*
+	 *	%{md5:...} joins the expansions of the parts of the key,
+	 *	and hashes the joined text.  Different values can join to
+	 *	the same text.  "bob2" and "secret" join to "bob2secret",
+	 *	the same text as "bob" and "2secret".  cache_key() hashes
+	 *	the length and the expansion of each part of a key with
+	 *	more than one part.  Because %{md5:...} loses the
+	 *	lengths, the module replaces a key which %{md5:...} wraps
+	 *	whole with the contents of the %{md5:...}.
+	 */
+	{
+		char *contents;
+
+		contents = cache_key_md5_contents(inst, inst->key);
+		if (contents) {
+			CONF_PAIR *cp = cf_pair_find(conf, "key");
+
+			WARN("%s[%d]: Replacing key = \"%s\" with key = \"%s\", "
+			     "%%{md5:...} can give different values the same key, "
+			     "and the cache module hashes each part of a multi-part key separately.  "
+			     "Remove the %%{md5:...} from the key",
+			     cp ? cf_pair_filename(cp) : "unknown", cp ? cf_pair_lineno(cp) : 0,
+			     inst->key, contents);
+
+			inst->key = contents;
+		}
+	}
 
 	return 0;
 }
