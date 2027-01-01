@@ -58,11 +58,6 @@ Kqueue is already available, there is nothing to install.
 
 === GNU Compiler Collection (GCC)
 
-FreeRADIUS v4 requires at least GCC 4.9 to support the C11 features
-introduced in version 3.
-
-Update your version to GCC 4.9 with these commands:
-
 include::partial$upgrade_gcc.adoc[]
 
 // Copyright (C) 2026 Network RADIUS SAS.  Licenced under CC-by-NC 4.0.

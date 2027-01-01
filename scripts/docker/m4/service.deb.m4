@@ -65,20 +65,15 @@ COPY --from=build /opt/libkqueue-debs/ /tmp/
 #  Reuse the signing key from the build stage instead of fetching it again
 #
 COPY --from=build /etc/apt/keyrings/packages.networkradius.com.asc /etc/apt/keyrings/packages.networkradius.com.asc
-RUN echo "deb [signed-by=/etc/apt/keyrings/packages.networkradius.com.asc] http://packages.networkradius.com/extras/OS_NAME/OS_CODENAME OS_CODENAME main" > /etc/apt/sources.list.d/networkradius-extras.list
+RUN printf "Types: deb\nURIs: http://packages.networkradius.com/extras/OS_NAME/OS_CODENAME\nSuites: OS_CODENAME\nComponents: main\nSigned-By: /etc/apt/keyrings/packages.networkradius.com.asc\n" \
+    > /etc/apt/sources.list.d/networkradius-extras.sources
 
-ifelse(ifelse(
-	D_NAME, `debian10', no,
-	D_NAME, `ubuntu18', no,
-	D_NAME, `ubuntu20', no,
-	yes), yes, `dnl
 ARG freerad_uid=101
 ARG freerad_gid=101
 
 RUN groupadd -g ${freerad_gid} -r freerad \
  && useradd -u ${freerad_uid} -g freerad -r -M -d /etc/freeradius -s /usr/sbin/nologin freerad \
- && apt-get update \',
-`RUN apt-get update \')
+ && apt-get update \
  && apt-get install -y /tmp/*.deb \
  && apt-get clean \
  && rm -r /var/lib/apt/lists/* /tmp/*.deb \
