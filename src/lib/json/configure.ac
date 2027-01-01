@@ -103,6 +103,24 @@ FR_LIBRARY_START_TESTS
 		dnl # Ensure we use the library we just found
 		LDFLAGS="$SMART_LIBS"
 
+		AC_MSG_CHECKING([whether json_tokener_get_parse_end is declared and linkable])
+		AC_LINK_IFELSE([AC_LANG_PROGRAM([[
+#  if defined(HAVE_JSONMC_JSON_H)
+#    include <json-c/json.h>
+#  else
+#    include <json/json.h>
+#  endif
+		]], [[
+			struct json_tokener *tok = 0;
+			return (int)json_tokener_get_parse_end(tok);
+		]])], [
+			AC_DEFINE([HAVE_JSON_TOKENER_GET_PARSE_END], [1],
+				  [Define to 1 if you have the `json_tokener_get_parse_end' function.])
+			AC_MSG_RESULT([yes])
+		], [
+			AC_MSG_RESULT([no])
+		])
+
 		dnl # Add any optional functions here
 		AC_CHECK_FUNCS(\
 			json_c_version \

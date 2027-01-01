@@ -30,4 +30,7 @@
 /* Define to 1 if you have the `json_tokener_get_error' function. */
 #undef HAVE_JSON_TOKENER_GET_ERROR
 
+/* Define to 1 if you have the `json_tokener_get_parse_end' function. */
+#undef HAVE_JSON_TOKENER_GET_PARSE_END
+
 #include <freeradius-devel/automask.h>
